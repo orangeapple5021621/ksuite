@@ -9,7 +9,23 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The icon of a file, folder or `shell:AppsFolder\…` item, or None if it has none.
 pub fn load(path: &str, size: i32) -> Option<Sprite> {
-    image(path, size, SIIGBF_ICONONLY)
+    const SMALL: i32 = 48;
+    let icon = image(path, size, SIIGBF_ICONONLY)?;
+    if size <= SMALL || !is_framed(&icon) {
+        return Some(icon);
+    }
+    Some(fill_square(&image(path, SMALL, SIIGBF_ICONONLY)?, size as usize))
+}
+
+/// Windows puts an icon it only has in small into the middle of a large empty frame.
+fn is_framed(s: &Sprite) -> bool {
+    const LINE: usize = 8;
+    let whole = (0, 0, s.size, s.size);
+    let Some((x0, y0, x1, y1)) = bounds(s, whole) else { return false };
+    if x1 - x0 < s.size * 9 / 10 || y1 - y0 < s.size * 9 / 10 {
+        return false;
+    }
+    bounds(s, (x0 + LINE, y0 + LINE, x1 - LINE, y1 - LINE)).is_some_and(|(x0, y0, x1, y1)| (x1 - x0).max(y1 - y0) < s.size * 3 / 10)
 }
 
 /// A preview of a picture or video file.
@@ -122,21 +138,25 @@ pub fn fill_square(s: &Sprite, size: usize) -> Sprite {
 
 /// Crops empty borders and resizes to `size`, so every icon looks equally large.
 pub fn normalise(s: &Sprite, size: usize) -> Sprite {
-    let side = s.size;
-    let (mut x0, mut y0, mut x1, mut y1) = (side, side, 0, 0);
-    for y in 0..side {
-        for x in 0..side {
-            if s.px[y * side + x] >> 24 > 24 {
+    let Some((x0, y0, x1, y1)) = bounds(s, (0, 0, s.size, s.size)) else {
+        return Sprite::new(size, vec![0; size * size]);
+    };
+    let extent = (x1 - x0).max(y1 - y0) as f32;
+    let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+    resample(s, cx, cy, extent, size)
+}
+
+/// What can be seen inside `area`, both as left, top, right and bottom.
+fn bounds(s: &Sprite, area: (usize, usize, usize, usize)) -> Option<(usize, usize, usize, usize)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (s.size, s.size, 0, 0);
+    for y in area.1..area.3 {
+        for x in area.0..area.2 {
+            if s.px[y * s.size + x] >> 24 > 24 {
                 (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
             }
         }
     }
-    if x1 <= x0 {
-        return Sprite::new(size, vec![0; size * size]);
-    }
-    let extent = (x1 - x0).max(y1 - y0) as f32;
-    let (cx, cy) = ((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
-    resample(s, cx, cy, extent, size)
+    (x1 > x0).then_some((x0, y0, x1, y1))
 }
 
 /// Scales the square of side `extent` around `cx`, `cy` to `size` pixels.
@@ -181,6 +201,21 @@ fn add_sample(s: &Sprite, u: f32, v: f32, sum: &mut [f32; 4]) {
 mod tests {
     use super::*;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+
+    #[test]
+    fn a_small_icon_in_a_frame_is_noticed() {
+        let picture = |frame: bool, inside: usize| {
+            let from = (256 - inside) / 2;
+            let is_seen = |i: usize| {
+                let (x, y) = (i % 256, i / 256);
+                let is_edge = [x, y].iter().any(|at| *at == 0 || *at == 255);
+                is_edge && frame || [x, y].iter().all(|at| (from..from + inside).contains(at))
+            };
+            Sprite::new(256, (0..256 * 256).map(|i| if is_seen(i) { 0xFF00_0000 } else { 0 }).collect())
+        };
+        assert!(is_framed(&picture(true, 48)));
+        assert!(!is_framed(&picture(false, 48)) && !is_framed(&picture(true, 200)) && !is_framed(&picture(false, 256)));
+    }
 
     #[test]
     fn soft_edges_never_glow() {

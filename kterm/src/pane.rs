@@ -742,7 +742,7 @@ impl Pane {
         let words = text.fit(&words, SMALL, area.w - 60.0);
         let wide = text.width(&words, SMALL) + 28.0;
         let pill = Rect::new(area.centre().0 - wide / 2.0, area.bottom() - 46.0, wide, 30.0);
-        c.shadow(pill, 15.0, 14.0, theme::shade(50));
+        c.shadow(pill, 15.0, 14.0, theme::shadow(50));
         c.fill(pill, 15.0, theme::page());
         c.stroke(pill, 15.0, 1.0, theme::line());
         text.draw(c, &words, SMALL, (pill.centre().0, pill.centre().1 - 0.5), Align::Centre, theme::ink());

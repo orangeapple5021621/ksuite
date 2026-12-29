@@ -15,6 +15,7 @@ mod power;
 mod privacy;
 mod sound;
 mod storage;
+mod suite;
 pub mod time;
 pub mod updates;
 mod wallpaper;
@@ -168,6 +169,8 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Tips and suggestions", "ads recommendations", Page::Privacy),
     ("Remove Windows' extra apps", "debloat bloatware edge xbox onedrive preinstalled uninstall", Page::Apps),
     ("Keep Windows lean", "optimise debloat telemetry registry tune faster ads", Page::Privacy),
+    ("K Suite", "version new update suite", Page::Updates),
+    ("Keep K Suite up to date", "automatic updates suite version", Page::Updates),
     ("Windows Update", "updates patches", Page::Updates),
     ("Pause updates", "stop windows update", Page::Updates),
     ("Drivers too", "windows update drivers", Page::Updates),

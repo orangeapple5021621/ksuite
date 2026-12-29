@@ -10,6 +10,7 @@ use kit::settings::Settings;
 use kit::{rgba, scale, theme, Align, Button, Canvas, Event, Magnet, Rect, Spring, Style, Text, View, Win};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -17,6 +18,8 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const TICK: usize = 1;
+/// How often the installer looks whether there is something for it to do.
+const RENEWAL: Duration = Duration::from_secs(30 * 60);
 /// Sent by Windows when a full-screen game starts or ends, among other things.
 const APPBAR: u32 = WM_APP + 6;
 /// Brings a new look at the wallpaper from the thread that took it.
@@ -174,6 +177,8 @@ pub struct Bar {
     leads: bool,
     in_game: bool,
     ticks: u32,
+    /// When somebody last saw to a new version of the suite.
+    renewed: Instant,
     /// Where windows find the buttons they are minimised into.
     docks: [i32; 3],
 }
@@ -286,7 +291,7 @@ pub fn volume_glyph(status: &Status) -> &'static str {
 
 impl Bar {
     fn new(hub: Shared, look: Look, leads: bool) -> Self {
-        Self { hub, look, text: Text::new(), zones: Vec::new(), magnet: Magnet::default(), backdrop: Vec::new(), looking: false, leads, in_game: false, ticks: 0, docks: [0; 3] }
+        Self { hub, look, text: Text::new(), zones: Vec::new(), magnet: Magnet::default(), backdrop: Vec::new(), looking: false, leads, in_game: false, ticks: 0, renewed: Instant::now(), docks: [0; 3] }
     }
 
     fn content(&mut self, part: Part, status: &Status) -> (Option<(&'static str, Style)>, String) {
@@ -544,6 +549,10 @@ impl View for Bar {
                         return crate::restart();
                     }
                     hub.bars.iter().filter(|bar| !is_behind_a_game(**bar)).for_each(|bar| bar.post(WM_SETTINGCHANGE, 0, 0));
+                    if !self.in_game && self.renewed.elapsed() > RENEWAL {
+                        self.renewed = Instant::now();
+                        crate::renew(&hub.settings, "later");
+                    }
                 }
             }
             Event::User(status::MEDIA_CHANGED | vpn::CHANGED | volume::CHANGED, ..) => catch_up(&self.hub),

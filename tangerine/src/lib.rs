@@ -5,6 +5,7 @@ mod choices;
 mod guard;
 mod home;
 mod loading;
+mod look;
 mod motion;
 mod move_in;
 mod page;
@@ -141,6 +142,7 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             if let Some(profile) = request_context_get_global_context() {
                 choices::make(&profile);
+                look::follow();
                 home::open(&profile);
             }
             let first = tabs::wanted(std::env::args().skip(1)).filter(|_| !tabs::starts_private());

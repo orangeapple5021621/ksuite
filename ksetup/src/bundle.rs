@@ -22,9 +22,11 @@ struct Part {
 pub struct Bundle {
     program: File,
     parts: Vec<Part>,
-    /// Where each file lies in the row, and how long it is.
-    files: Vec<(String, u64, u64)>,
+    files: Vec<Placed>,
 }
+
+/// The name of a file, where it lies in the row, and how long it is.
+type Placed = (String, u64, u64);
 
 fn broken() -> Error {
     Error::new(ErrorKind::InvalidData, "The installer is damaged. Please download it again.")
@@ -33,7 +35,10 @@ fn broken() -> Error {
 impl Bundle {
     /// What `program` brings along, if it is an installer.
     pub fn open(program: &Path) -> Option<Self> {
-        let mut program = File::open(program).ok()?;
+        Self::read_from(File::open(program).ok()?)
+    }
+
+    pub fn read_from(mut program: File) -> Option<Self> {
         let (mut length, mut mark) = ([0; 8], [0; 8]);
         let end = program.seek(SeekFrom::End(-16)).ok()?;
         program.read_exact(&mut length).ok()?;
@@ -73,7 +78,13 @@ impl Bundle {
 
     /// Writes every file below `folder`. `done` counts the bytes meanwhile.
     pub fn unpack(&self, folder: &Path, done: &AtomicU64) -> Result<()> {
-        for (name, _, size) in &self.files {
+        self.unpack_some(&|_| true, folder, done)
+    }
+
+    /// Writes only the files whose names are wanted.
+    pub fn unpack_some(&self, is_wanted: &dyn Fn(&str) -> bool, folder: &Path, done: &AtomicU64) -> Result<()> {
+        let files: Vec<&Placed> = self.files.iter().filter(|(name, ..)| is_wanted(name)).collect();
+        for (name, _, size) in &files {
             let path = folder.join(name);
             std::fs::create_dir_all(path.parent().unwrap_or(folder))?;
             File::create(path)?.set_len(*size)?;
@@ -81,7 +92,10 @@ impl Bundle {
         let next = AtomicUsize::new(0);
         let work = || {
             while let Some((index, part)) = Some(next.fetch_add(1, Relaxed)).and_then(|index| Some((index, self.parts.get(index)?))) {
-                self.write(&self.read(part)?, (index * PART) as u64, folder)?;
+                let from = (index * PART) as u64;
+                if files.iter().any(|file| touches(file, from, from + part.size as u64)) {
+                    write(&files, &self.read(part)?, from, folder)?;
+                }
                 done.fetch_add(part.size as u64, Relaxed);
             }
             Ok(())
@@ -105,21 +119,25 @@ impl Bundle {
         let plain = unpacked(&packed, part.size).map_err(|_| broken())?;
         if sum(&plain) == part.sum { Ok(plain) } else { Err(broken()) }
     }
+}
 
-    /// Writes a piece of the row, which starts at `from`, into the files that it belongs to.
-    fn write(&self, piece: &[u8], from: u64, folder: &Path) -> Result<()> {
-        let to = from + piece.len() as u64;
-        for (name, start, size) in self.files.iter().filter(|(_, start, size)| *start < to && start + size > from) {
-            let (low, high) = (from.max(*start), to.min(start + size));
-            let file = OpenOptions::new().write(true).open(folder.join(name))?;
-            let (mut bytes, mut at) = (&piece[(low - from) as usize..(high - from) as usize], low - start);
-            while !bytes.is_empty() {
-                let written = file.seek_write(bytes, at)?;
-                (bytes, at) = (&bytes[written..], at + written as u64);
-            }
+/// Writes a piece of the row, which starts at `from`, into the files that it belongs to.
+fn write(files: &[&Placed], piece: &[u8], from: u64, folder: &Path) -> Result<()> {
+    let to = from + piece.len() as u64;
+    for (name, start, size) in files.iter().filter(|file| touches(file, from, to)) {
+        let (low, high) = (from.max(*start), to.min(start + size));
+        let file = OpenOptions::new().write(true).open(folder.join(name))?;
+        let (mut bytes, mut at) = (&piece[(low - from) as usize..(high - from) as usize], low - start);
+        while !bytes.is_empty() {
+            let written = file.seek_write(bytes, at)?;
+            (bytes, at) = (&bytes[written..], at + written as u64);
         }
-        Ok(())
     }
+    Ok(())
+}
+
+fn touches((_, start, size): &Placed, from: u64, to: u64) -> bool {
+    *start < to && start + size > from
 }
 
 /// Tells whether something arrived whole.

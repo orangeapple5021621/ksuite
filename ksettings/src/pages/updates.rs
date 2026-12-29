@@ -79,7 +79,8 @@ pub fn read() -> Vec<Group> {
         weeks => format!("{weeks} weeks"),
     }).collect();
     vec![
-        Group::new("", [now].into_iter().chain(restart).collect()),
+        Group::new("K Suite", super::suite::rows()),
+        Group::new("Windows", [now].into_iter().chain(restart).collect()),
         Group::new("Ready to install", ready),
         Group::new("Only if something does not work", optional),
         Group::new("How they arrive", vec![

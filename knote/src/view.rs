@@ -1305,7 +1305,7 @@ impl Note {
         let wide = (w - 24.0).min(if finder.line { 230.0 } else { 392.0 });
         let high = if finder.with.is_some() { 88.0 } else { 48.0 };
         let card = Rect::new(w - wide - 14.0, HEADER - 2.0 - (1.0 - finder.open.x) * 18.0, wide, high);
-        c.shadow(card, 14.0, 18.0, theme::shade(34));
+        c.shadow(card, 14.0, 18.0, theme::shadow(34));
         c.fill(card, 14.0, theme::raised());
         c.stroke(card, 14.0, 1.0, theme::line());
         // Clicks between the buttons stay in the bar.
@@ -1381,7 +1381,7 @@ impl Note {
         let (question, open) = (*question, open.x);
         c.fill(Rect::new(0.0, 0.0, w, h), 0.0, theme::sheet().fade(0.6 * open.clamp(0.0, 1.0)));
         let card = Rect::around(w / 2.0, h / 2.0 - 10.0 + (1.0 - open) * 22.0, 340.0, 138.0);
-        c.shadow(card, 18.0, 30.0, theme::shade(46));
+        c.shadow(card, 18.0, 30.0, theme::shadow(46));
         c.fill(card, 18.0, theme::raised());
         c.stroke(card, 18.0, 1.0, theme::line());
         let name = self.text.fit(&self.name(), TITLE, 180.0);

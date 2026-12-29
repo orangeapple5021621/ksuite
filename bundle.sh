@@ -8,9 +8,9 @@ files="$root/dist/files"
 rm -rf "$files"
 mkdir -p "$files"
 
-sh "$root/release.sh" kshell ktask ksettings kfiles knote kterm kpaint ksound kwall ksetup kdesk kpick kmic
+sh "$root/release.sh" kshell ktask ksettings kfiles knote kterm kcord kpaint ksound kwall ksetup kdesk kpick kmic
 built="$root/target/ship/release"
-for name in kshell ktask ksettings kfiles knote kterm kpaint ksound kwall ksetup; do cp "$built/$name.exe" "$files/"; done
+for name in kshell ktask ksettings kfiles knote kterm kcord kpaint ksound kwall ksetup; do cp "$built/$name.exe" "$files/"; done
 for name in kdesk kpick kmic; do cp "$built/$name.dll" "$files/"; done
 # Programs with 32 bits need a library of their own kind.
 TARGET=i686-pc-windows-msvc sh "$root/release.sh" kpick
@@ -28,3 +28,12 @@ python "$root/licences.py" "$(cygpath -w "$files/Licences.txt")"
 CPU=x86-64 sh "$root/release.sh" ksetup
 CARGO_TARGET_DIR="$root/target/fast-pack" nice -n 19 cargo run -q --release -p ksetup --features pack --example pack -- \
     "$(cygpath -w "$root/target/ship-x86-64/release/ksetup.exe")" "$(cygpath -w "$files")" "$(cygpath -w "$root/dist/K Suite.exe")"
+
+# Installed suites only take a new version that is signed with the key belonging to `ksetup/src/key.txt`.
+key=${RELEASE_KEY:-$root/this pc/release key.txt}
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
+rm -f "$root/dist/update.txt"
+if [ -f "$key" ]; then
+    CARGO_TARGET_DIR="$root/target/fast-pack" nice -n 19 cargo run -q --release -p ksetup --features pack --example seal -- \
+        "$(cygpath -w "$key")" "$(cygpath -w "$root/dist/K Suite.exe")" "$version" "$(cygpath -w "$root/dist/update.txt")"
+fi

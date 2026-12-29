@@ -1,6 +1,6 @@
 [package]
 name = "kterm"
-version = "1.0.0"
+version.workspace = true
 edition = "2021"
 
 [dependencies]

@@ -6,16 +6,23 @@ mod bloat;
 mod bundle;
 mod change;
 mod edge;
+mod fetch;
 mod files;
+mod icons;
 mod install;
 mod machine;
 mod packages;
 mod pointers;
+mod renew;
 mod running;
+mod seal;
 mod tune;
 mod view;
 
+use bundle::Bundle;
+use install::Outcome;
 use machine::Part;
+use renew::When;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 fn main() {
@@ -38,9 +45,16 @@ fn main() {
         }
         ["--machine", parts, on, user] => Part::named(parts).is_some_and(|parts| machine::run(&parts, on == "on", user).unwrap_or(false)),
         ["--guard", user] => {
-            machine::watch(user);
+            // A new version does by itself what `watch` does.
+            if renew::refresh(user).is_none() {
+                machine::watch(user);
+            }
             true
         }
+        // The bar and Settings ask for these.
+        ["--renew", when] => When::named(when).is_some_and(renew::run),
+        // An older version of this program has fetched this one and starts it.
+        ["--quiet"] => std::process::exit(std::env::current_exe().ok().and_then(|own| Bundle::open(&own)).map_or(Outcome::Failed, |bundle| install::renew(&bundle)) as i32),
         ["--shot", page, zoom, out] => kit::scale::at(zoom.parse().unwrap_or(1.0), || view::shot(page, out)).is_ok(),
         // Shows what installing looks like, and changes nothing.
         ["--play"] => view::open(true),

@@ -1,6 +1,6 @@
 [package]
 name = "tangerine"
-version = "1.0.0"
+version.workspace = true
 edition = "2021"
 
 [lib]
@@ -19,6 +19,7 @@ features = [
   "Win32_Graphics_Gdi",
   "Win32_Graphics_Dwm",
   "Win32_Security",
+  "Win32_Storage_FileSystem",
   "Win32_Storage_Xps",
   "Win32_Storage_EnhancedStorage",
   "Win32_System_Com_StructuredStorage",

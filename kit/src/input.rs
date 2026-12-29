@@ -36,7 +36,12 @@ impl Input {
         *self = Self::default();
     }
 
-    fn selection(&self) -> (usize, usize) {
+    pub fn caret(&self) -> usize {
+        self.caret
+    }
+
+    /// Where the selected part starts and ends, in bytes.
+    pub fn selection(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }
 
@@ -65,7 +70,8 @@ impl Input {
         }
     }
 
-    fn go(&mut self, to: usize, extend: bool) {
+    /// Moves the caret. With `extend`, everything on the way is selected.
+    pub fn go(&mut self, to: usize, extend: bool) {
         self.caret = to;
         if !extend {
             self.anchor = to;

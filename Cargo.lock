@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "brand"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "brotli",
  "flate2",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "fruit"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "fs-err"
@@ -955,15 +955,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "kcord"
+version = "1.1.0"
+dependencies = [
+ "kit",
+ "kpick",
+ "miniz_oxide 0.8.9",
+ "qrcodegen",
+ "serde",
+ "serde_json",
+ "webview2-com",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "kdesk"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "kfiles"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "kit",
  "kpick",
@@ -973,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "kit"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -982,14 +997,14 @@ dependencies = [
 
 [[package]]
 name = "kmic"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "kmusic"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "kit",
  "webview2-com",
@@ -999,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "knote"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "kit",
  "kpick",
@@ -1009,7 +1024,7 @@ dependencies = [
 
 [[package]]
 name = "kpaint"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "image-webp",
  "kit",
@@ -1022,7 +1037,7 @@ dependencies = [
 
 [[package]]
 name = "kpick"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -1030,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "ksettings"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "kit",
  "windows",
@@ -1039,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "ksetup"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "fruit",
  "kit",
@@ -1051,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "kshell"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "kit",
  "kpick",
@@ -1062,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "ksound"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "kit",
  "kmic",
@@ -1075,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "ktask"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "kit",
  "windows",
@@ -1083,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "kterm"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "alacritty_terminal",
  "gif",
@@ -1095,7 +1110,7 @@ dependencies = [
 
 [[package]]
 name = "kwall"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "kit",
  "windows",
@@ -1437,6 +1452,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1717,7 +1738,7 @@ checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "shield"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "adblock",
  "serde_json",
@@ -2045,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "tangerine"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "cef",
  "fruit",

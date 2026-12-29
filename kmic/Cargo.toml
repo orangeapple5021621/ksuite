@@ -1,6 +1,6 @@
 [package]
 name = "kmic"
-version = "1.0.0"
+version.workspace = true
 edition = "2021"
 
 # The library is both the plugin that Equalizer APO loads and the code the soundboard shares with it.

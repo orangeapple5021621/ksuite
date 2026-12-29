@@ -8,7 +8,7 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub struct Program {
-    id: u32,
+    pub id: u32,
     pub path: PathBuf,
 }
 
@@ -60,6 +60,22 @@ impl Program {
         let mut search = (self.id, false);
         let _ = unsafe { EnumWindows(Some(look), LPARAM((&raw mut search) as isize)) };
         search.1
+    }
+}
+
+impl Program {
+    /// Whether one of its windows has this title, even if nobody can see it.
+    pub fn owns(&self, title: &str) -> bool {
+        let (title, mut last) = (HSTRING::from(title), None);
+        while let Ok(window) = unsafe { FindWindowExW(None, last, None, &title) } {
+            let mut owner = 0;
+            unsafe { GetWindowThreadProcessId(window, Some(&mut owner)) };
+            if owner == self.id {
+                return true;
+            }
+            last = Some(window);
+        }
+        false
     }
 }
 

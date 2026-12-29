@@ -66,6 +66,9 @@ desktop menu = yes
 ; Dress Windows' lock and sign-in screens in your wallpaper, dark enough to read on: yes or no
 lock screen = yes
 
+; Get new versions of the suite by itself: yes or no
+updates = yes
+
 ; Folder a new Files window shows: a name from its sidebar (Desktop, Downloads...) or a full path
 files start = Downloads
 

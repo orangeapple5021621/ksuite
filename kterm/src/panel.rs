@@ -599,7 +599,7 @@ impl Panel {
         }
         let card = Rect { x: area.x + (1.0 - self.slide.x) * (area.w + 24.0), ..area };
         self.area = card;
-        c.shadow(card, 18.0, 28.0, theme::shade(60));
+        c.shadow(card, 18.0, 28.0, theme::shadow(60));
         c.fill(card, 18.0, theme::page());
         c.stroke(card, 18.0, 1.0, theme::line());
         self.hot.push((card, Hot::Sheet));
@@ -897,7 +897,7 @@ impl Panel {
                     c.fill(Rect { w: at - track.x, ..track }, 2.0, theme::accent());
                     let side = if self.held == Some(Hot::Slider(name)) { 18.0 } else { 16.0 };
                     let round = Rect::around(at, track.y + 2.0, side, side);
-                    c.shadow(round, side / 2.0, 5.0, theme::shade(50));
+                    c.shadow(round, side / 2.0, 5.0, theme::shadow(50));
                     c.fill(round, side / 2.0, theme::WHITE);
                     self.hot.push((Rect::new(track.x, track.y - 9.0, track.w, 22.0), Hot::Slider(name)));
                 }
@@ -982,7 +982,7 @@ impl Panel {
         let rainbow = Rect::new(area.x, shades.bottom() + 12.0, area.w, 14.0);
         c.lines(rainbow, |x| (rainbow.y, rainbow.h, rgb(hsv(x / rainbow.w, 1.0, 1.0))));
         let knob = Rect::around(rainbow.x + rainbow.w * hue, rainbow.centre().1, 8.0, 20.0);
-        c.shadow(knob, 4.0, 4.0, theme::shade(70));
+        c.shadow(knob, 4.0, 4.0, theme::shadow(70));
         c.fill(knob, 4.0, theme::WHITE);
         self.hot.push((rainbow.inset(-4.0), Hot::Hue));
 

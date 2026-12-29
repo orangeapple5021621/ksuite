@@ -5,6 +5,7 @@ use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::System::Registry::*;
 
 const KEY: PCWSTR = w!("Software\\kblur");
+const THEME: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_NAME: PCWSTR = w!("kblur");
 
@@ -51,6 +52,13 @@ impl Setting {
 
 pub fn load() {
     [&ENABLED, &LENGTH_MS, &STRENGTH].iter().for_each(|s| s.load());
+}
+
+pub fn apps_are_dark() -> bool {
+    let (mut light, mut size) = (1u32, 4u32);
+    let data = Some(&mut light as *mut u32 as *mut _);
+    let _ = unsafe { RegGetValueW(HKEY_CURRENT_USER, THEME, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, data, Some(&mut size)) };
+    light == 0
 }
 
 pub fn starts_with_windows() -> bool {

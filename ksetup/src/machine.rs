@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 const OPTIONS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
 const GUARD: &str = "K Suite";
 /// Programs that Windows itself starts. Those must lie where only administrators can change them.
-const COPIES: [&str; 4] = ["ktask.exe", "knote.exe", "kfiles.exe", "ksetup.exe"];
+pub const COPIES: [&str; 4] = ["ktask.exe", "knote.exe", "kfiles.exe", "ksetup.exe"];
 
 const SIGN_IN: [(&str, &str); 5] = [
     (r"Windows\System", "DisableAcrylicBackgroundOnLogon"),
@@ -70,6 +70,10 @@ impl Part {
 }
 
 pub fn folder() -> PathBuf {
+    // Windows puts its own value for the variable below into every new program.
+    #[cfg(feature = "rehearse")]
+    return PathBuf::from(std::env::var_os("KSETUP_MACHINE").expect("a rehearsal has a folder of its own"));
+    #[cfg(not(feature = "rehearse"))]
     PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or(r"C:\Program Files".into())).join("K Suite")
 }
 

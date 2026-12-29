@@ -58,6 +58,11 @@ pub fn shade(strength: u8) -> Color {
     pick(rgba(0x000000, strength), rgba(0xFFFFFF, (strength as f32 * 1.7) as u8))
 }
 
+/// What lies under a card. It is black in both looks, since light around a card would make it glow.
+pub fn shadow(strength: u8) -> Color {
+    pick(rgba(0x000000, strength), rgba(0x000000, strength.saturating_mul(2)))
+}
+
 /// The highlight colour as a see-through layer, for what is chosen or playing.
 pub fn tint(strength: f32) -> Color {
     accent().fade(if is_dark() { strength * 1.7 } else { strength })

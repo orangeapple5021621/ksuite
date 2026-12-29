@@ -26,6 +26,7 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `knote`  | Notepad                                                           | about 7 MB     |
 | `kpaint` | Paint: layers, 19 tools, 75 effects and adjustments               | about 16 MB    |
 | `kterm`  | Terminal: tabs, splits, looks, pictures and GIFs behind the text  | about 13 MB    |
+| `kcord`  | Kcord: a window of our own for Discord                             | about 13 MB, 8 MB without its window |
 | `tangerine` | the browser, on Chromium's engine, with a blocker built in     |                |
 | `ksound` | Soundboard: plays sounds and Spotify into the microphone          | about 9 MB     |
 | `kwall`  | the moving wallpaper behind the desktop's icons                   | see below      |
@@ -53,8 +54,27 @@ cursor blur, whose source it looks for in `kblur` here and then in the folder of
   Windows is busy with its own updates, Notepad, Paint and Terminal follow later by themselves (`packages::finish`).
 - `ksetup --replace on|off`, `--tune on|off`, `--apps on|off` and `--signin on|off` do one part; Settings has a switch for
   each, and updates keep to it.
+- Icons of your own: `kcord.ico` in `%LOCALAPPDATA%\ksuite\icons` takes the place of Kcord's icon at the next update, and so on
+  for the other programs.
 - `release.sh PROGRAM...` builds single programs for others, without the names of folders or people in them. `licences.py`
   collects the licences of all the code by other people.
+
+## New versions
+
+The suite keeps itself up to date (`ksetup/src/renew.rs`); a switch in Settings > Updates turns that off. Every six hours, and not
+during a game, `ksetup` asks GitHub for `update.txt` of the newest release and says nothing about who asks. If the version there is higher,
+it fetches the installer slowly, goes on later if the connection ends, and waits until nobody has touched the PC for three minutes
+or for the next sign-in. The files are exchanged without a window and without a question, in a few seconds. It waits while Tangerine is
+open. If the new bar does not come up, the version before is back right away. The four programs in Program Files follow at the next sign-in.
+
+- `update.txt` holds the version, the size and the SHA-256 of the installer, signed with ECDSA P-256. The public half of the key is
+  `ksetup/src/key.txt`. What is not signed with the other half, is older or has not arrived whole is never started.
+- The version of everything is in `Cargo.toml`. `bundle.sh` writes `dist/update.txt` if it finds the key (`RELEASE_KEY`). Both files belong
+  to a release with the tag `v1.2.3`, the installer as `K.Suite.exe`.
+- For versions of your own: `cargo run -p ksetup --features pack --example seal -- new KEY ksetup/src/key.txt` makes another key,
+  and `place` in `renew.rs` is where they come from. Whoever loses the key can no longer reach the suites out there.
+- `cargo build -p ksetup --features rehearse,pack --examples --bins` makes a version for trying this out with a server of one's own
+  (`KSETUP_STAGE`), a key that is no secret and stand-ins for the programs.
 
 ## Apps that it removes
 
@@ -81,7 +101,9 @@ where Windows' standard pointers are in use; whoever has chosen others keeps tho
 
 ## Changing how it looks
 
-Settings, "Look", "Light or dark mode" turns the whole suite black or white. Programs that are open follow at once.
+Settings, "Look", "Light or dark mode" turns the whole suite black or white, the browser and
+the menu of Cursor Blur included. Programs that are open follow at once. Another look picked in the browser's own settings
+stays until the suite is switched the next time (`tangerine/src/look.rs`).
 
 Right-click the bar's home button, choose "Customise the bar", edit `settings.txt` and save. The bar
 follows straight away. The file is `%LOCALAPPDATA%\ksuite\settings.txt`; every line is explained in it.
@@ -112,6 +134,32 @@ tests (`busy_cores...` in kit, `readings_make_sense` in ktask) without other loa
 --ignored --nocapture --test-threads=1` shows how long a frame, a reading or opening takes. Everything but the installer needs
 a processor from 2013 or later, which draws about twice as fast. Most programs have `--shot`, which saves a picture of a page
 without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen at 150 %.
+
+## Kcord
+
+`kcord` is written from scratch and is not Discord's app; Discord neither made nor allows it. Its terms forbid other apps, and it can
+close accounts for using them, so sign in with a second account until you trust it.
+
+- It says who it is (`Kcord/1.0`) and does nothing a person wouldn't do by hand. If Discord wants to see that somebody is
+  human, that person answers on Discord's own page.
+- Signing in works with a code that Discord's app on the phone reads (`door.rs`), or with email and password on Discord's own page,
+  which Windows' WebView2 shows inside the window for that moment (`page.rs`). No password passes through this program. The key that
+  comes back is kept by Windows (Credential Manager, "Kcord") and only ever goes to discord.com. Signing out deletes it.
+- Everything after that works without a browser engine: `net.rs` talks through Windows' own library, `wire.rs` reads what comes, `line.rs` holds the
+  line, `ask.rs` asks for things, and pictures are fetched in the size in which they are shown (`picture.rs`).
+- **Privacy.** It sends no usage reports and has no address to send any to: `net.rs` refuses every host but Discord's, sends no cookies and
+  follows no redirects, so pictures from elsewhere only ever come through Discord. Photos and films lose their place, time, camera and
+  what cameras hide behind the picture while they go out (`veil.rs`; jpg, png, webp, mp4, mov), and links lose what follows people around.
+  Others don't see typing unless the menu at the name says so; there are also "Appear offline" and "Hide from screen sharing".
+  Conversations are never written to the disk. What Discord itself keeps, like messages and the address of the PC, no app can change.
+- It can do messages, answers, reactions, files, threads and notifications, and shows friends, how they are there, folders of servers and
+  who a conversation is with. Calls, streams and forums are missing.
+- When Discord ends a sign-in, `kcord problem.txt` in `%LOCALAPPDATA%\ksuite` says with which number and after how long, without any key.
+- `KCORD_ICON` is the path of another `.res` file with an icon, for a build of one's own.
+- `kcord FILE...` puts files into the message that is being written. Closing the window leaves it running, for notifications;
+  the menu at its name can change that or quit.
+- `python kcord/stage.py 8765` plays a small made-up Discord. A build with `--features rehearse` talks to it when `KCORD_STAGE` is
+  `127.0.0.1:8765`; other builds don't know that variable. `kcord --shot LAYOUT W H OUT` draws the window with made-up people.
 
 ## Worth knowing
 
@@ -159,6 +207,8 @@ without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen
   dark through two functions of `uxtheme.dll` that only have numbers. Spotify shows its own black look in dark mode.
 - Animations keep the beat of the screen the window is on (`kit::pace`). `DwmFlush` would wake for every screen,
   which next to a second one with another refresh rate means uneven steps and frames nobody sees.
+- Start shows no blank icons: a game of Steam gets the cover Steam keeps of it, whatever else has none its first letter
+  (`kshell/src/tile.rs`), and icons that only exist in small are not left in the middle of Windows' empty frame.
 - The bar, Start and Alt+Tab share one thread, so nothing slow may run there: the look at the wallpaper that
   picks dark or light ink has a thread of its own, and Windows reports volume changes instead of being asked.
 - `explorer.exe` keeps running: it still draws the desktop and hosts the tray and notifications. When it ends, the

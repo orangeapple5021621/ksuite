@@ -9,32 +9,52 @@ use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 /// What was installed, one path on every line.
 const LIST: &str = "installed.txt";
 /// Where old versions wait that are still running. The bar empties it when it starts.
-const OLD: &str = "old";
+pub const OLD: &str = "old";
 
-/// Moves the files called `names` from `fresh` into `home`. Whatever is in the way steps aside, which even
-/// works for programs that are running. If one file cannot be moved, everything goes back.
-pub fn exchange(fresh: &Path, home: &Path, names: &[String]) -> Result<()> {
-    let old = home.join(OLD);
-    fs::create_dir_all(&old)?;
-    clear(&old);
+/// What has been moved, as long as it can still go back.
+pub struct Exchange {
+    moved: Vec<(PathBuf, PathBuf)>,
+    old: PathBuf,
+}
+
+impl Exchange {
+    pub fn settle(self) {
+        clear(&self.old);
+    }
+
+    pub fn undo(self) {
+        self.moved.iter().rev().for_each(|(from, to)| _ = fs::rename(to, from));
+    }
+}
+
+/// Moves the files called `names` from `fresh` into `home`. Whatever is in the way steps aside into `old`, which
+/// even works for programs that are running. If one file cannot be moved, everything goes back.
+pub fn exchange(fresh: &Path, home: &Path, old: &Path, names: &[String]) -> Result<Exchange> {
+    fs::create_dir_all(old)?;
+    clear(old);
+    fs::write(fresh.join(LIST), names.join("\n"))?;
     let mut moved = Vec::new();
     let mut go = |from: PathBuf, to: PathBuf| fs::rename(&from, &to).map(|_| moved.push((from, to)));
     let before = list(home);
     let gone = before.iter().filter(|name| !names.contains(name) && home.join(name).exists());
-    let mut all = names.iter().filter(|name| home.join(name).exists()).chain(gone).enumerate().try_for_each(|(i, name)| go(home.join(name), aside(&old, i, name)));
+    let names = || names.iter().map(String::as_str).chain([LIST]);
+    let present = names().filter(|name| home.join(name).exists());
+    let mut all = present.chain(gone.map(String::as_str)).enumerate().try_for_each(|(i, name)| go(home.join(name), aside(old, i, name)));
     if all.is_ok() {
-        all = names.iter().try_for_each(|name| {
+        all = names().try_for_each(|name| {
             let to = home.join(name);
             fs::create_dir_all(to.parent().unwrap_or(home))?;
             go(fresh.join(name), to)
         });
     }
-    if all.is_err() {
-        moved.iter().rev().for_each(|(from, to)| _ = fs::rename(to, from));
-        return all;
+    let exchange = Exchange { moved, old: old.into() };
+    match all {
+        Ok(()) => Ok(exchange),
+        Err(problem) => {
+            exchange.undo();
+            Err(problem)
+        }
     }
-    clear(&old);
-    fs::write(home.join(LIST), names.join("\n"))
 }
 
 /// Takes away what was installed and what the programs can make again. What the user made stays. A file that
@@ -103,7 +123,12 @@ mod tests {
         }
 
         fn exchange(&self, names: &[&str]) -> Result<()> {
-            exchange(&self.0.join("fresh"), &self.0.join("home"), &names.iter().map(|name| name.to_string()).collect::<Vec<_>>())
+            self.try_out(names).map(Exchange::settle)
+        }
+
+        fn try_out(&self, names: &[&str]) -> Result<Exchange> {
+            let home = self.0.join("home");
+            exchange(&self.0.join("fresh"), &home, &home.join(OLD), &names.iter().map(|name| name.to_string()).collect::<Vec<_>>())
         }
     }
 
@@ -131,6 +156,20 @@ mod tests {
         take_away(&place.0.join("home"));
         assert_eq!((place.read(r"home\a.exe"), place.read(r"home\notes.txt")), ("-".into(), "mine".into()));
         assert!(!place.0.join(r"home\sub").exists() && !place.0.join(r"home\old").exists() && !place.0.join(r"home\installed.txt").exists());
+    }
+
+    #[test]
+    fn an_exchange_can_be_taken_back() {
+        let place = Place::new("back");
+        for (name, text) in [(r"home\a", "1"), (r"home\sub\gone", "1"), (r"home\installed.txt", "a\nsub\\gone"), (r"fresh\a", "2"), (r"fresh\b", "2")] {
+            place.write(name, text);
+        }
+        let seen = || [r"home\a", r"home\b", r"home\sub\gone", r"home\installed.txt"].map(|name| place.read(name));
+        let before = seen();
+        let exchange = place.try_out(&["a", "b"]).unwrap();
+        assert_eq!(seen(), ["2", "2", "-", "a\nb"]);
+        exchange.undo();
+        assert_eq!(seen(), before);
     }
 
     #[test]

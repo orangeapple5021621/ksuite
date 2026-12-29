@@ -2,9 +2,13 @@
 resolver = "2"
 # Only there in a shared copy, and built by itself.
 exclude = ["kblur"]
-members = ["kit", "kshell", "ktask", "ksettings", "kfiles", "knote", "kterm", "kdesk", "kpaint", "kpick", "ksetup", "kmusic", "kmic", "ksound", "kwall", "tangerine", "tangerine/fruit", "tangerine/shield", "tangerine/brand"]
+members = ["kit", "kshell", "ktask", "ksettings", "kfiles", "knote", "kterm", "kcord", "kdesk", "kpaint", "kpick", "ksetup", "kmusic", "kmic", "ksound", "kwall", "tangerine", "tangerine/fruit", "tangerine/shield", "tangerine/brand"]
 # The browser needs its engine, which `tangerine/engine.sh` fetches.
-default-members = ["kit", "kshell", "ktask", "ksettings", "kfiles", "knote", "kterm", "kdesk", "kpaint", "kpick", "ksetup", "kmusic", "kmic", "ksound", "kwall"]
+default-members = ["kit", "kshell", "ktask", "ksettings", "kfiles", "knote", "kterm", "kcord", "kdesk", "kpaint", "kpick", "ksetup", "kmusic", "kmic", "ksound", "kwall"]
+
+# One number for everything. An installed suite takes a release for new if this is higher than its own.
+[workspace.package]
+version = "1.1.0"
 
 [workspace.dependencies]
 kit = { path = "kit" }

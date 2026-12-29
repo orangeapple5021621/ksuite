@@ -108,18 +108,16 @@ impl Library {
         pins().iter().filter_map(find).collect()
     }
 
+    /// Settings pages and what turns the PC off have a sign instead of an icon.
+    pub fn sign(&self, app: usize) -> Option<&'static str> {
+        let mut signs = kit::pages::PAGES.iter().map(|page| page.glyph).chain(POWER.iter().map(|power| power.2));
+        signs.nth(app.checked_sub(self.installed)?)
+    }
+
     pub fn icon(&self, app: usize) -> Option<Sprite> {
-        let path = &self.apps[app].path;
-        let index = if app < self.installed {
-            app
-        } else if path.starts_with("ms-settings:") {
-            self.apps[..self.installed].iter().position(|a| a.path.starts_with(WINDOWS_SETTINGS))?
-        } else {
-            return None;
-        };
-        let (file, start) = self.icons.as_ref()?;
+        let (file, start) = self.icons.as_ref().filter(|_| app < self.installed)?;
         let mut bytes = vec![0u8; ICON * ICON * 4];
-        let offset = start + (index * bytes.len()) as u64;
+        let offset = start + (app * bytes.len()) as u64;
         file.seek_read(&mut bytes, offset).ok()?;
         let px = bytes.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
         Some(Sprite::new(ICON, px).with_shadow())
@@ -191,9 +189,10 @@ pub const NOTEPAD: &str = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
 
 /// The suite's own programs in the order they are first pinned: name, file, and the id of the one of Windows'
 /// programs they replace. Those keep that id, so whatever was pinned before opens the new one.
-const SUITE: [(&str, &str, &str); 9] = [
+const SUITE: [(&str, &str, &str); 10] = [
     ("Files", "kfiles.exe", EXPLORER),
     ("Tangerine", "Tangerine\\Tangerine.exe", ""),
+    ("Kcord", "kcord.exe", ""),
     ("Notepad", "knote.exe", NOTEPAD),
     ("Paint", "kpaint.exe", ""),
     ("Terminal", "kterm.exe", TERMINAL),

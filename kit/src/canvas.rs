@@ -572,9 +572,15 @@ impl Canvas {
         });
     }
 
+    /// Fits the ready pixels of a square picture into `r`.
+    pub fn stretched(&mut self, px: &[u32], size: i32, r: Rect, opacity: f32) {
+        let r = self.grow(r);
+        self.stamp(px, size as usize, r, r, 0.0, opacity);
+    }
+
     pub fn sprite(&mut self, s: &Sprite, r: Rect, opacity: f32) {
         let r = self.grow(r);
-        self.stamp(s, r, r, 0.0, opacity);
+        self.stamp(&s.px, s.size, r, r, 0.0, opacity);
     }
 
     /// Fits a sprite into `r` after turning it clockwise around its middle by `turn`, in radians.
@@ -610,7 +616,7 @@ impl Canvas {
     pub fn picture(&mut self, s: &Sprite, frame: Rect, radius: f32, opacity: f32) {
         let (frame, radius) = (self.grow(frame), radius * self.scale);
         let side = frame.w.max(frame.h);
-        self.stamp(s, Rect::around(frame.centre().0, frame.centre().1, side, side), frame, radius, opacity);
+        self.stamp(&s.px, s.size, Rect::around(frame.centre().0, frame.centre().1, side, side), frame, radius, opacity);
     }
 
     /// Fills `frame` with a picture of any shape that is kept in the middle of a square.
@@ -619,25 +625,25 @@ impl Canvas {
         let middle = s.size / 2;
         let share = |at: &dyn Fn(usize) -> usize| (0..s.size).filter(|i| s.px[at(*i)] >> 24 > 0).count().max(1) as f32 / s.size.max(1) as f32;
         let side = (frame.w / share(&|x| middle * s.size + x)).max(frame.h / share(&|y| y * s.size + middle));
-        self.stamp(s, Rect::around(frame.centre().0, frame.centre().1, side, side), frame, radius, opacity);
+        self.stamp(&s.px, s.size, Rect::around(frame.centre().0, frame.centre().1, side, side), frame, radius, opacity);
     }
 
-    fn stamp(&mut self, s: &Sprite, r: Rect, frame: Rect, radius: f32, opacity: f32) {
+    fn stamp(&mut self, px: &[u32], size: usize, r: Rect, frame: Rect, radius: f32, opacity: f32) {
         let alpha = (opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-        if alpha == 0 || r.w < 1.0 || s.px.is_empty() {
+        if alpha == 0 || r.w < 1.0 || px.is_empty() {
             return;
         }
-        let ratio = s.size as f32 / r.w;
+        let ratio = size as f32 / r.w;
         let (x0, y0, x1, y1) = self.visible(frame);
         if x0 >= x1 {
             return;
         }
-        let columns: Vec<Between> = (x0..x1).map(|x| Between::new(x, r.x, ratio, s.size)).collect();
+        let columns: Vec<Between> = (x0..x1).map(|x| Between::new(x, r.x, ratio, size)).collect();
         let ends = between(frame.x + radius + 1.0, frame.right() - radius - 1.0);
         let mut line = vec![0; columns.len()];
         for y in y0..y1 {
-            let row = Between::new(y, r.y, ratio, s.size);
-            let (above, below) = (&s.px[row.from * s.size..][..s.size], &s.px[row.to * s.size..][..s.size]);
+            let row = Between::new(y, r.y, ratio, size);
+            let (above, below) = (&px[row.from * size..][..size], &px[row.to * size..][..size]);
             for (p, column) in line.iter_mut().zip(&columns) {
                 *p = blend([above[column.from], above[column.to], below[column.from], below[column.to]], column.part, row.part);
             }

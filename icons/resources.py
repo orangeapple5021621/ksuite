@@ -118,6 +118,23 @@ def paint(size):
     return picture.resize((size, size), Image.LANCZOS)
 
 
+def chat(size):
+    """A white speech bubble with three orange dots on the suite's dark square."""
+    zoom = 8
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    left, top, right, bottom = (round(size * part) * zoom for part in (0.19, 0.22, 0.81, 0.67))
+    draw.rounded_rectangle((left, top, right - 1, bottom - 1), (bottom - top) * 0.42, fill='white')
+    draw.polygon([(left + s * 0.09, bottom - s * 0.09), (left + s * 0.26, bottom - 1), (left + s * 0.07, bottom + s * 0.105)], fill='white')
+    dot, middle = max(2, round(size * 0.085)) * zoom / 2, (top + bottom) / 2
+    for i in (-1, 0, 1):
+        x = (left + right) / 2 + i * max(3, round(size * 0.135)) * zoom
+        draw.ellipse((x - dot, middle - dot, x + dot - 1, middle + dot - 1), fill=(255, 122, 26, 255))
+    return picture.resize((size, size), Image.LANCZOS)
+
+
 def fruit(size):
     """The orange, as the browser's and the installer's own code draws it."""
     drawn = subprocess.run(['cargo', 'run', '-q', '-p', 'fruit', '--example', 'raw', '--', str(size)], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), stdout=subprocess.PIPE, check=True)
@@ -173,6 +190,7 @@ write('kshell', 'Bar and Start menu', [glyph(0xE8A9, n) for n in SIZES])
 write('ktask', 'Task Manager', [glyph(0xEEA1, n) for n in SIZES])
 write('knote', 'Notepad', [note(n) for n in SIZES])
 write('kterm', 'Terminal', [terminal(n) for n in SIZES])
+write('kcord', 'Kcord', [chat(n) for n in SIZES])
 write('kpaint', 'Paint', [paint(n) for n in SIZES])
 write('kfiles', 'Files', [folder(n) for n in SIZES])
 write('kmusic', 'Spotify', [glyph(0xEC4F, n) for n in SIZES])

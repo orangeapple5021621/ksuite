@@ -3,7 +3,7 @@
 use crate::bundle::Bundle;
 use crate::edge::{COPILOT, EDGE};
 use crate::machine::{self, Part};
-use crate::{bloat, change, files, packages, pointers, running, tune};
+use crate::{bloat, change, files, icons, packages, pointers, running, tune};
 use kit::registry::{self, forget, set_number, set_text, MACHINE, USER};
 use std::io::{Error, Result};
 use std::os::windows::process::CommandExt;
@@ -17,9 +17,23 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::*;
 
+#[cfg(not(feature = "rehearse"))]
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// The entry in Windows' list of installed apps.
+#[cfg(not(feature = "rehearse"))]
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\K Suite";
+/// The title of the window that the bar listens with.
+#[cfg(not(feature = "rehearse"))]
+const BAR_WINDOW: &str = "kshell start";
+
+/// A rehearsal must not touch the suite that is in use.
+#[cfg(feature = "rehearse")]
+const RUN: &str = r"Software\ksuite\Setup rehearsal\Run";
+#[cfg(feature = "rehearse")]
+const ENTRY: &str = r"Software\ksuite\Setup rehearsal\Entry";
+#[cfg(feature = "rehearse")]
+const BAR_WINDOW: &str = "kshell rehearsal";
+
 const THEME: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const BAR: &str = "kshell.exe";
 const BLUR: &str = "kblur.exe";
@@ -38,6 +52,9 @@ const AT_NEXT_SIGN_IN: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnc
 pub const REPLACED: &str = "replaced apps.txt";
 pub const TUNED: &str = "tuned apps.txt";
 pub const TUNED_VALUES: &str = "tuned.txt";
+/// Where new versions are fetched to, and in it the files that one has replaced until it runs.
+pub const UPDATE: &str = "update";
+pub const BEFORE: &str = "before";
 const CLEARING: &str = "Clearing out what nobody needs";
 const RETURNING: &str = "Giving Windows its own versions back";
 
@@ -112,27 +129,12 @@ pub fn obstacle() -> Option<&'static str> {
 
 /// Returns false if Windows' own versions had to stay, because the user did not give permission.
 pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
-    const SPARE: u64 = 300 << 20;
     let (is_new, home) = (!is_installed(), kit::settings::folder());
-    let fresh = home.join("new");
-    let _ = std::fs::remove_dir_all(&fresh);
-    if files::room(&home).is_some_and(|room| room < bundle.size() + SPARE) {
-        return Err(Error::other("There is not enough room on the disk."));
-    }
-    let done = AtomicU64::new(0);
-    std::thread::scope(|scope| {
-        let work = scope.spawn(|| bundle.unpack(&fresh, &done));
-        while !work.is_finished() {
-            say(0.45 * done.load(Relaxed) as f32 / bundle.size() as f32, "Unpacking");
-            std::thread::sleep(Duration::from_millis(30));
-        }
-        work.join().unwrap_or_else(|_| Err(Error::other("The files could not be unpacked.")))
-    })?;
+    let fresh = unpack(bundle, &home, say)?;
     wait_until_closed(&home.join("Tangerine"), &|text| say(0.45, text));
     say(0.46, "Copying");
     stop_the_bar(&home);
-    let names: Vec<String> = bundle.names().map(String::from).collect();
-    let copied = files::exchange(&fresh, &home, &names);
+    let copied = files::exchange(&fresh, &home, &home.join(files::OLD), &names(bundle)).map(files::Exchange::settle);
     let _ = std::fs::remove_dir_all(&fresh);
     if let Err(problem) = copied {
         start(&home.join(BAR));
@@ -173,6 +175,114 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
     Ok(allowed)
 }
 
+/// How bringing a new version without a window has ended. The number is what the program ends with.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Outcome {
+    Done = 0,
+    Failed = 1,
+    /// The browser is open, whose engine cannot be exchanged under it.
+    InTheWay = 3,
+    /// The new version did not start, and the one before is back.
+    Undone = 4,
+}
+
+impl From<Option<i32>> for Outcome {
+    fn from(code: Option<i32>) -> Self {
+        [Self::Done, Self::InTheWay, Self::Undone].into_iter().find(|outcome| Some(*outcome as i32) == code).unwrap_or(Self::Failed)
+    }
+}
+
+/// Exchanges the files of the suite without a window and without a question. What the user has allowed before
+/// stays as it is, and nothing is asked for or changed in Windows that was not already.
+pub fn renew(bundle: &Bundle) -> Outcome {
+    let home = kit::settings::folder();
+    if obstacle().is_some() || !is_installed() {
+        return Outcome::Failed;
+    }
+    if is_the_browser_open(&home) {
+        return Outcome::InTheWay;
+    }
+    let Ok(fresh) = unpack(bundle, &home, &|_, _| ()) else { return Outcome::Failed };
+    // Unpacking takes a while.
+    let outcome = if is_the_browser_open(&home) { Outcome::InTheWay } else { swap(bundle, &home, &fresh) };
+    let _ = std::fs::remove_dir_all(&fresh);
+    outcome
+}
+
+fn swap(bundle: &Bundle, home: &Path, fresh: &Path) -> Outcome {
+    let before = home.join(UPDATE).join(BEFORE);
+    stop_the_bar(home);
+    let Ok(exchange) = files::exchange(fresh, home, &before, &names(bundle)) else {
+        start(&home.join(BAR));
+        return Outcome::Failed;
+    };
+    introduce(home);
+    start(&home.join(BAR));
+    if does_the_bar_live(home) {
+        enter(home, bundle.size(), false);
+        exchange.settle();
+        return Outcome::Done;
+    }
+    bars(home).iter().for_each(running::Program::end);
+    exchange.undo();
+    introduce(home);
+    start(&home.join(BAR));
+    Outcome::Undone
+}
+
+/// Lets the programs tell Windows about themselves, and fills the Start menu.
+fn introduce(home: &Path) {
+    run(home, BAR, &["--claim", "on"]);
+    run(home, BROWSER, &["--register"]);
+    run(home, BAR, &["--claim", "again"]);
+    run(home, BAR, &["--index"]);
+}
+
+pub fn is_the_browser_open(home: &Path) -> bool {
+    !running::below(&home.join("Tangerine")).is_empty()
+}
+
+fn bars(home: &Path) -> Vec<running::Program> {
+    running::below(home).into_iter().filter(|program| program.path.ends_with(BAR)).collect()
+}
+
+/// Whether the bar comes up and is still the same one a little later. After a crash it starts over.
+fn does_the_bar_live(home: &Path) -> bool {
+    const PATIENCE: usize = 100;
+    const TRIAL: Duration = Duration::from_secs(6);
+    let shown = || bars(home).iter().find(|bar| bar.owns(BAR_WINDOW)).map(|bar| bar.id);
+    let first = (0..PATIENCE).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(200));
+        shown()
+    });
+    std::thread::sleep(if first.is_some() { TRIAL } else { Duration::ZERO });
+    first.is_some() && shown() == first
+}
+
+fn names(bundle: &Bundle) -> Vec<String> {
+    bundle.names().map(String::from).collect()
+}
+
+/// Returns the folder where everything lies now.
+fn unpack(bundle: &Bundle, home: &Path, say: Say) -> Result<PathBuf> {
+    const SPARE: u64 = 300 << 20;
+    let (fresh, done) = (home.join("new"), AtomicU64::new(0));
+    let _ = std::fs::remove_dir_all(&fresh);
+    if files::room(home).is_some_and(|room| room < bundle.size() + SPARE) {
+        return Err(Error::other("There is not enough room on the disk."));
+    }
+    std::thread::scope(|scope| {
+        let work = scope.spawn(|| bundle.unpack(&fresh, &done));
+        while !work.is_finished() {
+            say(0.45 * done.load(Relaxed) as f32 / bundle.size() as f32, "Unpacking");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        work.join().unwrap_or_else(|_| Err(Error::other("The files could not be unpacked.")))
+    })?;
+    icons::dress(&fresh, &home.join("icons"));
+    Ok(fresh)
+}
+
 /// Gives Windows everything back, and then removes the suite. Returns false if some of the replaced
 /// programs of Windows are not back yet.
 pub fn remove(say: Say) -> Result<bool> {
@@ -195,6 +305,7 @@ pub fn remove(say: Say) -> Result<bool> {
     say(0.8, "Removing K Suite");
     run(&home, BAR, &["--claim", "off"]);
     run(&home, "kwall.exe", &["--stop"]);
+    run(&home, "kcord.exe", &["--forget"]);
     run(&home, "ksound.exe", &["--detach"]);
     run(&home, BROWSER, &["--unregister"]);
     stop_the_bar(&home);

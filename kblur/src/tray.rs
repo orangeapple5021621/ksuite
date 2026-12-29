@@ -2,9 +2,9 @@
 
 use crate::settings::{self, ENABLED, LENGTH_MS, STRENGTH};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use windows::core::{w, Result, HSTRING, PCWSTR};
+use windows::core::{w, Result, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -91,7 +91,29 @@ unsafe fn toggle(window: HWND) {
     show_icon(window, NIM_MODIFY);
 }
 
+/// Light or dark like the K Suite, or like Windows' apps where there is none.
+fn is_dark() -> bool {
+    let file = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ksuite\\settings.txt");
+    let mode = |text: String| text.lines().filter_map(|line| line.split_once('=')).filter(|(name, _)| name.trim() == "mode").last().map(|(_, mode)| mode.trim() == "dark");
+    std::fs::read_to_string(file).ok().and_then(mode).unwrap_or_else(settings::apps_are_dark)
+}
+
+/// Windows knows dark menus, but only tells by number how to get them.
+unsafe fn darken_menus(on: bool) {
+    const SET_PREFERRED_APP_MODE: usize = 135;
+    const FLUSH_MENU_THEMES: usize = 136;
+    const FORCE_DARK: i32 = 2;
+    let Ok(uxtheme) = LoadLibraryW(w!("uxtheme.dll")) else { return };
+    let find = |number: usize| GetProcAddress(uxtheme, PCSTR(number as *const u8));
+    let (Some(set), Some(flush)) = (find(SET_PREFERRED_APP_MODE), find(FLUSH_MENU_THEMES)) else { return };
+    let set: extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+    let flush: extern "system" fn() = std::mem::transmute(flush);
+    set(if on { FORCE_DARK } else { 0 });
+    flush();
+}
+
 unsafe fn open_menu(window: HWND) {
+    darken_menus(is_dark());
     let Ok(menu) = CreatePopupMenu() else { return };
     let checked = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
     let submenu = |title: PCWSTR, base: usize, items: &[(PCWSTR, u32)], current: u32| {

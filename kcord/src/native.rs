@@ -1,0 +1,199 @@
+//! What the window needs from Windows itself.
+
+use crate::model::Attached;
+use kit::registry::{number, set_number, set_text, values, USER};
+use kit::Win;
+use kpick::files::Wish;
+use std::path::{Path, PathBuf};
+use windows::core::{w, Result, HSTRING};
+use windows::Data::Xml::Dom::XmlDocument;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+
+/// A rehearsal keeps away from what belongs to the real program.
+const KEY: &str = if cfg!(feature = "rehearse") { r"Software\ksuite\Kcord rehearsal" } else { r"Software\ksuite\Kcord" };
+
+pub fn choose_files(win: Win) -> Vec<PathBuf> {
+    let wish = Wish { mode: "many", title: "Send files", near: None, name: "", types: &[("Every file", "*.*")], kind: 0 };
+    kit::window::modal(|| wish.ask(win.hwnd))
+}
+
+/// Anybody can write a link, so only addresses of pages are opened.
+pub fn open_link(address: &str) {
+    if ["http://", "https://"].iter().any(|start| address.starts_with(start)) {
+        unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(crate::veil::plain_address(address)), None, None, SW_SHOWNORMAL) };
+    }
+}
+
+/// Shows a file in Files.
+pub fn show_in_files(path: &Path) {
+    let files = kit::sibling("kfiles.exe").unwrap_or("explorer.exe".into());
+    let _ = std::process::Command::new(files).arg("--select").arg(path).spawn();
+}
+
+/// How a file looks in a message before it has left.
+pub fn attached(path: &Path) -> Attached {
+    let size = std::fs::metadata(path).map_or(0, |about| about.len());
+    let (w, h) = crate::picture::size(path).unwrap_or_default();
+    Attached { name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(), small: format!("file:{}", path.display()), size, w, h, ..Default::default() }
+}
+
+/// Writes down where Discord's words could not be understood, for whoever repairs it. It says of which kind the
+/// next few signs are, but not what they are: letters become `a` and digits `1`.
+pub fn note(what: &str, rest: Option<&str>) {
+    let shape = |c: char| if c.is_alphabetic() { 'a' } else if c.is_numeric() { '1' } else { c };
+    let shape: String = rest.unwrap_or_default().chars().take(40).map(shape).collect();
+    let _ = std::fs::write(kit::settings::folder().join("kcord problem.txt"), format!("{what}: {shape}\n"));
+}
+
+/// Files that were copied in Files.
+pub fn pasted_files() -> Vec<PathBuf> {
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    const FILES: u32 = 15;
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return Vec::new();
+        }
+        let mut files = Vec::new();
+        if let Ok(data) = GetClipboardData(FILES) {
+            let list = HDROP(data.0);
+            for i in 0..DragQueryFileW(list, u32::MAX, None) {
+                let mut path = [0u16; 1024];
+                let long = DragQueryFileW(list, i, Some(&mut path)) as usize;
+                files.push(PathBuf::from(String::from_utf16_lossy(&path[..long])));
+            }
+        }
+        let _ = CloseClipboard();
+        files
+    }
+}
+
+fn is_on(name: &str) -> bool {
+    number(USER, KEY, name) != Some(0)
+}
+
+pub fn may_notify() -> bool {
+    is_on("Notify")
+}
+
+pub fn set_notify(on: bool) {
+    set_number(KEY, "Notify", on as u32);
+}
+
+/// Whether the program goes on without its window, so that it can tell about new messages.
+pub fn stays() -> bool {
+    is_on("Stay")
+}
+
+pub fn set_stays(on: bool) {
+    set_number(KEY, "Stay", on as u32);
+}
+
+fn is_wanted(name: &str) -> bool {
+    number(USER, KEY, name) == Some(1)
+}
+
+/// Whether others see that something is being written here.
+pub fn tells_typing() -> bool {
+    is_wanted("Tell typing")
+}
+
+pub fn set_tells_typing(on: bool) {
+    set_number(KEY, "Tell typing", on as u32);
+}
+
+/// Whether the person of a conversation is shown beside it.
+pub fn shows_profile() -> bool {
+    is_on("Profile")
+}
+
+pub fn set_shows_profile(on: bool) {
+    set_number(KEY, "Profile", on as u32);
+}
+
+/// Whether others see this account as offline.
+pub fn is_unseen() -> bool {
+    is_wanted("Unseen")
+}
+
+pub fn set_unseen(on: bool) {
+    set_number(KEY, "Unseen", on as u32);
+}
+
+/// Whether the window is left out when the screen is shared or recorded.
+pub fn is_hidden() -> bool {
+    is_wanted("Hidden")
+}
+
+pub fn set_hidden(on: bool) {
+    set_number(KEY, "Hidden", on as u32);
+}
+
+pub fn hide_from_screens(win: Win) {
+    let how = if is_hidden() { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    let _ = unsafe { SetWindowDisplayAffinity(win.hwnd, how) };
+}
+
+/// Windows writes notifications down, so they go once they have been seen.
+pub fn clear_notices() {
+    let _ = ToastNotificationManager::History().and_then(|history| history.ClearWithId(&HSTRING::from(ID)));
+}
+
+/// Shows a notification like every other program does. A click on it starts this program once more,
+/// which then only calls the window that is there.
+pub fn notify(title: &str, text: &str) {
+    if may_notify() {
+        let _ = show_notice(title, text);
+    }
+}
+
+const ID: &str = if cfg!(feature = "rehearse") { "KSuite.Kcord.Rehearsal" } else { "KSuite.Kcord" };
+const ENTRY: &str = if cfg!(feature = "rehearse") { r"Software\Classes\AppUserModelId\KSuite.Kcord.Rehearsal" } else { r"Software\Classes\AppUserModelId\KSuite.Kcord" };
+
+/// Takes this program out of Windows' list of those that send notifications.
+pub fn forget() {
+    values(USER, ENTRY).iter().for_each(|name| kit::registry::forget(ENTRY, name));
+}
+
+fn show_notice(title: &str, text: &str) -> Result<()> {
+    let own = std::env::current_exe().unwrap_or_default();
+    [("DisplayName", "Kcord"), ("IconUri", &own.to_string_lossy()), ("LaunchUri", &own.to_string_lossy())].iter().for_each(|(name, value)| set_text(ENTRY, name, value));
+    let notice = XmlDocument::new()?;
+    notice.LoadXml(&HSTRING::from("<toast><visual><binding template='ToastGeneric'><text/><text/></binding></visual></toast>"))?;
+    let lines = notice.GetElementsByTagName(&HSTRING::from("text"))?;
+    for (at, words) in [title, text].into_iter().enumerate() {
+        // As plain text, whatever somebody wrote.
+        let words: String = words.chars().filter(|c| !c.is_control()).take(300).collect();
+        lines.Item(at as u32)?.AppendChild(&notice.CreateTextNode(&HSTRING::from(words))?)?;
+    }
+    let notice = ToastNotification::CreateToastNotification(&notice)?;
+    notice.SetSuppressPopup(crate::home::is_rehearsal())?;
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(ID))?.Show(&notice)
+}
+
+/// The window of the copy of this program that already runs.
+pub fn running() -> Option<HWND> {
+    let own = std::env::current_exe().ok()?;
+    let mut last = None;
+    while let Ok(window) = unsafe { FindWindowExW(None, last, w!("ksuite"), w!("Kcord")) } {
+        let mut id = 0;
+        unsafe { GetWindowThreadProcessId(window, Some(&mut id)) };
+        if kit::program::path_of(id).eq_ignore_ascii_case(&own.to_string_lossy()) {
+            return Some(window);
+        }
+        last = Some(window);
+    }
+    None
+}
+
+pub fn keep_size((w, h): (i32, i32)) {
+    set_number(KEY, "Width", w as u32);
+    set_number(KEY, "Height", h as u32);
+}
+
+pub fn kept_size() -> Option<(i32, i32)> {
+    let read = |name| number(USER, KEY, name).map(|n| n as i32).filter(|n| (300..10_000).contains(n));
+    Some((read("Width")?, read("Height")?))
+}

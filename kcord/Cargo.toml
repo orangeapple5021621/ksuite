@@ -1,0 +1,43 @@
+[package]
+name = "kcord"
+version.workspace = true
+edition = "2021"
+
+[features]
+# Lets the program talk to a made-up Discord on this PC. Never on in a release.
+rehearse = []
+
+[dependencies]
+kit.workspace = true
+kpick = { path = "../kpick" }
+miniz_oxide = "0.8"
+qrcodegen = "1.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+webview2-com = "0.39"
+windows-core = "0.62.2"
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Data_Xml_Dom",
+  "UI_Notifications",
+  "Win32_Foundation",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Imaging",
+  "Win32_Networking_WinHttp",
+  "Win32_Security_Credentials",
+  "Win32_Security_Cryptography",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Ole",
+  "Win32_System_Time",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+]

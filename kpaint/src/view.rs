@@ -1322,7 +1322,7 @@ impl Paint {
         let (ask, open) = (*ask, open.x);
         c.fill(Rect::new(0.0, 0.0, w, h), 0.0, theme::page().fade(0.62 * open.clamp(0.0, 1.0)));
         let card = Rect::around(w / 2.0, h / 2.0 - 10.0 + (1.0 - open) * 22.0, 400.0, 146.0);
-        c.shadow(card, 18.0, 30.0, theme::shade(46));
+        c.shadow(card, 18.0, 30.0, theme::shadow(46));
         c.fill(card, 18.0, theme::raised());
         c.stroke(card, 18.0, 1.0, theme::line());
         let name = self.ui.text.fit(&self.tabs[self.at].editor.picture.name.clone(), TITLE, 220.0);

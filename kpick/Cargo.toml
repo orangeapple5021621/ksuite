@@ -1,6 +1,6 @@
 [package]
 name = "kpick"
-version = "1.0.0"
+version.workspace = true
 edition = "2021"
 
 # Programs load this library when they ask Windows for its window to open or save a file.

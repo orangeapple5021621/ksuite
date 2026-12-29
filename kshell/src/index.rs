@@ -2,8 +2,11 @@
 //! loading shell icons leaves tens of megabytes behind in whoever does it.
 
 use crate::apps::{self, App, ICON};
+use crate::tile;
+use kit::{Sprite, Text};
 use std::collections::HashMap;
 use std::io::Write;
+use std::path::Path;
 use windows::core::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
@@ -12,10 +15,23 @@ use windows::Win32::UI::Shell::*;
 const DOCUMENTS: [&str; 8] = [".txt", ".pdf", ".html", ".htm", ".chm", ".url", ".rtf", ".ico"];
 
 pub fn build() -> Result<()> {
+    let suite = apps::suite(kit::sibling);
+    apps::pin_new(&suite);
+    write(&apps::file("apps.idx"), gather(&suite)?)
+}
+
+/// `--shot-index`: writes the list into another folder, for pictures of a menu that isn't installed.
+pub fn shot(folder: &str) -> Result<()> {
+    write(&Path::new(folder).join("apps.idx"), gather(&apps::suite(kit::sibling))?)
+}
+
+/// How many entries there are, their texts and their icons.
+type Index = (u32, Vec<u8>, Vec<u8>);
+
+fn gather(suite: &[(App, String)]) -> Result<Index> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let mut found = installed()?;
     // Notes that were never saved are still in Windows' own version, so it stays within reach.
-    let suite = apps::suite(kit::sibling);
     if found.iter().any(|app| app.path == apps::NOTEPAD) && apps::own_version(apps::NOTEPAD).is_some() {
         found.push(App { name: "Windows Notepad".into(), path: apps::shell_path(apps::NOTEPAD), runs: 0 });
     }
@@ -23,8 +39,7 @@ pub fn build() -> Result<()> {
     for app in &mut found {
         app.runs += runs.iter().filter(|(name, _)| same_app(name, app)).map(|(_, n)| n).sum::<u32>();
     }
-    join(&mut found, &suite);
-    apps::pin_new(&suite);
+    join(&mut found, suite);
     for (path, _) in apps::pins() {
         let is_file = path.contains(":\\") && std::path::Path::new(&path).exists();
         if is_file && !found.iter().any(|a| a.path == path) {
@@ -33,36 +48,56 @@ pub fn build() -> Result<()> {
     }
     found.sort_by(|a, b| b.runs.cmp(&a.runs).then_with(|| is_guid(&a.path).cmp(&is_guid(&b.path))));
     let mut seen: std::collections::HashSet<String> = suite.iter().map(|(app, _)| app.name.to_lowercase()).collect();
-    found.retain(|a| own_file(&suite, &a.path).is_some() || seen.insert(a.name.to_lowercase()));
+    found.retain(|a| own_file(suite, &a.path).is_some() || seen.insert(a.name.to_lowercase()));
 
+    let (blank, mut text) = (Blank::learn(), Text::new());
     let mut header = Vec::new();
     let mut icons = Vec::with_capacity(found.len() * ICON * ICON * 4);
     let mut count = 0u32;
     for app in &found {
-        let source = own_file(&suite, &app.path).map_or_else(|| apps::shell_path(&app.path), String::from);
+        let source = own_file(suite, &app.path).map_or_else(|| apps::shell_path(&app.path), String::from);
         let Some(icon) = kit::icon::load(&source, 256) else { continue };
         for text in [&app.name, &app.path] {
             header.extend((text.len() as u16).to_le_bytes());
             header.extend(text.as_bytes());
         }
         header.extend(app.runs.to_le_bytes());
-        icons.extend(kit::icon::normalise(&icon, ICON).px.iter().flat_map(|p| p.to_le_bytes()));
+        let icon = kit::icon::normalise(&icon, ICON);
+        let icon = if blank.is_it(&icon) { tile::cover(&app.path).unwrap_or_else(|| tile::letter(&app.name, &mut text)) } else { icon };
+        icons.extend(icon.px.iter().flat_map(|p| p.to_le_bytes()));
         count += 1;
     }
-    write(count, &header, &icons).map_err(|e| Error::new(HRESULT(-1), e.to_string()))
+    Ok((count, header, icons))
+}
+
+/// What Windows shows for programs and files without an icon.
+struct Blank([Option<Sprite>; 2]);
+
+impl Blank {
+    fn learn() -> Self {
+        let windows = std::env::var("SystemRoot").unwrap_or_default();
+        Self([r"System32\where.exe", r"System32\drivers\etc\hosts"].map(|file| {
+            kit::icon::load(&format!(r"{windows}\{file}"), 256).map(|icon| kit::icon::normalise(&icon, ICON))
+        }))
+    }
+
+    fn is_it(&self, icon: &Sprite) -> bool {
+        let differs = |a: &u32, b: &u32| [24, 16, 8, 0].iter().any(|shift| (a >> shift & 255).abs_diff(b >> shift & 255) > 12);
+        self.0.iter().flatten().any(|blank| blank.px.iter().zip(&icon.px).filter(|(a, b)| differs(a, b)).count() < ICON * ICON / 200)
+    }
 }
 
 /// Writes beside the old index and swaps it in, so a reader never sees half a file.
-fn write(count: u32, header: &[u8], icons: &[u8]) -> std::io::Result<()> {
-    let (path, fresh) = (apps::file("apps.idx"), apps::file("apps.new"));
+fn write(path: &Path, (count, header, icons): Index) -> Result<()> {
+    let fresh = path.with_extension("new");
     let mut file = std::fs::File::create(&fresh)?;
     file.write_all(apps::MAGIC)?;
     file.write_all(&count.to_le_bytes())?;
     file.write_all(&(header.len() as u32).to_le_bytes())?;
-    file.write_all(header)?;
-    file.write_all(icons)?;
+    file.write_all(&header)?;
+    file.write_all(&icons)?;
     drop(file);
-    std::fs::rename(fresh, path)
+    Ok(std::fs::rename(fresh, path)?)
 }
 
 fn own_file<'a>(suite: &'a [(App, String)], path: &str) -> Option<&'a str> {

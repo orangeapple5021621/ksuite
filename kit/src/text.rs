@@ -24,6 +24,7 @@ pub struct Style {
     weight: u16,
     /// Every line is equally high, whatever letters it has.
     even: bool,
+    slanted: bool,
     /// How large it really is, in percent.
     grown: u16,
     /// Only the soft edge around the letters.
@@ -41,12 +42,16 @@ impl Style {
     }
 
     pub const fn family(family: &'static str, size: f32) -> Self {
-        Self { family, tenths: (size * 10.0) as u16, weight: 400, even: false, grown: 100, halo: false }
+        Self { family, tenths: (size * 10.0) as u16, weight: 400, even: false, slanted: false, grown: 100, halo: false }
     }
 
     /// For text of many lines.
     pub const fn lines(family: &'static str, size: f32) -> Self {
         Self { even: true, ..Self::family(family, size) }
+    }
+
+    pub const fn slanted(self) -> Self {
+        Self { slanted: true, ..self }
     }
 
     fn at(self, scale: f32) -> Self {
@@ -182,7 +187,7 @@ impl Text {
                     &HSTRING::from(style.family),
                     None,
                     DWRITE_FONT_WEIGHT(style.weight as i32),
-                    DWRITE_FONT_STYLE_NORMAL,
+                    if style.slanted { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL },
                     DWRITE_FONT_STRETCH_NORMAL,
                     style.size(),
                     w!("en-us"),

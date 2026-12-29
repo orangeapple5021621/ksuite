@@ -1,0 +1,69 @@
+#![windows_subsystem = "windows"]
+
+mod ask;
+mod beside;
+mod brush;
+mod cover;
+mod demo;
+mod door;
+mod friends;
+mod home;
+mod key;
+mod lay;
+mod line;
+mod markup;
+mod model;
+mod native;
+mod net;
+mod page;
+mod picture;
+mod post;
+mod side;
+mod talk;
+mod time;
+mod veil;
+mod view;
+mod wire;
+mod write;
+
+use kit::{Event, Win};
+use std::path::PathBuf;
+use view::Chat;
+use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::UI::Shell::DragAcceptFiles;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    if let ["--shot", layout, w, h, out] = arguments[..] {
+        return view::shot(layout, w, h, out);
+    }
+    // The suite is being removed.
+    if arguments == ["--forget"] {
+        key::Key::forget();
+        return native::forget();
+    }
+    // Anything else is a file that somebody wants to send.
+    let files: Vec<PathBuf> = arguments.iter().filter_map(|path| std::path::absolute(path).ok()).filter(|path| path.is_file()).collect();
+    if let Some(window) = native::running() {
+        let files: Vec<_> = files.iter().map(|path| path.to_string_lossy()).collect();
+        return kit::window::hand(window, &files.join("\n"));
+    }
+    let _ = unsafe { OleInitialize(None) };
+    kit::window::init();
+    kit::settings::Settings::load();
+    kit::crash::recover(&[]);
+    let mut chat = Chat::new();
+    chat.size = native::kept_size().unwrap_or(chat.size);
+    chat.bring(files);
+    let (w, h) = chat.size;
+    let Ok(win) = Win::framed("Kcord", w, h, Box::new(chat)) else { return };
+    unsafe { DragAcceptFiles(win.hwnd, true) };
+    native::hide_from_screens(win);
+    win.tell(Event::User(view::START, 0, 0));
+    win.lively(kit::act::HOME);
+    win.show(SW_SHOWNORMAL);
+    win.focus();
+    kit::window::run();
+}

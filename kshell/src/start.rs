@@ -1,6 +1,6 @@
 //! The Start menu: a circle to type in and a grid of icons, floating on nothing.
 
-use crate::apps::{self, Library, POWER};
+use crate::apps::{self, Library};
 use crate::spawn;
 use kit::popup::{self, Item};
 use kit::window::{key_down, pointer, screen_at, trim_memory};
@@ -10,7 +10,8 @@ use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const COLUMNS: usize = 5;
+/// The most icons in a row.
+const COLUMNS: usize = 6;
 const CELL: (f32, f32) = (112.0, 104.0);
 const SIZE: f32 = 60.0;
 const MARGIN: f32 = 90.0;
@@ -25,6 +26,7 @@ const MAGNIFY: f32 = 0.40;
 const PUSH: f32 = 15.0;
 
 const TYPED: Style = Style::ui(17.0, 500);
+const NAMED: Style = Style::ui(15.0, 500);
 
 struct Icon {
     app: usize,
@@ -48,6 +50,11 @@ pub struct Start {
     icons: Vec<Icon>,
     query: String,
     chosen: Option<usize>,
+    /// The icon under the cursor.
+    over: Option<usize>,
+    /// The name in the circle while nothing is typed, and how much of it can be seen.
+    name: String,
+    named: Spring,
     confirming: bool,
     open: Spring,
     closing: bool,
@@ -68,6 +75,9 @@ impl Start {
             icons: Vec::new(),
             query: String::new(),
             chosen: None,
+            over: None,
+            name: String::new(),
+            named: Spring::at(0.0),
             confirming: false,
             open: Spring::at(0.0),
             closing: false,
@@ -116,8 +126,7 @@ impl Start {
     }
 
     fn cell(&self, index: usize, count: usize) -> (f32, f32) {
-        let (row, column) = (index / COLUMNS, index % COLUMNS);
-        let in_row = if row == count.saturating_sub(1) / COLUMNS { (count - 1) % COLUMNS + 1 } else { COLUMNS };
+        let (row, column, in_row) = seat(index, count);
         let left = (WIDTH - in_row as f32 * CELL.0) / 2.0;
         (left + (column as f32 + 0.5) * CELL.0, MARGIN + CIRCLE + GAP + (row as f32 + 0.5) * CELL.1)
     }
@@ -129,13 +138,18 @@ impl Start {
             icon.wait = 0.0;
         }
         let mut order = Vec::with_capacity(apps.len());
+        let mut text = self.text.take().unwrap_or_else(Text::new);
         for (i, app) in apps.iter().enumerate() {
             let (x, y) = self.cell(i, apps.len());
             let mut icon = match self.icons.iter().position(|icon| icon.app == *app) {
                 Some(old) => self.icons.remove(old),
                 None => Icon {
                     app: *app,
-                    sprite: self.library.icon(*app).map(Rc::new),
+                    sprite: match self.library.sign(*app) {
+                        Some(sign) => Some(crate::tile::sign(sign, &mut text).with_shadow()),
+                        None => self.library.icon(*app),
+                    }
+                    .map(Rc::new),
                     x: Spring::at(x),
                     y: Spring::at(y),
                     grow: Spring::at(0.0),
@@ -146,6 +160,7 @@ impl Start {
             (icon.x.to, icon.y.to, icon.grow.to) = (x, y, 1.0);
             order.push(icon);
         }
+        self.text = Some(text);
         order.append(&mut self.icons);
         self.icons = order;
     }
@@ -155,7 +170,7 @@ impl Start {
     }
 
     fn search(&mut self) {
-        self.confirming = false;
+        (self.confirming, self.over) = (false, None);
         let found = if self.query.trim().is_empty() { self.library.pinned() } else { self.library.search(&self.query, RESULTS) };
         self.arrange(&found);
         self.chosen = (!self.query.trim().is_empty() && !found.is_empty()).then_some(0);
@@ -166,6 +181,11 @@ impl Start {
             let icon = &self.icons[*i];
             (x - icon.x.to).abs() < CELL.0 / 2.0 && (y - icon.y.to).abs() < CELL.1 / 2.0
         })
+    }
+
+    fn point(&mut self, x: f32, y: f32) {
+        self.over = self.at(x, y);
+        self.magnet.follow(x, y, self.over.is_some());
     }
 
     fn close(&mut self, win: Win) {
@@ -218,8 +238,7 @@ impl Start {
             },
             VK_LEFT => self.chosen = step(self.chosen, -1),
             VK_RIGHT | VK_TAB => self.chosen = step(self.chosen, 1),
-            VK_UP => self.chosen = step(self.chosen, -(COLUMNS as isize)),
-            VK_DOWN => self.chosen = step(self.chosen, COLUMNS as isize),
+            VK_UP | VK_DOWN => self.chosen = self.chosen.map_or(step(None, 0), |i| Some(neighbour(i, count, key == VK_DOWN.0))),
             _ => return,
         }
         win.redraw();
@@ -281,7 +300,7 @@ impl Start {
     /// Everything the icons need this frame. Returns true while something moves.
     fn advance(&mut self, dt: f32) -> bool {
         let mut moving = if self.closing { self.open.step(dt, 0.17, 1.0) } else { self.open.step(dt, 0.36, 0.72) };
-        moving |= self.magnet.step(dt, 0.85) | self.pill.step(dt, 0.30, 0.78);
+        moving |= self.magnet.step(dt, 0.85) | self.pill.step(dt, 0.30, 0.78) | self.named.step(dt, 0.16, 1.0);
         let dragged = self.drag.as_ref().filter(|d| d.moving).map(|d| d.icon);
         for (i, icon) in self.icons.iter_mut().enumerate() {
             if icon.wait > 0.0 {
@@ -343,7 +362,7 @@ impl Start {
         }
     }
 
-    fn draw_icon(&mut self, c: &mut Canvas, i: usize, at: Rect, fade: f32) {
+    fn draw_icon(&self, c: &mut Canvas, i: usize, at: Rect, fade: f32) {
         let icon = &self.icons[i];
         let halo = icon.chosen.x.clamp(0.0, 1.0);
         if halo > 0.01 {
@@ -353,15 +372,8 @@ impl Start {
         }
         if let Some(sprite) = &icon.sprite {
             c.sprite_shadow(sprite, at, at.w * 0.07, rgba(0x000000, 92).fade(fade));
-            return c.sprite(sprite, at, fade);
+            c.sprite(sprite, at, fade);
         }
-        let path = &self.library.apps[icon.app].path;
-        let glyph = POWER.iter().find(|p| p.1 == path).map_or("\u{E74C}", |p| p.2);
-        let disc = at.inset(at.w * 0.04);
-        c.shadow(disc, disc.w / 2.0, 8.0, rgba(0x000000, 40).fade(fade));
-        c.fill(disc, disc.w / 2.0, theme::raised().fade(fade));
-        let text = self.text.get_or_insert_with(Text::new);
-        text.draw(c, glyph, Style::icon(26.0), at.centre(), Align::Centre, theme::ink().fade(fade));
     }
 
     fn draw_circle(&mut self, c: &mut Canvas, (x, y): (f32, f32), zoom: f32, seen: f32) {
@@ -370,11 +382,12 @@ impl Start {
         c.shadow(Rect { y: pill.y + 4.0, ..pill }, height / 2.0, 12.0, rgba(0x000000, 44).fade(seen));
         c.fill(pill, height / 2.0, theme::pick(rgba(0xFFFFFF, 226), rgba(0x1C1C1E, 240)).fade(seen));
         c.stroke(pill, height / 2.0, 1.0, theme::shade(26).fade(seen));
-        if self.query.is_empty() {
-            return;
-        }
         let ghost = self.ghost();
         let Some(text) = &mut self.text else { return };
+        if self.query.is_empty() {
+            let ink = theme::ink().fade(seen * self.named.x.clamp(0.0, 1.0));
+            return c.clipped(pill.inset(6.0), |c| _ = text.draw(c, &self.name, NAMED, (x, y), Align::Centre, ink));
+        }
         let left = pill.x + 22.0;
         let space = pill.inset(8.0);
         c.clipped(space, |c| {
@@ -398,12 +411,20 @@ impl Start {
     }
 
     fn fit_pill(&mut self) {
-        self.pill.to = CIRCLE;
-        if !self.query.is_empty() {
-            let line = format!("{}{}", self.query, self.ghost());
-            let text = self.text.get_or_insert_with(Text::new);
-            self.pill.to = (text.width(&line, TYPED) + 50.0).clamp(150.0, WIDTH - MARGIN);
+        (self.pill.to, self.named.to) = (CIRCLE, 0.0);
+        let text = self.text.get_or_insert_with(Text::new);
+        if self.query.is_empty() {
+            let is_moved = self.drag.as_ref().is_some_and(|drag| drag.moving);
+            let named = self.over.or(self.chosen).filter(|_| !is_moved).and_then(|i| self.icons.get(i));
+            if let Some(icon) = named {
+                self.name.clone_from(&self.library.apps[icon.app].name);
+                (self.pill.to, self.named.to) = ((text.width(&self.name, NAMED) + 44.0).clamp(CIRCLE, WIDTH - MARGIN), 1.0);
+            }
+            return;
         }
+        let line = format!("{}{}", self.query, self.ghost());
+        let text = self.text.get_or_insert_with(Text::new);
+        self.pill.to = (text.width(&line, TYPED) + 50.0).clamp(150.0, WIDTH - MARGIN);
     }
 }
 
@@ -439,11 +460,12 @@ impl View for Start {
             }
             _ if self.closing => {}
             Event::Move(x, y) => {
-                self.magnet.follow(x, y, self.at(x, y).is_some());
+                self.point(x, y);
                 self.drag_to(x, y);
                 win.redraw();
             }
             Event::Leave => {
+                self.over = None;
                 self.magnet.release();
                 win.redraw();
             }
@@ -501,6 +523,29 @@ impl View for Start {
     }
 }
 
+/// Row, column and how many share the row: all rows are filled alike, the upper ones with one more if need be.
+fn seat(index: usize, count: usize) -> (usize, usize, usize) {
+    let rows = count.div_ceil(COLUMNS).max(1);
+    let (least, longer) = (count / rows, count % rows);
+    let in_longer = longer * (least + 1);
+    if index < in_longer {
+        return (index / (least + 1), index % (least + 1), least + 1);
+    }
+    let after = index - in_longer;
+    (longer + after / least.max(1), after % least.max(1), least)
+}
+
+/// The icon below or above another one, or the same where there is none.
+fn neighbour(index: usize, count: usize, is_down: bool) -> usize {
+    let (row, column, in_row) = seat(index, count);
+    let first = index - column;
+    match is_down {
+        true if first + in_row < count => (index + in_row).min(count - 1),
+        false if row > 0 => first - seat(first - 1, count).2 + column,
+        _ => index,
+    }
+}
+
 /// True if any part of `area` lies over an app rather than the bare desktop.
 fn covers_a_window(area: Rect, scale: f32) -> bool {
     let (x, y) = area.centre();
@@ -538,7 +583,8 @@ pub fn shot(scene: &str, panel_behind: bool, path: &str) -> std::io::Result<()> 
         }
         Some(("hover", index)) => {
             let icon = &start.icons[index.parse::<usize>().unwrap_or(0)];
-            start.magnet.follow(icon.x.to + 8.0, icon.y.to + 4.0, true);
+            let (x, y) = (icon.x.to + 8.0, icon.y.to + 4.0);
+            start.point(x, y);
             run(&mut start, 1.5)
         }
         _ => run(&mut start, 1.5),
@@ -548,6 +594,16 @@ pub fn shot(scene: &str, panel_behind: bool, path: &str) -> std::io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_are_filled_alike() {
+        let rows = |count: usize| {
+            let last = seat(count - 1, count).0;
+            (0..=last).map(|row| (0..count).filter(|i| seat(*i, count).0 == row).count()).collect::<Vec<_>>()
+        };
+        assert_eq!([rows(1), rows(6), rows(7), rows(11), rows(13)], [vec![1], vec![6], vec![4, 3], vec![6, 5], vec![5, 4, 4]]);
+        assert_eq!([(1, true), (5, true), (8, false), (2, false), (9, true)].map(|(i, down)| neighbour(i, 11, down)), [7, 10, 2, 2, 9]);
+    }
 
     #[test]
     fn windows_behind_the_panel_stay_hidden() {

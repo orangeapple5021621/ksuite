@@ -353,6 +353,14 @@ impl Win {
         }
     }
 
+    /// Closes like a window on a Mac, but stays to be shown again. Its view must not be busy, so call this with `later`.
+    pub fn vanish(self) {
+        if let Some(slot) = slot(self.hwnd).filter(|slot| slot.lively.get().is_some() && self.visible() && !self.minimised()) {
+            slot.begin(Kind::Close);
+        }
+        self.hide();
+    }
+
     /// Brings the window to the front and gives it the keyboard.
     pub fn focus(self) {
         unsafe {

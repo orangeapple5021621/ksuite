@@ -21,6 +21,7 @@ mod status;
 mod switch;
 mod system;
 mod taskbar;
+mod tile;
 mod usurp;
 mod volume;
 mod vpn;
@@ -67,6 +68,7 @@ fn main() {
         ["--shot-flyout", kind, path] => with_shell(|| flyout::shot(kind.parse().unwrap_or(0), bar::sample(), path).unwrap()),
         ["--shot", scene, over, path] => start::shot(scene, over == "window", path).unwrap(),
         ["--shot-switch", scene, path] => switch::shot(scene, path).unwrap(),
+        ["--shot-index", folder] => std::process::exit(index::shot(folder).is_err() as i32),
         ["--shot-level", path] => level::shot(path).unwrap(),
         ["--shot-notices", scene, path] => with_shell(|| notices::shot(scene, path).unwrap()),
         ["--toggle"] => tell_running(keys::TAPPED),
@@ -114,6 +116,7 @@ fn run(again: bool) {
         spawn(&["--thumbnails"]);
         spawn(&["--warm"]);
         dress_lock_screen();
+        renew(&settings, "start");
     }
     kit::window::announce();
     explorer::look_after();
@@ -122,6 +125,13 @@ fn run(again: bool) {
     kit::window::run();
     if let Ok(bars) = bars {
         bar::close_all(&bars);
+    }
+}
+
+/// Lets the installer see to a new version of the suite. It ends right away if there is nothing to do.
+pub fn renew(settings: &kit::settings::Settings, when: &str) {
+    if let Some(program) = kit::sibling("ksetup.exe").filter(|_| settings.text("updates") != "no") {
+        let _ = std::process::Command::new(program).args(["--renew", when]).creation_flags(CREATE_NO_WINDOW.0).spawn();
     }
 }
 

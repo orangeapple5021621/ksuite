@@ -135,7 +135,7 @@ impl Term {
         let (area, note) = (pane.area, pane.count());
         let wide = (area.w - 20.0).min(340.0);
         let card = Rect::new(area.right() - wide - 14.0, area.y + 4.0, wide, 46.0);
-        c.shadow(card, 14.0, 18.0, theme::shade(34));
+        c.shadow(card, 14.0, 18.0, theme::shadow(34));
         c.fill(card, 14.0, theme::raised());
         c.stroke(card, 14.0, 1.0, theme::line());
         self.hot.push((card, Hot::Card));
@@ -178,7 +178,7 @@ impl Term {
         }
         let wide = self.text.width(words, BUTTON) + 32.0;
         let card = Rect::around(body.centre().0, body.bottom() - 40.0 + (1.0 - shown) * 8.0, wide, 32.0);
-        c.shadow(card, 16.0, 16.0, theme::shade(34).fade(shown));
+        c.shadow(card, 16.0, 16.0, theme::shadow(34).fade(shown));
         c.fill(card, 16.0, theme::raised().fade(shown));
         self.text.draw(c, words, BUTTON, (card.centre().0, card.centre().1 - 0.5), Align::Centre, theme::ink().fade(shown));
         moving
@@ -198,7 +198,7 @@ impl Term {
         };
         c.fill(Rect::new(0.0, 0.0, w, h), 0.0, rgb(back).fade(0.6 * open.clamp(0.0, 1.0)));
         let card = Rect::around(w / 2.0, h / 2.0 - 10.0 + (1.0 - open) * 22.0, 340f32.min(w - 24.0), 138.0);
-        c.shadow(card, 18.0, 30.0, theme::shade(46));
+        c.shadow(card, 18.0, 30.0, theme::shadow(46));
         c.fill(card, 18.0, theme::raised());
         c.stroke(card, 18.0, 1.0, theme::line());
         self.hot.clear();
