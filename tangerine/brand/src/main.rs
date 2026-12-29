@@ -12,8 +12,16 @@ const NAME: &str = "Tangerine";
 const CREDITS: [&str; 3] = ["The Chromium Authors", "open source", "chromium.org"];
 /// Google's own things keep their names. These follow the word Chrome.
 const PRODUCTS: [&str; 7] = [" Web Store", " OS", " Remote Desktop", " Enterprise", " Root", " Browser Cloud", " Education"];
-/// Pages of the settings that are about Google's assistants only.
-const PAGES: [(&str, &str); 1] = [("loadTimeData.getBoolean(\"showAiPage\")", "!1")];
+/// Pages of the settings that are about Google's assistants only, and names.
+const PAGES: [(&str, &str); 6] = [
+    ("loadTimeData.getBoolean(\"showAiPage\")", "!1"),
+    // The list of all of the engine's pages, under the name that they have here.
+    ("List of Chrome URLs", "Tangerine's pages"),
+    ("<title>Chrome URLs</title>", "<title>Tangerine's pages</title>"),
+    ("html`<li>${url}</li>`", "html`<li>${url.replace(\"chrome://\",\"tangerine://\")}</li>`"),
+    (">chrome://chrome-urls</a>", ">tangerine://chrome-urls</a>"),
+    ("html`<li><a href=\"${info.url}\">${info.url}</a></li>`:html`<li>${info.url}</li>`", "html`<li><a href=\"${info.url}\">${info.url.replace(\"chrome://\",\"tangerine://\")}</a></li>`:html`<li>${info.url.replace(\"chrome://\",\"tangerine://\")}</li>`"),
+];
 /// Logos in the engine's pictures: the fruit alone, and with room for a name next to it.
 const LOGOS: [u16; 11] = [697, 15304, 15306, 15310, 15311, 15357, 15358, 15359, 41300, 41301, 41302];
 /// The same among the pages: pictures, and drawings of which one moves.

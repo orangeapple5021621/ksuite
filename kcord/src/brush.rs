@@ -2,8 +2,10 @@
 
 use crate::home;
 use crate::markup::Goal;
+use crate::friends::Which;
 use crate::model::{Id, Person, Presence};
 use crate::picture::{Pictures, Want};
+use crate::scene::Scene;
 use kit::{rgb, theme, Align, Canvas, Color, Rect, Style, Text};
 
 /// Everything that can be clicked.
@@ -17,11 +19,46 @@ pub enum Hot {
     Forth,
     Chats,
     Friends,
-    /// Only the friends who are there, or all of them.
-    There(bool),
+    /// Which of the people that are close to this account are listed.
+    Which(Which),
+    /// Asks to be friends with somebody, or goes into a server.
+    AddFriend,
+    JoinServer,
+    /// Says yes or no to a request.
+    Accept(Id),
+    Refuse(Id),
+    /// Somebody in a list.
+    Person(Id),
+    /// What is pinned in the open channel.
+    Pins,
+    /// One of the words that could be meant.
+    Hint(usize),
     /// The conversation with somebody.
     Meet(Id),
     Folder(u64),
+    /// Goes into the call of a channel.
+    Call(Id),
+    HangUp,
+    /// Doesn't take a call.
+    Decline(Id),
+    Mute,
+    Deaf,
+    /// Somebody in a call.
+    Guest(Id),
+    /// Who can listen to a call.
+    Secret,
+    Tab(usize),
+    /// Closes a tab.
+    Untab(usize),
+    NewTab,
+    /// Something on a panel.
+    Piece(u32),
+    Look(usize),
+    CloseSheet,
+    /// To the page that led to this one.
+    Above,
+    /// Something that only keeps clicks away from what lies below.
+    Nothing,
     /// Shows or hides the person beside the conversation.
     Beside,
     Server(Id),
@@ -62,6 +99,7 @@ pub struct Brush<'a> {
     pub c: &'a mut Canvas,
     pub text: &'a mut Text,
     pub pictures: &'a mut Pictures,
+    pub scene: &'a Scene,
     pub hot: &'a mut Vec<(Rect, Hot)>,
     pub over: Option<Hot>,
     /// What is held down, and how far it gives.
@@ -79,7 +117,7 @@ pub fn colour(id: Id) -> Color {
 
 /// The thin lines between the parts of the window.
 pub fn edge() -> Color {
-    theme::pick(rgb(0xE3E3E5), rgb(0x2A2A2E))
+    theme::pick(rgb(0xE3E3E5), theme::raised())
 }
 
 /// One or two letters for a name.
@@ -99,12 +137,18 @@ impl Brush<'_> {
         if self.held.0.as_ref() == Some(hot) { 1.0 - 0.14 * self.held.1 } else { 1.0 }
     }
 
+    /// Covers `area` with what lies behind everything.
+    pub fn ground(&mut self, area: Rect, opacity: f32) {
+        let h = self.c.h as f32;
+        self.scene.cover(self.c, area, h, opacity);
+    }
+
     /// Draws only inside `area`; what sticks out can't be clicked either.
     pub fn inside(&mut self, area: Rect, draw: impl FnOnce(&mut Brush)) {
         let (from, mut moving) = (self.hot.len(), self.moving);
-        let (text, pictures, hot, over, held, dt) = (&mut *self.text, &mut *self.pictures, &mut *self.hot, self.over.clone(), self.held.clone(), self.dt);
+        let (text, pictures, scene, hot, over, held, dt) = (&mut *self.text, &mut *self.pictures, self.scene, &mut *self.hot, self.over.clone(), self.held.clone(), self.dt);
         self.c.clipped(area, |c| {
-            let mut inner = Brush { c, text, pictures, hot, over, held, dt, moving };
+            let mut inner = Brush { c, text, pictures, scene, hot, over, held, dt, moving };
             draw(&mut inner);
             moving = inner.moving;
         });

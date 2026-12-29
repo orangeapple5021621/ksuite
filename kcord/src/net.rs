@@ -174,6 +174,8 @@ pub struct Line {
 
 pub enum Heard {
     Message,
+    /// The same, but not as text.
+    Bytes,
     /// The other side hung up, and why.
     End(u16),
 }
@@ -193,8 +195,16 @@ impl Line {
     }
 
     pub fn say(&self, text: &str) -> Result<()> {
+        self.send(WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, text.as_bytes())
+    }
+
+    pub fn say_bytes(&self, bytes: &[u8]) -> Result<()> {
+        self.send(WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE, bytes)
+    }
+
+    fn send(&self, kind: WINHTTP_WEB_SOCKET_BUFFER_TYPE, bytes: &[u8]) -> Result<()> {
         let _turn = self.speaking.lock().unwrap();
-        check(unsafe { WinHttpWebSocketSend(self.socket.0, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, Some(text.as_bytes())) })
+        check(unsafe { WinHttpWebSocketSend(self.socket.0, kind, Some(bytes)) })
     }
 
     /// Waits for the next message and puts it into `into`.
@@ -208,7 +218,8 @@ impl Line {
             check(code)?;
             match kind {
                 WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE => return Ok(Heard::End(self.why())),
-                WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE | WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE => return Ok(Heard::Message),
+                WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE => return Ok(Heard::Message),
+                WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE => return Ok(Heard::Bytes),
                 _ => {}
             }
         }

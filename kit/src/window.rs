@@ -452,6 +452,34 @@ impl Win {
     }
 
     /// Hands the view an event straight away.
+    /// Fills the whole screen with the window and returns how it was before.
+    pub fn fill_screen(self) -> WINDOWPLACEMENT {
+        let mut before = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        unsafe {
+            let _ = GetWindowPlacement(self.hwnd, &mut before);
+            let screen = monitor_area(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), false);
+            self.give_frame(false);
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOP), screen.x as i32, screen.y as i32, screen.w as i32, screen.h as i32, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        }
+        before
+    }
+
+    pub fn leave_screen(self, before: &WINDOWPLACEMENT) {
+        unsafe {
+            self.give_frame(true);
+            let _ = SetWindowPlacement(self.hwnd, before);
+            let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        }
+    }
+
+    unsafe fn give_frame(self, on: bool) {
+        let style = GetWindowLongPtrW(self.hwnd, GWL_STYLE);
+        let framed = WS_OVERLAPPEDWINDOW.0 as isize;
+        SetWindowLongPtrW(self.hwnd, GWL_STYLE, if on { style | framed } else { style & !framed });
+        let corners = if on { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
+        let _ = DwmSetWindowAttribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, size_of_val(&corners) as u32);
+    }
+
     pub fn tell(self, event: Event) {
         if let Some(slot) = slot(self.hwnd) {
             slot.send(event);

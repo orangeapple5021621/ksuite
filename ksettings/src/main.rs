@@ -44,7 +44,7 @@ fn run(page: Option<Page>) {
                 let _ = ShowWindow(open, SW_RESTORE);
             }
             if let Some(page) = page {
-                let _ = PostMessageW(Some(open), view::GO, WPARAM(page as usize), LPARAM(0));
+                let _ = PostMessageW(Some(open), worker::GO, WPARAM(page as usize), LPARAM(0));
             }
             let _ = SetForegroundWindow(open);
             return;

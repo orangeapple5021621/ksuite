@@ -3,6 +3,16 @@ name = "kit"
 version.workspace = true
 edition = "2021"
 
+[features]
+# Playing and hearing, for the few programs that do.
+sound = [
+  "windows/Win32_Devices_FunctionDiscovery",
+  "windows/Win32_Media_Audio",
+  "windows/Win32_Security",
+  "windows/Win32_System_Com_StructuredStorage",
+  "windows/Win32_System_Variant",
+]
+
 [dependencies]
 windows-core = "0.62.2"
 windows-numerics = "0.3"

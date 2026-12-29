@@ -8,10 +8,9 @@ use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Hit, Icon, Input, Rect
 use std::collections::HashMap;
 use std::sync::Arc;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{SC_MINIMIZE, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::SC_MINIMIZE;
 
 /// Another start of the program asks this one to show a page.
-pub const GO: u32 = WM_APP + 2;
 const TICK: usize = 1;
 
 pub const WIDTH: i32 = 900;
@@ -42,6 +41,8 @@ type At = (usize, usize);
 enum Hot {
     Close,
     Minimise,
+    /// From a tool back to all of them.
+    Up,
     Find,
     Page(usize),
     Row(At),
@@ -196,7 +197,8 @@ impl View {
     fn go(&mut self, page: Page) {
         let place = index(page) as f32;
         if page != self.page || !self.find.is_empty() {
-            self.from = if place < index(self.page) as f32 { -1.0 } else { 1.0 };
+            let is_back = self.page.is_tool() && page == Page::Tools;
+            self.from = if is_back || place < index(self.page) as f32 { -1.0 } else { 1.0 };
             self.turning = Some((-self.from, self.title().to_string()));
             self.hop.v = 9.0;
         }
@@ -279,7 +281,7 @@ impl View {
     }
 
     fn title(&self) -> &'static str {
-        if self.find.is_empty() { PAGES[index(self.page)].1 } else { "Search" }
+        if self.find.is_empty() { self.page.looks().0 } else { "Search" }
     }
 
     fn row(&self, (g, r): At) -> &Row {
@@ -340,6 +342,7 @@ impl View {
         match hot {
             Hot::Close => self.quit(),
             Hot::Minimise => win.command(SC_MINIMIZE),
+            Hot::Up => self.go_up(),
             Hot::Page(i) => self.go(PAGES[i].0),
             Hot::Find | Hot::Slider(_) | Hot::Field(_) => {}
             Hot::Keep => self.decide(display::keep),
@@ -368,7 +371,7 @@ impl View {
                     let start = (chosen as f32 - 3.0).max(0.0) * CHOICE;
                     self.menu = Some(Menu::new(at, start));
                 }
-                Control::Button(_) | Control::Link => self.change(at, Change::Press),
+                Control::Button(_) | Control::Link | Control::Fold(_) => self.change(at, Change::Press),
                 Control::Field { ref text, .. } => self.typing = Some((at, Input::new(text, text.len()))),
                 _ => {}
             },
@@ -395,6 +398,13 @@ impl View {
         let act: Act = Arc::new(move |_| answer());
         worker::change(&act, Change::Press);
         worker::load(self.page);
+    }
+
+    /// From a tool back to all of them.
+    fn go_up(&mut self) {
+        if self.page.is_tool() && self.find.is_empty() {
+            self.go(Page::Tools);
+        }
     }
 
     fn quit(&self) {
@@ -432,6 +442,7 @@ impl View {
                 self.find.clear();
                 self.search();
             }
+            VK_ESCAPE if self.page.is_tool() => self.go_up(),
             VK_ESCAPE => self.quit(),
             VK_RETURN if !self.find.is_empty() && !self.groups.is_empty() => self.click(win, Hot::Row((0, 0))),
             VK_TAB => {
@@ -487,7 +498,8 @@ fn height_of(group: &Group) -> f32 {
 }
 
 fn index(page: Page) -> usize {
-    PAGES.iter().position(|entry| entry.0 == page).unwrap_or(0)
+    let shown = if page.is_tool() { Page::Tools } else { page };
+    PAGES.iter().position(|entry| entry.0 == shown).unwrap_or(0)
 }
 
 /// Low windows still have room for all pages.
@@ -523,11 +535,11 @@ fn found(query: &str, apps: &[Row]) -> (Vec<(Page, &'static str)>, Vec<Group>) {
         let begins = |at: usize| !text[..at].ends_with(char::is_alphanumeric);
         query.split_whitespace().all(|part| text.match_indices(part).any(|(at, _)| begins(at)))
     };
-    let mut own: Vec<_> = INDEX.iter().filter(|(title, others, page)| fits(&format!("{title} {others} {}", PAGES[index(*page)].1))).collect();
+    let mut own: Vec<_> = INDEX.iter().filter(|(title, others, page)| fits(&format!("{title} {others} {}", page.looks().0))).collect();
     own.sort_by_key(|(title, ..)| !title.to_lowercase().starts_with(query.trim()));
     let leads = own.iter().map(|(title, _, page)| (*page, *title)).collect();
     let result = |(title, _, page): &&(&'static str, &str, Page)| {
-        let (_, name, glyph) = PAGES[index(*page)];
+        let (name, glyph) = page.looks();
         Row::link(glyph, *title, "").note(name)
     };
     let windows = kit::pages::PAGES.iter().filter(|page| page.own.is_empty() && fits(page.name));
@@ -555,11 +567,12 @@ impl kit::View for View {
                     win.timer(TICK, 250, 0);
                 }
             }
-            Event::User(GO, page, _) => {
-                if let Some((page, ..)) = PAGES.iter().find(|entry| entry.0 as usize == page) {
-                    self.go(*page);
+            Event::User(worker::GO, page, _) => {
+                if let Some(page) = Page::all().find(|known| *known as usize == page) {
+                    self.go(page);
                 }
             }
+            Event::Up(Button::Back, ..) => self.go_up(),
             Event::Timer(TICK) => match (self.trial_left)() {
                 Some(0) => {
                     win.stop_timer(TICK);
@@ -771,6 +784,14 @@ impl View {
         if let Some(old) = &self.leaving {
             self.text.draw(c, &old.title, style, place, Align::Left, theme::ink().fade(1.0 - gone));
         }
+        let mut place = place;
+        if self.page.is_tool() && self.find.is_empty() {
+            let area = Rect::around(place.0 + 9.0, y, 30.0, 30.0);
+            c.fill(area.inset(self.pressed(Hot::Up) * 2.0), 10.0, theme::hover().fade(self.glow(Hot::Up)));
+            self.text.draw(c, "\u{E76B}", Style::icon(13.0), area.centre(), Align::Centre, theme::ink().fade(gone));
+            self.hot.push((area, Hot::Up));
+            place.0 += 32.0;
+        }
         self.text.draw(c, self.title(), style, place, Align::Left, theme::ink().fade(gone));
         for (i, (hot, glyph)) in [(Hot::Close, "\u{E8BB}"), (Hot::Minimise, "\u{E921}")].into_iter().enumerate() {
             let area = Rect::around(w - EDGE - 12.0 - i as f32 * 36.0, y, 32.0, 32.0);
@@ -807,7 +828,7 @@ impl View {
         for (i, (_, title, glyph)) in PAGES.iter().enumerate() {
             let area = Rect::new(12.0, ITEMS_TOP + i as f32 * item + 1.0, SIDE - 24.0, item - 2.0);
             let y = area.centre().1;
-            let is_chosen = !seeking && PAGES[i].0 == self.page;
+            let is_chosen = !seeking && i == index(self.page);
             if !is_chosen {
                 c.fill(area.inset(self.pressed(Hot::Page(i)) * 1.5), 10.0, theme::hover().fade(self.glow(Hot::Page(i))));
             }
@@ -976,8 +997,9 @@ impl View {
                 }
                 pill.x
             }
-            Control::Link => {
-                self.text.draw(c, "\u{E76C}", Style::icon(10.0), (right - 4.0, y), Align::Centre, theme::faint());
+            Control::Link | Control::Fold(_) => {
+                let glyph = if matches!(control, Control::Fold(true)) { "\u{E70D}" } else { "\u{E76C}" };
+                self.text.draw(c, glyph, Style::icon(10.0), (right - 4.0, y), Align::Centre, theme::faint());
                 right - 12.0
             }
         }

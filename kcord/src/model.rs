@@ -93,11 +93,40 @@ pub enum Kind {
 }
 
 pub mod right {
+    pub const INVITE: u64 = 1;
+    pub const KICK: u64 = 1 << 1;
+    pub const BAN: u64 = 1 << 2;
     pub const ADMIN: u64 = 1 << 3;
+    pub const SERVER: u64 = 1 << 5;
+    pub const LOG: u64 = 1 << 7;
     pub const SEE: u64 = 1 << 10;
     pub const WRITE: u64 = 1 << 11;
     pub const TIDY: u64 = 1 << 13;
     pub const ATTACH: u64 = 1 << 15;
+    pub const JOIN: u64 = 1 << 20;
+    pub const ROLES: u64 = 1 << 28;
+    pub const EMOJI: u64 = 1 << 30;
+    pub const THREADS: u64 = 1 << 34;
+    pub const PIN: u64 = 1 << 51;
+}
+
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Role {
+    pub name: String,
+    pub color: Option<u32>,
+    /// The higher, the more it has to say.
+    pub place: i32,
+    pub rights: u64,
+    /// It belongs to a program or to Discord, and nobody can give it to somebody.
+    pub is_fixed: bool,
+}
+
+/// A small picture that a server has for its own.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Letter {
+    pub id: Id,
+    pub name: String,
+    pub moves: bool,
 }
 
 /// An exception a channel makes for a role or a person.
@@ -122,6 +151,20 @@ pub struct Channel {
     pub last: Id,
     pub people: Vec<Id>,
     pub exceptions: Vec<Exception>,
+    /// How much sound a call in it carries, in bits per second, and how many people fit in.
+    pub bits: u32,
+    pub limit: u32,
+}
+
+/// How somebody is in a call.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Guest {
+    /// Nothing for somebody who left.
+    pub channel: Id,
+    pub is_muted: bool,
+    pub is_deaf: bool,
+    /// They show their screen or themselves.
+    pub is_seen: bool,
 }
 
 impl Channel {
@@ -137,21 +180,38 @@ pub struct Server {
     pub picture: String,
     pub owner: Id,
     pub channels: Vec<Channel>,
-    pub roles: HashMap<Id, u64>,
+    pub roles: HashMap<Id, Role>,
+    pub letters: Vec<Letter>,
     /// The roles this account has there.
     pub mine: Vec<Id>,
 }
 
 impl Server {
+    /// What `me` may do in the whole server.
+    pub fn power(&self, me: Id) -> u64 {
+        let of = |role: &Id| self.roles.get(role).map_or(0, |role| role.rights);
+        let base = self.mine.iter().fold(of(&self.id), |all, role| all | of(role));
+        if self.owner == me || base & right::ADMIN != 0 { u64::MAX } else { base }
+    }
+
+    /// How high somebody with these roles stands.
+    pub fn rank(&self, who: Id, roles: &[Id]) -> i32 {
+        if who == self.owner { i32::MAX } else { roles.iter().filter_map(|role| self.roles.get(role)).map(|role| role.place).max().unwrap_or(0) }
+    }
+
+    /// The colour in which the name of somebody with these roles stands.
+    pub fn colour(&self, roles: &[Id]) -> Option<u32> {
+        roles.iter().filter_map(|role| self.roles.get(role)).filter(|role| role.color.is_some()).max_by_key(|role| role.place)?.color
+    }
+
     /// What `me` may do in `channel`, by the roles there and the exceptions of the channel.
     /// A thread goes by the channel it hangs on.
     pub fn rights(&self, channel: &Channel, me: Id) -> u64 {
         let parent = self.channels.iter().find(|c| channel.kind == Kind::Thread && c.id == channel.parent);
         let channel = parent.unwrap_or(channel);
-        let of = |role: &Id| self.roles.get(role).copied().unwrap_or(0);
-        let base = self.mine.iter().fold(of(&self.id), |all, role| all | of(role));
-        if self.owner == me || base & right::ADMIN != 0 {
-            return u64::MAX;
+        let base = self.power(me);
+        if base == u64::MAX {
+            return base;
         }
         let apply = |rights: u64, whose: &dyn Fn(Id) -> bool| {
             let (allow, deny) = channel.exceptions.iter().filter(|e| whose(e.of)).fold((0, 0), |(allow, deny), e| (allow | e.allow, deny | e.deny));
@@ -266,6 +326,42 @@ pub struct Read {
     pub calls: u32,
 }
 
+/// One line in the list of a server's people.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Line {
+    /// Not told yet.
+    Unknown,
+    /// People with the same role, and how many they are.
+    Group(String, u32),
+    /// `name` is the one they have in this server only.
+    One { who: Id, name: String, mood: Mood, color: Option<u32> },
+}
+
+/// Who is in the server that is open, as far as it was asked for.
+#[derive(Default, Debug)]
+pub struct Crowd {
+    pub server: Id,
+    pub lines: Vec<Line>,
+}
+
+/// A change in that list.
+#[derive(Debug)]
+pub enum Shift {
+    /// These lines begin at this place.
+    All(usize, Vec<Told>),
+    In(usize, Told),
+    New(usize, Told),
+    Out(usize),
+    Lost(usize, usize),
+}
+
+/// A line as Discord tells it: colours and names of roles are only known here.
+#[derive(Debug)]
+pub enum Told {
+    Group(String, u32),
+    One(Id, String, Mood, Vec<Id>),
+}
+
 #[derive(Default)]
 pub struct World {
     pub me: Id,
@@ -282,7 +378,16 @@ pub struct World {
     pub quiet: HashSet<Id>,
     /// People this account doesn't want to hear from.
     pub blocked: HashSet<Id>,
+    /// Requests to be friends: true for those that wait for an answer from here.
+    pub waiting: HashMap<Id, bool>,
+    pub crowd: Crowd,
     pub talks: HashMap<Id, Talk>,
+    /// Who is in a call.
+    pub guests: HashMap<Id, Guest>,
+    /// Whom a call still waits for, by its conversation.
+    pub rings: HashMap<Id, Vec<Id>>,
+    /// Who can be heard right now.
+    pub speaking: HashSet<Id>,
     /// Which conversations were looked at last; the others are let go.
     pub recent: Vec<Id>,
 }
@@ -307,8 +412,19 @@ pub enum News {
     Person(Id, Person),
     Blocked(Id, bool),
     Friend(Id, bool),
+    Waiting(Id, Option<bool>),
+    /// Somebody came into a conversation of several people, or left it.
+    Joined(Id, Id, bool),
+    /// How long the list of a server's people is, and what changed in it.
+    Crowd(Id, usize, Vec<Shift>),
+    /// Whether this account hears about a channel or a server.
+    Quiet(Id, bool),
+    Role(Id, Id, Option<Role>),
+    Letters(Id, Vec<Letter>),
     Mood(Id, Mood),
     Profile(Id, Profile),
+    Guest(Id, Guest),
+    Ring(Id, Vec<Id>),
 }
 
 impl World {
@@ -351,6 +467,18 @@ impl World {
 
     fn channel_mut(&mut self, id: Id) -> Option<&mut Channel> {
         self.chats.iter_mut().chain(self.servers.iter_mut().flat_map(|server| &mut server.channels)).find(|channel| channel.id == id)
+    }
+
+    /// Everybody in the call of `channel`, by name.
+    pub fn guests(&self, channel: Id) -> Vec<(Id, Guest)> {
+        let mut guests: Vec<_> = self.guests.iter().filter(|(_, guest)| guest.channel == channel).map(|(who, guest)| (*who, *guest)).collect();
+        guests.sort_by_cached_key(|(who, _)| (self.name(*who).to_lowercase(), *who));
+        guests
+    }
+
+    /// The conversation from which somebody calls this account.
+    pub fn caller(&self) -> Option<Id> {
+        self.rings.iter().filter(|(_, whom)| whom.contains(&self.me)).map(|(channel, _)| *channel).min()
     }
 
     pub fn title(&self, channel: &Channel) -> String {
@@ -475,11 +603,12 @@ impl World {
             }
             News::Server(server) => match self.servers.iter_mut().find(|s| s.id == server.id) {
                 Some(old) => {
-                    let (channels, mine) = (std::mem::take(&mut old.channels), std::mem::take(&mut old.mine));
-                    let is_whole = !server.channels.is_empty();
-                    *old = server;
-                    if !is_whole {
-                        (old.channels, old.mine) = (channels, mine);
+                    let known = std::mem::replace(old, server);
+                    if old.channels.is_empty() {
+                        (old.channels, old.mine) = (known.channels, known.mine);
+                    }
+                    if old.letters.is_empty() {
+                        old.letters = known.letters;
                     }
                 }
                 None => self.servers.insert(0, server),
@@ -490,10 +619,72 @@ impl World {
             News::Blocked(id, false) => _ = self.blocked.remove(&id),
             News::Friend(id, true) => _ = self.friends.insert(id),
             News::Friend(id, false) => _ = self.friends.remove(&id),
+            News::Waiting(id, Some(is_here)) => _ = self.waiting.insert(id, is_here),
+            News::Waiting(id, None) => _ = self.waiting.remove(&id),
+            News::Joined(channel, who, is_in) => {
+                if let Some(channel) = self.channel_mut(channel) {
+                    channel.people.retain(|id| *id != who);
+                    channel.people.extend(is_in.then_some(who));
+                }
+            }
+            News::Crowd(server, count, shifts) => self.shift(server, count, shifts),
+            News::Quiet(id, true) => _ = self.quiet.insert(id),
+            News::Quiet(id, false) => _ = self.quiet.remove(&id),
+            News::Role(server, id, role) => {
+                if let Some(server) = self.servers.iter_mut().find(|s| s.id == server) {
+                    match role {
+                        Some(role) => _ = server.roles.insert(id, role),
+                        None => _ = server.roles.remove(&id),
+                    }
+                }
+            }
+            News::Letters(server, letters) => self.servers.iter_mut().filter(|s| s.id == server).for_each(|server| server.letters = letters.clone()),
             News::Mood(id, mood) if self.is_near(id) => _ = self.moods.insert(id, mood),
             News::Mood(..) => {}
             News::Profile(id, profile) => _ = self.profiles.insert(id, profile),
+            News::Guest(who, guest) if guest.channel == Id::NONE => {
+                self.guests.remove(&who);
+                self.speaking.remove(&who);
+            }
+            News::Guest(who, guest) => _ = self.guests.insert(who, guest),
+            News::Ring(channel, whom) if whom.is_empty() => _ = self.rings.remove(&channel),
+            News::Ring(channel, whom) => _ = self.rings.insert(channel, whom),
         }
+    }
+
+    fn shift(&mut self, server: Id, count: usize, shifts: Vec<Shift>) {
+        if self.crowd.server != server {
+            self.crowd = Crowd { server, lines: Vec::new() };
+        }
+        let known = self.servers.iter().find(|s| s.id == server);
+        let line = |told: Told| match told {
+            Told::Group(id, count) => {
+                let role = id.parse().ok().and_then(|id| known?.roles.get(&Id(id)));
+                Line::Group(match (role, id.as_str()) {
+                    (Some(role), _) => role.name.clone(),
+                    (None, "online") => "Online".into(),
+                    (None, "offline") => "Offline".into(),
+                    _ => "Others".into(),
+                }, count)
+            }
+            Told::One(who, name, mood, roles) => Line::One { who, name, mood, color: known.and_then(|server| server.colour(&roles)) },
+        };
+        let lines = &mut self.crowd.lines;
+        for shift in shifts {
+            match shift {
+                Shift::All(from, told) => {
+                    lines.resize(lines.len().max(from + told.len()), Line::Unknown);
+                    told.into_iter().enumerate().for_each(|(i, told)| lines[from + i] = line(told));
+                }
+                Shift::In(at, told) if at < lines.len() => lines[at] = line(told),
+                Shift::New(at, told) if at <= lines.len() => lines.insert(at, line(told)),
+                Shift::Out(at) if at < lines.len() => _ = lines.remove(at),
+                Shift::Lost(from, to) => lines.iter_mut().take(to + 1).skip(from).for_each(|line| *line = Line::Unknown),
+                _ => {}
+            }
+        }
+        // A list beyond this is never scrolled to its end.
+        lines.resize(count.min(20_000), Line::Unknown);
     }
 
     fn put(&mut self, channel: Channel) {
@@ -580,7 +771,7 @@ mod tests {
     }
 
     fn server() -> Server {
-        let mut server = Server { id: Id(1), owner: Id(99), roles: HashMap::from([(Id(1), right::SEE | right::WRITE), (Id(2), 0)]), mine: vec![Id(2)], ..Default::default() };
+        let mut server = Server { id: Id(1), owner: Id(99), roles: HashMap::from([(Id(1), Role { rights: right::SEE | right::WRITE, ..Default::default() }), (Id(2), Role::default())]), mine: vec![Id(2)], ..Default::default() };
         server.channels = vec![channel(40, Kind::Thread, 12, 0), channel(41, Kind::Other, 0, 0), channel(10, Kind::Voice, 30, 0), channel(11, Kind::Text, 30, 5), channel(12, Kind::Text, 0, 1), channel(30, Kind::Heading, 0, 1), channel(31, Kind::Heading, 0, 0), channel(13, Kind::Text, 77, 0)];
         server
     }

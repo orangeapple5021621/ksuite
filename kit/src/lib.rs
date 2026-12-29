@@ -22,6 +22,8 @@ pub mod registry;
 pub mod scale;
 pub mod settings;
 pub mod shelf;
+#[cfg(feature = "sound")]
+pub mod sound;
 pub mod text;
 pub mod theme;
 pub mod window;

@@ -1,7 +1,7 @@
 //! The open line to Discord, on which it tells everything that happens.
 
 use crate::key::Key;
-use crate::model::{Id, News};
+use crate::model::{Id, News, Presence};
 use crate::net::{pause, Heard, Line};
 use crate::post::{Post, Told};
 use crate::wire::{self, Session};
@@ -31,8 +31,15 @@ struct Packet<'a> {
 }
 
 fn presence() -> serde_json::Value {
-    let status = if crate::native::is_unseen() { "invisible" } else { "online" };
-    serde_json::json!({ "status": status, "since": 0, "activities": [], "afk": false })
+    let status = match crate::native::presence() {
+        Presence::Online => "online",
+        Presence::Idle => "idle",
+        Presence::Busy => "dnd",
+        Presence::Offline => "invisible",
+    };
+    let words = crate::native::words();
+    let doing: Vec<_> = (!words.is_empty()).then(|| serde_json::json!({ "name": "Custom Status", "type": 4, "state": words })).into_iter().collect();
+    serde_json::json!({ "status": status, "since": 0, "activities": doing, "afk": false })
 }
 
 /// Unpacks messages that were packed as one long stream.
@@ -74,11 +81,13 @@ pub struct Live {
     heard: AtomicU64,
     /// The server whose small news, like who is typing, are wanted.
     server: AtomicU64,
+    /// The channel whose people are listed, and which part of the list is seen.
+    people: Mutex<(Id, usize)>,
 }
 
 impl Live {
     pub fn start(key: Key, post: Post) -> Arc<Self> {
-        let live = Arc::new(Self { key, post, line: Mutex::new(None), is_over: AtomicBool::new(false), heard: AtomicU64::new(0), server: AtomicU64::new(0) });
+        let live = Arc::new(Self { key, post, line: Mutex::new(None), is_over: AtomicBool::new(false), heard: AtomicU64::new(0), server: AtomicU64::new(0), people: Mutex::default() });
         let own = live.clone();
         std::thread::spawn(move || own.stay());
         live
@@ -91,16 +100,41 @@ impl Live {
         }
     }
 
-    pub fn follow(&self, server: Id) {
-        if server != Id::NONE && self.server.swap(server.0, Relaxed) != server.0 {
+    /// Asks for the small news of a server, and for the people who can see `channel` if there is one.
+    pub fn follow(&self, server: Id, channel: Id, part: usize) {
+        let is_other = std::mem::replace(&mut *self.people.lock().unwrap(), (channel, part)) != (channel, part);
+        if server != Id::NONE && (self.server.swap(server.0, Relaxed) != server.0 || is_other) {
             self.subscribe();
         }
+    }
+
+    /// Goes into a call, changes how this account is in it, or leaves it.
+    pub fn call(&self, server: Id, channel: Id, is_muted: bool, is_deaf: bool) {
+        let or_none = |id: Id| (id != Id::NONE).then(|| id.to_string());
+        self.say(&serde_json::json!({ "op": 4, "d": { "guild_id": or_none(server), "channel_id": or_none(channel), "self_mute": is_muted, "self_deaf": is_deaf, "self_video": false } }));
+    }
+
+    /// Asks who some people of a server are.
+    pub fn names(&self, server: Id, who: &[Id]) {
+        let who: Vec<String> = who.iter().take(100).map(Id::to_string).collect();
+        self.say(&serde_json::json!({ "op": 8, "d": { "guild_id": [server.to_string()], "user_ids": who, "presences": false } }));
+    }
+
+    fn say(&self, words: &serde_json::Value) {
+        let line = self.line.lock().unwrap().clone();
+        line.iter().for_each(|line| _ = line.say(&words.to_string()));
     }
 
     fn subscribe(&self) {
         let (server, line) = (self.server.load(Relaxed), self.line.lock().unwrap().clone());
         if let (Some(line), true) = (line, server != 0) {
-            let _ = line.say(&format!(r#"{{"op":37,"d":{{"subscriptions":{{"{server}":{{"typing":true,"threads":true,"activities":false,"members":[],"channels":{{}}}}}}}}}}"#));
+            let (channel, part) = *self.people.lock().unwrap();
+            let mut channels = serde_json::Map::new();
+            if channel != Id::NONE {
+                channels.insert(channel.to_string(), serde_json::json!(crate::crowd::ranges(part)));
+            }
+            let wanted = serde_json::json!({ server.to_string(): { "typing": true, "threads": true, "activities": channel != Id::NONE, "members": [], "channels": channels } });
+            let _ = line.say(&serde_json::json!({ "op": 37, "d": { "subscriptions": wanted } }).to_string());
         }
     }
 
@@ -149,7 +183,7 @@ impl Live {
         let (mut packed, mut unpack) = (Vec::new(), Unpack::new());
         loop {
             match line.hear(&mut packed) {
-                Ok(Heard::Message) => {}
+                Ok(Heard::Message | Heard::Bytes) => {}
                 Ok(Heard::End(code)) => return Some(code),
                 Err(_) => return None,
             }
@@ -209,9 +243,7 @@ impl Live {
 
     /// Tells Discord how others may see this account.
     pub fn appear(&self) {
-        if let Some(line) = self.line.lock().unwrap().clone() {
-            let _ = line.say(&serde_json::json!({ "op": 3, "d": presence() }).to_string());
-        }
+        self.say(&serde_json::json!({ "op": 3, "d": presence() }));
     }
 
     fn beat(&self, line: &Line) -> windows::core::Result<()> {
@@ -244,6 +276,12 @@ impl Live {
                 }
             }
             return;
+        }
+        let own = session.as_ref().map(|session| session.id.as_str()).unwrap_or_default();
+        match name {
+            "VOICE_SERVER_UPDATE" => wire::entrance(data).into_iter().for_each(|entrance| self.post.tell(Told::Entrance(entrance, own.into()))),
+            "VOICE_STATE_UPDATE" => wire::own_place(data, own).into_iter().for_each(|channel| self.post.tell(Told::Moved(channel))),
+            _ => {}
         }
         for news in wire::news(name, data, *me).into_iter().flatten() {
             self.post.tell(Told::News(news));

@@ -352,7 +352,7 @@ impl Talking {
                 }
             }
             if self.enter.x < 1.0 {
-                b.c.fill(area, 0.0, theme::sheet().fade(1.0 - self.enter.x));
+                b.ground(area, 1.0 - self.enter.x);
             }
         });
         if !self.is_at_end() {
@@ -443,7 +443,7 @@ impl Talking {
             }
         }
         if coming < 1.0 {
-            b.c.fill(full, 0.0, theme::sheet().fade((1.0 - coming) * if is_own { 0.7 } else { 1.0 }));
+            b.ground(full, (1.0 - coming) * if is_own { 0.7 } else { 1.0 });
         }
         if is_under && message.state == State::There && !message.is_note {
             self.actions(b, i, (row.right() - 24.0, back.y));

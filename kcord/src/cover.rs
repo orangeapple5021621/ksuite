@@ -2,7 +2,7 @@
 
 use crate::brush::{Brush, Hot};
 use crate::lay::emoji;
-use crate::model::{Attached, Channel, Id, Kind, World};
+use crate::model::{Attached, Channel, Id, Kind, Letter, World};
 use crate::picture::Want;
 use kit::{rgb, rgba, theme, Input, Rect, Spring, Style};
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -19,6 +19,17 @@ pub const EMOJI: [&str; 56] = [
     "\u{1F44B}", "\u{1F44C}", "\u{270C}\u{FE0F}", "\u{1F91D}", "\u{1F44F}", "\u{1F4AA}", "\u{1F937}", "\u{1F926}", //
     "\u{1F494}", "\u{1F49C}", "\u{1F499}", "\u{1F49A}", "\u{2728}", "\u{2B50}", "\u{1F389}", "\u{1F4AF}", //
     "\u{2705}", "\u{274C}", "\u{2753}", "\u{26A1}", "\u{1F3AE}", "\u{1F3B5}", "\u{2615}", "\u{1F355}",
+];
+
+/// What they are called, in the same order.
+pub const NAMES: [&str; 56] = [
+    "thumbsup", "heart", "joy", "sob", "fire", "skull", "eyes", "pray",
+    "grinning", "smile", "sweat_smile", "wink", "blush", "heart_eyes", "kissing_heart", "sunglasses",
+    "thinking", "upside_down", "neutral_face", "rolling_eyes", "grimacing", "sleeping", "open_mouth", "scream",
+    "cry", "rage", "triumph", "exploding_head", "partying_face", "nerd", "clown", "ghost",
+    "wave", "ok_hand", "v", "handshake", "clap", "muscle", "shrug", "facepalm",
+    "broken_heart", "purple_heart", "blue_heart", "green_heart", "sparkles", "star", "tada", "100",
+    "white_check_mark", "x", "question", "zap", "video_game", "musical_note", "coffee", "pizza",
 ];
 
 /// How far signing in got.
@@ -47,7 +58,8 @@ pub enum Cover {
     None,
     Find { input: Input, chosen: usize },
     Picture { small: Rect, want: Want, file: Attached },
-    Emoji { whose: For, x: f32, y: f32 },
+    /// `own` are those of the server that don't move.
+    Emoji { whose: For, x: f32, y: f32, own: Vec<Letter> },
 }
 
 pub struct Over {
@@ -134,19 +146,20 @@ impl Over {
                 b.middle(&file.name, Style::ui(13.0, 500), (w / 2.0, h - 22.0), theme::WHITE.fade(there * 0.8));
                 b.hot.push((Rect::around(w / 2.0, h - 22.0, 260.0, 30.0), Hot::File(usize::MAX, 0)));
             }
-            Cover::Emoji { x, y, .. } => {
-                let (wide, high) = (COLUMNS as f32 * CELL + 16.0, EMOJI.len().div_ceil(COLUMNS) as f32 * CELL + 16.0);
+            Cover::Emoji { x, y, own, .. } => {
+                let (wide, high) = (COLUMNS as f32 * CELL + 16.0, (EMOJI.len().div_ceil(COLUMNS) + own.len().div_ceil(COLUMNS)) as f32 * CELL + 16.0);
                 let card = Rect::new((*x - wide).clamp(8.0, w - wide - 8.0), (*y - high).clamp(8.0, h - high - 8.0) + (1.0 - self.there.x) * 10.0, wide, high);
                 b.c.shadow(card, 16.0, 26.0, theme::shadow(46).fade(there));
                 b.c.fill(card, 16.0, theme::raised().fade(there));
-                for (i, letters) in EMOJI.iter().enumerate() {
+                let all = EMOJI.iter().map(|letters| (*letters, Id::NONE)).chain(own.iter().map(|own| (own.name.as_str(), own.id)));
+                for (i, (letters, id)) in all.enumerate() {
                     let spot = Rect::new(card.x + 8.0 + (i % COLUMNS) as f32 * CELL, card.y + 8.0 + (i / COLUMNS) as f32 * CELL, CELL, CELL);
                     let hot = Hot::Emoji(i);
                     if b.is_over(&hot) {
                         b.c.fill(spot.inset(1.0), 10.0, theme::press());
                     }
                     let grow = if there < 1.0 { 0.6 + 0.4 * self.there.x } else { b.give(&hot) };
-                    if there < 1.0 { b.picture(&emoji(letters, Id::NONE, 24.0), spot.x + 7.0, spot.y + 7.0, there) } else { b.letter(&emoji(letters, Id::NONE, 24.0), Rect::new(spot.x + 7.0, spot.y + 7.0, 24.0, 24.0), grow); 1.0 };
+                    if there < 1.0 { b.picture(&emoji(letters, id, 24.0), spot.x + 7.0, spot.y + 7.0, there) } else { b.letter(&emoji(letters, id, 24.0), Rect::new(spot.x + 7.0, spot.y + 7.0, 24.0, 24.0), grow); 1.0 };
                     b.hot.push((spot, hot));
                 }
             }
@@ -199,7 +212,6 @@ pub const BAR: f32 = 50.0;
 
 /// The page for signing in.
 pub fn door(b: &mut Brush, door: &Door, w: f32, h: f32) {
-    b.c.fill(Rect::new(0.0, 0.0, w, h), 0.0, theme::sheet());
     if let Door::Page { line, is_there } = door {
         b.button(28.0, BAR / 2.0, "\u{E72B}", 13.0, Hot::Door);
         b.fit(line, Style::ui(13.0, 450), (54.0, BAR / 2.0 - 0.5), w - 180.0, theme::muted());

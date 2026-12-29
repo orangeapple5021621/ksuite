@@ -26,8 +26,8 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `knote`  | Notepad                                                           | about 7 MB     |
 | `kpaint` | Paint: layers, 19 tools, 75 effects and adjustments               | about 16 MB    |
 | `kterm`  | Terminal: tabs, splits, looks, pictures and GIFs behind the text  | about 13 MB    |
-| `kcord`  | Kcord: a window of our own for Discord                             | about 13 MB, 8 MB without its window |
-| `tangerine` | the browser, on Chromium's engine, with a blocker built in     |                |
+| `kcord`  | Kcord: a program of our own for Discord, with calls, looks and plugins | about 14 MB |
+| `tangerine` | the browser, on Chromium's engine, with a blocker built in     | about 70 MB, and what its pages take |
 | `ksound` | Soundboard: plays sounds and Spotify into the microphone          | about 9 MB     |
 | `kwall`  | the moving wallpaper behind the desktop's icons                   | see below      |
 | `kmusic` | Spotify's web player in a window of its own; not in the installer | see below      |
@@ -135,31 +135,54 @@ tests (`busy_cores...` in kit, `readings_make_sense` in ktask) without other loa
 a processor from 2013 or later, which draws about twice as fast. Most programs have `--shot`, which saves a picture of a page
 without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen at 150 %.
 
+## Tangerine
+
+`tangerine` is Chromium's engine (CEF) with everything around it in Rust: 6 processes and about 160 MB with one page open.
+
+- **Its own pages** are called `tangerine://settings`, `tangerine://history` and so on (`names.rs`). The engine has `chrome://` built in, so
+  four of its functions are led through Tangerine first. Their places are known for one version of the engine only. After a change of
+  engine they have to be looked up again in its symbols; until then the old names show. Sites can't open any of these pages.
+- **The shield** (`guard.rs`, `shield`) keeps advertising, trackers and harmful sites away, and shortens links that follow people around.
+- **Pages are locked in twice** (`lock.rs`): in the engine's own sandbox, and in one of Windows' that has no network and no files. The
+  second one is only used if the program's files can be read from inside, because pages would not start otherwise.
+- **Off:** reports, field trials, Google's assistants and sign-in, other sites' cookies, motion sensors, and telling sites when somebody is away.
+- **Start options** that steer a browser from outside or take its protection away are ignored (`HARMFUL` in `lib.rs`).
+- Hidden tabs are cleaned up after 15 to 30 seconds, rest when more than five are open, and give their memory back after two hours.
+- `TANGERINE_HOME` is another folder for everything it keeps, for trying things out.
+
 ## Kcord
 
-`kcord` is written from scratch and is not Discord's app; Discord neither made nor allows it. Its terms forbid other apps, and it can
-close accounts for using them, so sign in with a second account until you trust it.
+**Kcord is not Discord's app, and Discord neither made nor allows it.** Discord's terms forbid other apps. It can sign an account out or
+close it for using one, so use Kcord at your own risk, and best with a second account. Kcord says so too before it is used for the first time.
 
 - It says who it is (`Kcord/1.0`) and does nothing a person wouldn't do by hand. If Discord wants to see that somebody is
   human, that person answers on Discord's own page.
-- Signing in works with a code that Discord's app on the phone reads (`door.rs`), or with email and password on Discord's own page,
-  which Windows' WebView2 shows inside the window for that moment (`page.rs`). No password passes through this program. The key that
-  comes back is kept by Windows (Credential Manager, "Kcord") and only ever goes to discord.com. Signing out deletes it.
-- Everything after that works without a browser engine: `net.rs` talks through Windows' own library, `wire.rs` reads what comes, `line.rs` holds the
-  line, `ask.rs` asks for things, and pictures are fetched in the size in which they are shown (`picture.rs`).
+- There is no browser engine in it. Signing in works with a code that Discord's app on the phone reads (`door.rs`), or with email and
+  password on Discord's own page, which Tangerine shows inside the window for that moment and forgets afterwards (`page.rs`). No password
+  passes through this program. The key that comes back is kept by Windows (Credential Manager, "Kcord") and only ever goes to discord.com.
+  Signing out deletes it.
+- `net.rs` talks through Windows' own library, `wire.rs` reads what comes, `line.rs` holds the line, `ask.rs` asks for things, and pictures
+  are fetched in the size in which they are shown (`picture.rs`).
+- **What it can do.** Messages, answers, reactions, files, pins, threads, mentions and a server's own emoji; friends, requests, blocking,
+  notes, groups and statuses; the people of a server; and for those who may, a server's name, invitations, bans, roles, emoji and log
+  (`book.rs`). Tabs, eight looks, and Discord's shortcuts.
+- **Calls** (`call.rs`, `voice.rs`, `lock.rs`) are encrypted from end to end the way Discord wants it (DAVE), and send no more than the
+  bitrate of their channel. Streams, cameras, forums and the controls of stages are missing.
+- **Plugins** (`plugins.rs`) are DLLs in `Kcord plugins`, made in Rust with `kcord/plugins/sdk` (start with a copy of
+  `kcord/plugins/template`) or in C++ for Akeno, as long as they only use its interface. They are programs by other people that can do
+  everything Kcord can and read your messages, so all of them are off until somebody switches them on.
 - **Privacy.** It sends no usage reports and has no address to send any to: `net.rs` refuses every host but Discord's, sends no cookies and
   follows no redirects, so pictures from elsewhere only ever come through Discord. Photos and films lose their place, time, camera and
   what cameras hide behind the picture while they go out (`veil.rs`; jpg, png, webp, mp4, mov), and links lose what follows people around.
-  Others don't see typing unless the menu at the name says so; there are also "Appear offline" and "Hide from screen sharing".
+  Others don't see typing unless the settings say so, and there is "Hide from screen sharing".
   Conversations are never written to the disk. What Discord itself keeps, like messages and the address of the PC, no app can change.
-- It can do messages, answers, reactions, files, threads and notifications, and shows friends, how they are there, folders of servers and
-  who a conversation is with. Calls, streams and forums are missing.
 - When Discord ends a sign-in, `kcord problem.txt` in `%LOCALAPPDATA%\ksuite` says with which number and after how long, without any key.
 - `KCORD_ICON` is the path of another `.res` file with an icon, for a build of one's own.
 - `kcord FILE...` puts files into the message that is being written. Closing the window leaves it running, for notifications;
-  the menu at its name can change that or quit.
+  its settings can change that, and the menu at your name quits it.
 - `python kcord/stage.py 8765` plays a small made-up Discord. A build with `--features rehearse` talks to it when `KCORD_STAGE` is
   `127.0.0.1:8765`; other builds don't know that variable. `kcord --shot LAYOUT W H OUT` draws the window with made-up people.
+- The looks, the interface for plugins and the two examples come from Akeno (`kcord/plugins/LICENSE-Akeno`). The rest is written from scratch.
 
 ## Worth knowing
 

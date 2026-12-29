@@ -2,7 +2,7 @@
 
 use crate::brush::{edge, Brush, Hot};
 use crate::lay::LINE;
-use crate::model::{Id, World};
+use crate::model::{Id, Letter, World};
 use crate::picture::Want;
 use crate::side::{CARD, FREE};
 use kit::window::key_down;
@@ -29,7 +29,31 @@ pub enum About {
     Change(Id),
 }
 
+/// Something that could be meant by the word before the caret.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Meant {
+    Person(Id, String),
+    /// An emoji by its name; a server's own ones have a number.
+    Letter(Id, String, String),
+}
+
+/// What could be meant, and where the word begins.
+#[derive(Default)]
+pub struct Hints {
+    from: usize,
+    pub all: Vec<Meant>,
+    pub chosen: usize,
+    /// The word for which somebody wanted no help.
+    refused: Option<usize>,
+}
+
+const MOST_HINTS: usize = 6;
+
 pub struct Write {
+    pub hints: Hints,
+    /// People who are called by name in the text.
+    called: Vec<(String, Id)>,
+    letters: Vec<(String, Id)>,
     pub input: Input,
     pub files: Vec<PathBuf>,
     /// Small pictures of those that are pictures.
@@ -43,11 +67,12 @@ pub struct Write {
     high: Spring,
     ready: Spring,
     field: Rect,
+    top: f32,
 }
 
 impl Default for Write {
     fn default() -> Self {
-        Self { input: Input::default(), files: Vec::new(), small: Vec::new(), about: About::Nothing, rows: vec![0], width: 0.0, first: 0, high: Spring::at(0.0), ready: Spring::at(0.0), field: Rect::new(0.0, 0.0, 0.0, 0.0) }
+        Self { hints: Hints::default(), called: Vec::new(), letters: Vec::new(), input: Input::default(), files: Vec::new(), small: Vec::new(), about: About::Nothing, rows: vec![0], width: 0.0, first: 0, high: Spring::at(0.0), ready: Spring::at(0.0), field: Rect::new(0.0, 0.0, 0.0, 0.0), top: 0.0 }
     }
 }
 
@@ -69,6 +94,66 @@ impl Write {
     pub fn set(&mut self, text: &str) {
         self.input = Input::new(text, 0);
         self.input.go(text.len(), false);
+    }
+
+    /// Looks for what the word before the caret could mean. `people` are those who can be called here.
+    pub fn guess(&mut self, people: &[(Id, String)], letters: &[Letter]) {
+        let before = &self.input.text()[..self.input.caret()];
+        let from = before.rfind(char::is_whitespace).map_or(0, |at| at + before[at..].chars().next().map_or(1, char::len_utf8));
+        let word = before[from..].to_lowercase();
+        self.hints.refused = self.hints.refused.filter(|refused| *refused == from && !word.is_empty());
+        let mut all: Vec<(bool, Meant)> = Vec::new();
+        if let (Some(name), None) = (word.strip_prefix('@'), self.hints.refused) {
+            all.extend(people.iter().filter(|(_, known)| known.to_lowercase().contains(name)).map(|(id, known)| (!known.to_lowercase().starts_with(name), Meant::Person(*id, known.clone()))));
+        }
+        if let (Some(name), None) = (word.strip_prefix(':').filter(|name| name.len() > 1), self.hints.refused) {
+            // Emoji that move are something Discord only lets paying accounts send.
+            all.extend(letters.iter().filter(|known| !known.moves && known.name.to_lowercase().contains(name)).map(|known| (!known.name.to_lowercase().starts_with(name), Meant::Letter(known.id, known.name.clone(), String::new()))));
+            all.extend(crate::cover::NAMES.iter().zip(crate::cover::EMOJI).filter(|(known, _)| known.contains(name)).map(|(known, letter)| (!known.starts_with(name), Meant::Letter(Id::NONE, (*known).into(), letter.into()))));
+        }
+        all.sort_by_key(|(is_inside, _)| *is_inside);
+        let all: Vec<Meant> = all.into_iter().take(MOST_HINTS).map(|(_, meant)| meant).collect();
+        if all != self.hints.all {
+            self.hints.chosen = 0;
+        }
+        (self.hints.from, self.hints.all) = (from, all);
+    }
+
+    /// Puts what was meant in the place of the word.
+    pub fn choose(&mut self, at: usize) {
+        let Some(meant) = self.hints.all.get(at).cloned() else { return };
+        self.input.go(self.hints.from, true);
+        match meant {
+            Meant::Person(id, name) => {
+                self.input.insert(&format!("@{name} "));
+                self.called.push((name, id));
+            }
+            Meant::Letter(Id::NONE, _, letter) => self.input.insert(&format!("{letter} ")),
+            Meant::Letter(id, name, _) => self.own_letter(id, &name),
+        }
+        self.hints = Hints::default();
+    }
+
+    /// Writes an emoji that belongs to the server.
+    pub fn own_letter(&mut self, id: Id, name: &str) {
+        self.input.insert(&format!(":{name}: "));
+        self.letters.push((name.into(), id));
+    }
+
+    pub fn refuse(&mut self) {
+        self.hints = Hints { refused: Some(self.hints.from), ..Default::default() };
+    }
+
+    /// The text with people and emoji as Discord wants to have them.
+    pub fn spoken(&self) -> String {
+        let mut text = self.input.text().to_string();
+        let mut called = self.called.clone();
+        // Ann Marie before Ann.
+        called.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
+        called.iter().for_each(|(name, id)| text = text.replace(&format!("@{name}"), &format!("<@{id}>")));
+        // The marks keep an emoji from being found inside of one that is there already.
+        self.letters.iter().for_each(|(name, id)| text = text.replace(&format!(":{name}:"), &format!("<\u{1}{name}\u{1}{id}>")));
+        text.replace('\u{1}', ":")
     }
 
     pub fn add(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
@@ -134,7 +219,7 @@ impl Write {
     }
 
     /// Draws the field at the bottom of `area` and returns where the conversation ends.
-    pub fn draw(&mut self, b: &mut Brush, world: &World, area: Rect, place: &str, may_write: bool, typing: Option<String>) -> f32 {
+    pub fn draw(&mut self, b: &mut Brush, area: Rect, place: &str, may_write: bool, typing: Option<String>) -> f32 {
         let (left, wide) = (area.x + 9.0, area.w - 18.0);
         let bottom = area.bottom() - FREE;
         if !may_write {
@@ -156,7 +241,7 @@ impl Write {
         }
         b.moving |= self.high.step(b.dt, 0.2, 1.0);
         let field = Rect::new(left, bottom - self.high.x, wide, self.high.x);
-        b.c.fill(field, 8.0, theme::pick(theme::WHITE, kit::rgb(0x121214)));
+        b.c.fill(field, 8.0, theme::sheet());
         b.c.stroke(field, 8.0, 1.0, edge());
         b.hot.push((field, Hot::Write));
         if let Some(typing) = typing {
@@ -202,9 +287,42 @@ impl Write {
             b.hot.push((spot, Hot::Send));
         }
         self.field = Rect::new(field.x + 63.0, field.bottom() - PAD - count as f32 * LINE, self.width, count as f32 * LINE);
-        let _ = world;
         b.inside(Rect { w: self.width + 4.0, ..self.field }, |b| self.letters(b, count, place));
+        self.top = field.y;
         field.y - ABOVE
+    }
+
+    /// The words that could be meant, above the field.
+    pub fn offer(&self, b: &mut Brush, world: &World, area: Rect) {
+        let (x, end, wide) = (area.x + 9.0, self.top - 8.0, (area.w - 18.0).min(380.0));
+        const ROW: f32 = 38.0;
+        if self.hints.all.is_empty() {
+            return;
+        }
+        let card = Rect::new(x, end - self.hints.all.len() as f32 * ROW - 12.0, wide, self.hints.all.len() as f32 * ROW + 12.0);
+        b.hot.push((card, Hot::Nothing));
+        b.c.shadow(card, 12.0, 22.0, theme::shadow(44));
+        b.c.fill(card, 12.0, theme::raised());
+        for (i, meant) in self.hints.all.iter().enumerate() {
+            let (row, hot) = (Rect::new(x + 6.0, card.y + 6.0 + i as f32 * ROW, wide - 12.0, ROW), Hot::Hint(i));
+            if i == self.hints.chosen || b.is_over(&hot) {
+                b.c.fill(row, 8.0, if i == self.hints.chosen { theme::tint(0.16) } else { theme::hover() });
+            }
+            let y = row.centre().1;
+            let name = match meant {
+                Meant::Person(id, name) => {
+                    let nobody = Default::default();
+                    b.face(*id, world.people.get(id).unwrap_or(&nobody), row.x + 21.0, y, 24.0, 1.0);
+                    name.clone()
+                }
+                Meant::Letter(id, name, letter) => {
+                    b.picture(&crate::lay::emoji(letter, *id, 22.0), row.x + 10.0, y - 11.0, 1.0);
+                    format!(":{name}:")
+                }
+            };
+            b.fit(&name, Style::ui(14.0, 550), (row.x + 44.0, y - 0.5), row.w - 54.0, theme::ink());
+            b.hot.push((row, hot));
+        }
     }
 
     fn letters(&self, b: &mut Brush, count: usize, place: &str) {
@@ -261,6 +379,33 @@ mod tests {
         write.key(VK_UP.0, &mut text);
         write.key(VK_UP.0, &mut text);
         assert_eq!(write.input.caret(), 0);
+    }
+
+    #[test]
+    fn names_are_completed_and_sent_as_people() {
+        let mut write = Write::default();
+        let people = [(Id(1), "Ann".to_string()), (Id(2), "Ann Marie".to_string()), (Id(3), "Joanna".to_string())];
+        let letters = [Letter { id: Id(9), name: "partyfox".into(), moves: false }, Letter { id: Id(8), name: "partydance".into(), moves: true }];
+        write.set("hello @ann");
+        write.guess(&people, &letters);
+        assert_eq!(write.hints.all.len(), 3);
+        assert_eq!(write.hints.all[2], Meant::Person(Id(3), "Joanna".into()), "names that begin so come first");
+        write.choose(1);
+        assert_eq!(write.input.text(), "hello @Ann Marie ");
+        write.input.insert("and @an");
+        write.guess(&people, &letters);
+        write.choose(0);
+        write.input.insert(":party");
+        write.guess(&people, &letters);
+        let names: Vec<_> = write.hints.all.iter().map(|meant| if let Meant::Letter(_, name, _) = meant { name.as_str() } else { "" }).collect();
+        assert_eq!(names, ["partyfox", "partying_face"], "the one that moves is left out");
+        write.choose(0);
+        assert_eq!(write.spoken(), "hello <@2> and <@1> <:partyfox:9> ");
+        write.input.insert("at 12:30 a:b @an");
+        write.guess(&people, &letters);
+        write.refuse();
+        write.guess(&people, &letters);
+        assert!(write.hints.all.is_empty() && write.spoken().contains("12:30 a:b @an"));
     }
 
     #[test]

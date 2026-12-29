@@ -1,5 +1,6 @@
 //! What a page is made of. The pages describe themselves with these, and the view draws them.
 
+use crate::pages::Page;
 use std::sync::Arc;
 
 /// What the user did to a row.
@@ -32,6 +33,8 @@ pub enum Control {
     Careful(&'static str),
     /// Leads somewhere else.
     Link,
+    /// Shows more below itself, or does so already.
+    Fold(bool),
 }
 
 #[derive(Clone)]
@@ -96,6 +99,15 @@ impl Row {
 
     pub fn button(glyph: &'static str, title: impl Into<String>, label: &'static str, act: impl Fn() + Send + Sync + 'static) -> Self {
         Self::new(glyph, title, Control::Button(label), Some(Arc::new(move |_| act())))
+    }
+
+    pub fn fold(glyph: &'static str, title: impl Into<String>, is_open: bool, act: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::new(glyph, title, Control::Fold(is_open), Some(Arc::new(move |_| act())))
+    }
+
+    /// Leads to another page of this program.
+    pub fn inside(glyph: &'static str, title: impl Into<String>, page: Page) -> Self {
+        Self::new(glyph, title, Control::Link, Some(Arc::new(move |_| crate::worker::go(page))))
     }
 
     /// Opens something that is not part of this program.

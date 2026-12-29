@@ -36,6 +36,8 @@ for package in sorted((packages[id] for id in found if packages[id]['source']), 
     for file in files:
         texts[file.read_text(encoding='utf-8', errors='replace').strip().replace('\r\n', '\n')].append(title)
 
+texts[(ROOT / 'kcord/plugins/LICENSE-Akeno').read_text(encoding='utf-8').strip()].append("Akeno (MIT): the interface for Kcord's plugins, its two examples, and the colours of its looks")
+
 rule = '\n\n' + '-' * 100 + '\n'
 parts = [(ROOT / 'LICENSE').read_text(encoding='utf-8').strip(),
          'K Suite is made with code by other people. These are its parts, with their licences and where to find their source.\n'

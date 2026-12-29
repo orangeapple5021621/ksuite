@@ -200,7 +200,8 @@ wrap_life_span_handler! {
             _no_script: Option<&mut i32>,
         ) -> i32 {
             let from = frame.map(|frame| plain(&frame.url())).unwrap_or_default();
-            address.is_some_and(|address| guard::is_unwanted_window(&address.to_string(), &from)) as i32
+            let is_unwanted = |address: String| guard::is_unwanted_window(&address, &from) || from.starts_with("http") && address.starts_with("tangerine:");
+            address.is_some_and(|address| is_unwanted(address.to_string())) as i32
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {

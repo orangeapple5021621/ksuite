@@ -15,7 +15,7 @@ const LINE: f32 = 20.0;
 /// Lines of what somebody tells about themselves.
 const MOST: usize = 9;
 
-struct Known<'a>(&'a World);
+pub struct Known<'a>(pub &'a World);
 
 impl Names for Known<'_> {
     fn person(&self, id: Id) -> String {
@@ -79,7 +79,7 @@ pub fn draw(b: &mut Brush, world: &World, who: Id, card: Rect) {
     parts.retain(|(_, lines)| !lines.is_empty());
     let high = parts.iter().map(|(_, lines)| 34.0 + lines.len() as f32 * LINE).sum::<f32>() + 10.0;
     let field = Rect::new(left, y, wide, high.min(card.bottom() - 12.0 - y));
-    b.c.fill(field, 8.0, theme::pick(theme::WHITE, rgb(0x161618)));
+    b.c.fill(field, 8.0, theme::shade(6));
     b.c.stroke(field, 8.0, 1.0, edge());
     b.inside(field.inset(1.0), |b| {
         let mut y = field.y;

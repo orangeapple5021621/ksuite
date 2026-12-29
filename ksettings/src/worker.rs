@@ -11,6 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 /// A page was read and waits in `take`.
 pub const LOADED: u32 = WM_APP + 1;
+/// The window is to show another page.
+pub const GO: u32 = WM_APP + 2;
 
 enum Job {
     Load(Page),
@@ -37,6 +39,10 @@ pub fn start(target: HWND) {
 
 pub fn window() -> HWND {
     HWND(WINDOW.load(Ordering::Relaxed) as *mut _)
+}
+
+pub fn go(page: Page) {
+    let _ = unsafe { PostMessageW(Some(window()), GO, WPARAM(page as usize), LPARAM(0)) };
 }
 
 pub fn prepare() {

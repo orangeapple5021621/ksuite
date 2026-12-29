@@ -1,7 +1,8 @@
 //! The servers at the edge, the channels or conversations beside them, and the own account below.
 
 use crate::brush::{edge, Brush, Hot};
-use crate::model::{Channel, Folder, Id, Kind, Presence, Server, World};
+use crate::model::{Channel, Folder, Guest, Id, Kind, Presence, Server, World};
+use crate::phone::{self, Phone};
 use kit::{rgb, theme, Rect, Scroll, Spring, Sprite, Stretch, Style};
 
 /// The bar with the name of the place and the buttons of the window.
@@ -51,8 +52,10 @@ pub struct Side {
     mark: Option<Sprite>,
     pub is_online: bool,
     pub was_online: bool,
-    /// Others see this account as offline.
-    pub is_unseen: bool,
+    /// How much more room the card at the bottom takes during a call.
+    more: f32,
+    /// What this account says about itself.
+    pub words: String,
 }
 
 /// How much larger the server right under the pointer is.
@@ -82,6 +85,8 @@ enum Row<'a> {
     Line,
     Title,
     One(&'a Channel),
+    /// Somebody in the call of the channel above.
+    Guest(Id, Guest),
 }
 
 impl Row<'_> {
@@ -90,6 +95,7 @@ impl Row<'_> {
             Self::Friends => 44.0,
             Self::Line => 15.0,
             Self::Title => 34.0,
+            Self::Guest(..) => 30.0,
             Self::One(channel) => match channel.kind {
                 Kind::Heading => 36.0,
                 Kind::Direct | Kind::Crowd => 44.0,
@@ -129,7 +135,9 @@ impl Side {
 
     fn rows<'a>(&self, world: &'a World) -> Vec<Row<'a>> {
         let above = if self.server == Id::NONE { vec![Row::Friends, Row::Line, Row::Title] } else { Vec::new() };
-        above.into_iter().chain(self.list(world).into_iter().map(Row::One)).collect()
+        let below = |channel: &Channel| if channel.kind == Kind::Voice { world.guests(channel.id) } else { Vec::new() };
+        let list = self.list(world).into_iter().flat_map(|channel| std::iter::once(Row::One(channel)).chain(below(channel).into_iter().map(|(who, guest)| Row::Guest(who, guest))));
+        above.into_iter().chain(list).collect()
     }
 
     pub fn arrive(&mut self) {
@@ -146,7 +154,7 @@ impl Side {
 
     /// The pointer is somewhere, or has left. Returns true if something has to move.
     pub fn point(&mut self, (x, y): (f32, f32), h: f32) -> bool {
-        let is_near = (0.0..RAIL).contains(&x) && (TOP..h - FOOT).contains(&y);
+        let is_near = (0.0..RAIL).contains(&x) && (TOP..h - self.foot()).contains(&y);
         let before = (self.swell.to, self.near);
         self.swell.to = is_near as u8 as f32;
         if is_near {
@@ -191,29 +199,36 @@ impl Side {
     }
 
     fn rail_most(&self, world: &World, h: f32) -> f32 {
-        (FIRST + SERVERS + self.stops(world).1 - STEP / 2.0 + 10.0 - (h - FOOT)).max(0.0)
+        (FIRST + SERVERS + self.stops(world).1 - STEP / 2.0 + 10.0 - (h - self.foot())).max(0.0)
     }
 
     pub fn wheel(&mut self, x: f32, by: f32, world: &World, h: f32) {
         if x < RAIL {
             self.rail.wheel(by, self.rail_most(world, h));
         } else {
-            self.list.wheel(by, Self::most(&self.rows(world), h));
+            let most = self.most(&self.rows(world), h);
+            self.list.wheel(by, most);
         }
     }
 
-    fn most(rows: &[Row], h: f32) -> f32 {
-        (rows.iter().map(Row::height).sum::<f32>() + 18.0 - (h - TOP - HEAD - FOOT)).max(0.0)
+    /// What the card at the bottom takes.
+    fn foot(&self) -> f32 {
+        FOOT + self.more
     }
 
-    pub fn draw(&mut self, b: &mut Brush, world: &World, h: f32) {
+    fn most(&self, rows: &[Row], h: f32) -> f32 {
+        (rows.iter().map(Row::height).sum::<f32>() + 18.0 - (h - TOP - HEAD - self.foot())).max(0.0)
+    }
+
+    pub fn draw(&mut self, b: &mut Brush, world: &World, phone: &mut Phone, h: f32) {
+        self.more = phone.step(b);
         self.channels(b, world, h);
         self.servers(b, world, h);
     }
 
     /// What lies over the list and the conversation: the own account, and the name of what is under the pointer.
-    pub fn above(&mut self, b: &mut Brush, world: &World, h: f32) {
-        self.foot(b, world, h);
+    pub fn above(&mut self, b: &mut Brush, world: &World, phone: &Phone, h: f32) {
+        self.card(b, world, phone, h);
         self.name(b);
     }
 
@@ -228,7 +243,7 @@ impl Side {
             self.risen = self.risen.filter(|at| *at < RISING);
         }
         let begin = FIRST - self.rail.x();
-        let area = Rect::new(0.0, TOP, RAIL - 1.0, h - TOP - FOOT);
+        let area = Rect::new(0.0, TOP, RAIL - 1.0, h - TOP - self.foot());
         let sprite = self.mark.take().or_else(|| kit::icon::of_program(&std::env::current_exe().ok()?.to_string_lossy(), 96));
         let mut pointed = None;
         b.inside(area, |b| {
@@ -372,9 +387,9 @@ impl Side {
             }
         }
 
-        let area = Rect::new(left, TOP + HEAD, wide, h - TOP - HEAD - FOOT);
+        let area = Rect::new(left, TOP + HEAD, wide, h - TOP - HEAD - self.foot());
         let list = self.rows(world);
-        b.moving |= self.list.step(b.dt, Self::most(&list, h));
+        b.moving |= self.list.step(b.dt, self.most(&list, h));
         let mut y = area.y + 8.0 - self.list.x() + (1.0 - come) * 18.0 * self.way;
         let mut rows = Vec::new();
         for row in list {
@@ -420,6 +435,18 @@ impl Side {
                     Row::Line => b.c.fill(Rect::new(x + 8.0, y, place.w - 16.0, 1.0), 0.0, edge()),
                     Row::Title => _ = b.say("Direct Messages", Style::ui(13.5, 550), (x + 9.0, y), theme::muted().fade(come)),
                     Row::One(channel) => self.row(b, world, channel, place, come),
+                    Row::Guest(who, guest) => {
+                        let hot = Hot::Guest(who);
+                        if b.is_over(&hot) {
+                            b.c.fill(Rect::new(x + 30.0, place.y + 1.0, place.w - 30.0, place.h - 2.0), 8.0, theme::hover());
+                        }
+                        phone::person(b, world, who, &guest, (x + 47.0, y), 22.0, come);
+                        let glyph = if guest.is_deaf { "\u{E74F}" } else if guest.is_muted { "\u{EC54}" } else if guest.is_seen { "\u{E7F4}" } else { "" };
+                        let ink = if world.speaking.contains(&who) { theme::ink() } else { theme::muted() };
+                        b.fit(world.name(who), Style::ui(13.5, 500), (x + 65.0, y - 0.5), place.w - 65.0 - 30.0, ink.fade(come));
+                        b.middle(glyph, Style::icon(12.0), (place.right() - 16.0, y), theme::faint().fade(come));
+                        b.hot.push((place, hot));
+                    }
                 }
             }
         });
@@ -438,7 +465,8 @@ impl Side {
             b.c.fill(row.inset(1.0), 8.0, theme::hover());
         }
         let (is_new, calls) = world.unread(channel);
-        let ink = if is_new || is_open || calls > 0 { theme::ink() } else { theme::muted() }.fade(come);
+        let is_own = channel.kind == Kind::Voice && world.guests.get(&world.me).is_some_and(|me| me.channel == channel.id);
+        let ink = if is_new || is_own || is_open || calls > 0 { theme::ink() } else { theme::muted() }.fade(come);
         let room = if calls > 0 { 36.0 } else if is_new && !is_open { 22.0 } else { 8.0 };
         let name = Style::ui(NAME, if is_new { 650 } else { 500 });
         let glyph = match channel.kind {
@@ -471,7 +499,11 @@ impl Side {
             let style = if glyph == "#" { Style::ui(18.0, 450) } else { Style::icon(14.0) };
             let row = if channel.kind == Kind::Thread { Rect::new(row.x + 16.0, row.y, row.w - 16.0, row.h) } else { row };
             b.middle(glyph, style, (row.x + 19.0, y - if glyph == "#" { 1.0 } else { 0.0 }), theme::muted().fade(come));
-            b.fit(&channel.name, name, (row.x + 36.0, y - 0.5), row.w - 36.0 - room, ink);
+            let limit = if channel.limit > 0 { format!("{} / {}", world.guests(channel.id).len(), channel.limit) } else { String::new() };
+            let style = Style::ui(12.0, 500);
+            let wide = b.text.width(&limit, style);
+            b.say(&limit, style, (row.right() - 10.0 - wide, y), theme::faint().fade(come));
+            b.fit(&channel.name, name, (row.x + 36.0, y - 0.5), row.w - 36.0 - room - wide, ink);
         }
         if calls > 0 {
             b.count(calls, row.right() - 9.0, y);
@@ -482,28 +514,34 @@ impl Side {
     }
 
     /// Whose account this is, on a card across the servers and the list.
-    fn foot(&mut self, b: &mut Brush, world: &World, h: f32) {
+    fn card(&mut self, b: &mut Brush, world: &World, phone: &Phone, h: f32) {
         let Some(me) = world.people.get(&world.me) else { return };
-        let card = Rect::new(9.0, h - FOOT, self.end() - 18.0, CARD);
+        let whole = Rect::new(9.0, h - self.foot(), self.end() - 18.0, CARD + self.more);
+        let card = Rect::new(9.0, h - FOOT, whole.w, CARD);
         let (row, y) = (card.inset(5.0), card.centre().1);
-        b.c.fill(card, 8.0, theme::sheet());
-        b.c.stroke(card, 8.0, 1.0, edge());
+        b.c.fill(whole, 8.0, theme::sheet());
+        b.c.stroke(whole, 8.0, 1.0, edge());
+        phone.line(b, world, whole);
         let is_over = b.is_over(&Hot::Me);
         if is_over {
             b.c.fill(row, 6.0, theme::hover());
         }
         let (state, presence) = match (self.is_online, self.was_online) {
-            (true, _) if self.is_unseen => ("Offline to others", Presence::Offline),
-            (true, _) => ("Online", Presence::Online),
+            (true, _) => {
+                let own = crate::native::presence();
+                let name = crate::book::PRESENCES.iter().find(|(known, _)| *known == own).map_or("Online", |(_, name)| name);
+                (if self.words.is_empty() { name } else { &self.words }, own)
+            }
             (false, true) => ("Connecting again", Presence::Idle),
             (false, false) => ("Connecting", Presence::Idle),
         };
         b.face(world.me, me, card.x + 27.0, y, 32.0, 1.0);
         b.presence(card.x + 38.0, y + 11.0, 10.0, presence, &[Some(theme::sheet()), is_over.then(theme::hover)], 1.0);
-        let wide = card.w - 104.0;
+        let wide = card.w - 52.0 - 118.0;
         b.fit(&me.name, Style::ui(NAME, 600), (card.x + 52.0, y - 8.5), wide, theme::ink());
         b.fit(state, Style::ui(12.0, 450), (card.x + 52.0, y + 9.5), wide, theme::muted());
         b.middle("\u{E713}", Style::icon(17.0), (card.right() - 28.0, y), if is_over { theme::ink() } else { theme::muted() });
         b.hot.push((row, Hot::Me));
+        phone.knobs(b, card.right() - 80.0, y, 30.0);
     }
 }

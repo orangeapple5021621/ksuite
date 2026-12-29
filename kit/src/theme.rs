@@ -1,22 +1,59 @@
 //! The suite's colours, for the light and the dark look.
 
-pub use crate::settings::accent;
 use crate::canvas::{rgb, rgba, Color};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering::Relaxed};
 
 static DARK: AtomicBool = AtomicBool::new(false);
+static LOOK: AtomicPtr<Look> = AtomicPtr::new(null_mut());
+
+/// A look that one program has for itself, instead of the suite's.
+pub struct Look {
+    pub is_dark: bool,
+    /// Without them only light and dark are different.
+    pub colours: Option<Colours>,
+}
+
+pub struct Colours {
+    pub sheet: Color,
+    pub side: Color,
+    pub raised: Color,
+    pub muted: Color,
+    pub faint: Color,
+    pub accent: Color,
+}
+
+/// Changes how this program looks. Nothing goes back to how the suite looks.
+pub fn wear(look: Option<&'static Look>) {
+    LOOK.store(look.map_or(null_mut(), |look| (look as *const Look).cast_mut()), Relaxed);
+    crate::window::darken_menus(is_dark());
+}
+
+fn worn() -> Option<&'static Look> {
+    // Only `wear` puts something there, and that stays as long as the program.
+    unsafe { LOOK.load(Relaxed).as_ref() }
+}
+
+fn own(colour: impl Fn(&Colours) -> Color) -> Option<Color> {
+    worn()?.colours.as_ref().map(colour)
+}
 
 /// White in both looks: text on the highlight colour, and the knobs of switches and sliders.
 pub const WHITE: Color = rgb(0xFFFFFF);
 
 pub fn is_dark() -> bool {
-    DARK.load(Relaxed)
+    worn().map_or_else(|| DARK.load(Relaxed), |look| look.is_dark)
+}
+
+/// The highlight colour.
+pub fn accent() -> Color {
+    own(|own| own.accent).unwrap_or_else(crate::settings::accent)
 }
 
 /// Windows' own menus follow as well.
 pub(crate) fn set_dark(on: bool) {
     if DARK.swap(on, Relaxed) != on {
-        crate::window::darken_menus(on);
+        crate::window::darken_menus(is_dark());
     }
 }
 
@@ -26,26 +63,26 @@ pub fn pick(light: Color, dark: Color) -> Color {
 
 /// Behind the cards of a window.
 pub fn page() -> Color {
-    pick(rgb(0xF5F5F7), rgb(0x000000))
+    own(|own| own.sheet).unwrap_or_else(|| pick(rgb(0xF5F5F7), rgb(0x000000)))
 }
 
 pub fn card() -> Color {
-    pick(WHITE, rgb(0x161618))
+    own(|own| own.side).unwrap_or_else(|| pick(WHITE, rgb(0x161618)))
 }
 
 /// A window that is one large surface instead of cards.
 pub fn sheet() -> Color {
-    pick(WHITE, rgb(0x000000))
+    own(|own| own.sheet).unwrap_or_else(|| pick(WHITE, rgb(0x000000)))
 }
 
 /// A sidebar or a field on a sheet.
 pub fn side() -> Color {
-    pick(rgb(0xF5F5F7), rgb(0x121214))
+    own(|own| own.side).unwrap_or_else(|| pick(rgb(0xF5F5F7), rgb(0x121214)))
 }
 
 /// What lies on top of a card: small buttons, lists that open, questions.
 pub fn raised() -> Color {
-    pick(WHITE, rgb(0x2A2A2D))
+    own(|own| own.raised).unwrap_or_else(|| pick(WHITE, rgb(0x2A2A2D)))
 }
 
 /// The Start menu and everything else that floats over other programs.
@@ -85,11 +122,11 @@ pub fn ink() -> Color {
 }
 
 pub fn muted() -> Color {
-    pick(rgb(0x7A7A80), rgb(0x98989F))
+    own(|own| own.muted).unwrap_or_else(|| pick(rgb(0x7A7A80), rgb(0x98989F)))
 }
 
 pub fn faint() -> Color {
-    pick(rgb(0xB4B4BA), rgb(0x5E5E64))
+    own(|own| own.faint).unwrap_or_else(|| pick(rgb(0xB4B4BA), rgb(0x5E5E64)))
 }
 
 pub fn danger() -> Color {

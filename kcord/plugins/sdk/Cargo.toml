@@ -1,0 +1,5 @@
+[package]
+name = "kcord-plugin"
+version.workspace = true
+edition = "2021"
+description = "What a plugin for Kcord is made with"

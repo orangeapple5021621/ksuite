@@ -26,6 +26,17 @@ pub enum Told {
     Met(Id),
     /// How much of the files has gone out, from 0 to 1.
     Sending { token: u64, part: f32 },
+    /// The door to a call is open, for the session with this name.
+    Entrance(crate::wire::Entrance, String),
+    /// Where this account is in a call now, as Discord sees it.
+    Moved(Id),
+    /// What happens in the call with this number.
+    Call(u32, crate::call::News),
+    Plugin(crate::plugins::Wish),
+    /// What a page wanted to know.
+    Papers(crate::book::Page, Vec<Result<serde_json::Value, String>>),
+    /// What Discord said to something on a page.
+    Acted(crate::book::Page, crate::book::Then, Result<serde_json::Value, String>),
     /// Something that was asked for did not work.
     Problem(String),
     Picture(Want, Option<Picture>),

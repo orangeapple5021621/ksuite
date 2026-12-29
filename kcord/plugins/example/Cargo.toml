@@ -1,0 +1,10 @@
+[package]
+name = "kcord-example"
+version.workspace = true
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+kcord-plugin = { path = "../sdk" }

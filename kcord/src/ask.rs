@@ -1,5 +1,6 @@
 //! Everything the program asks Discord to do or to hand over.
 
+use crate::book::{Ask, Page};
 use crate::home;
 use crate::key::Key;
 use crate::model::{Id, Mark, Message, News, State};
@@ -217,8 +218,58 @@ impl Hand {
         self.wish(&self.words, if on { "PUT" } else { "DELETE" }, format!("/channels/{channel}/messages/{message}/reactions/{emoji}/@me"), None, true);
     }
 
+    /// Fetches what a page shows.
+    pub fn look(&self, page: Page) {
+        let own = self.clone();
+        self.looks.add(move || {
+            let papers = page.paths().iter().map(|path| own.ask("GET", path, None).and_then(|answer| serde_json::from_slice(&answer.body).map_err(|_| "Discord answered something unreadable.".into()))).collect();
+            own.post.tell(Told::Papers(page, papers));
+        });
+    }
+
+    /// Does what was asked for on a page.
+    pub fn act(&self, page: Page, asked: Ask) {
+        let own = self.clone();
+        self.words.add(move || {
+            let answer = own.ask(asked.method, &asked.path, asked.body).map(|answer| serde_json::from_slice(&answer.body).unwrap_or_default());
+            own.post.tell(Told::Acted(page, asked.then, answer));
+        });
+    }
+
+    /// Answers somebody who wants to be friends. A no also takes back what was asked from here, and unblocks.
+    pub fn answer(&self, who: Id, is_yes: bool) {
+        let body = is_yes.then(|| serde_json::json!({}));
+        self.wish(&self.words, if is_yes { "PUT" } else { "DELETE" }, format!("/users/@me/relationships/{who}"), body, true);
+    }
+
+    pub fn pin(&self, channel: Id, message: Id) {
+        self.wish(&self.words, "PUT", format!("/channels/{channel}/messages/pins/{message}"), None, true);
+    }
+
+    /// Discord doesn't tell anymore what is new in a channel or a server.
+    pub fn quiet(&self, server: Id, channel: Id, on: bool) {
+        let body = if channel == Id::NONE { serde_json::json!({ "muted": on }) } else { serde_json::json!({ "channel_overrides": { channel.to_string(): { "muted": on } } }) };
+        let server = if server == Id::NONE { "@me".into() } else { server.to_string() };
+        self.wish(&self.words, "PATCH", format!("/users/@me/guilds/{server}/settings"), Some(body), true);
+    }
+
+    /// Takes a conversation out of the list, or leaves it if it is one of several people.
+    pub fn close(&self, channel: Id) {
+        self.wish(&self.words, "DELETE", format!("/channels/{channel}"), None, true);
+    }
+
     pub fn typing(&self, channel: Id) {
         self.wish(&self.looks, "POST", format!("/channels/{channel}/typing"), None, false);
+    }
+
+    /// Lets the others in a conversation hear that somebody calls.
+    pub fn ring(&self, channel: Id) {
+        self.wish(&self.words, "POST", format!("/channels/{channel}/call/ring"), Some(serde_json::json!({ "recipients": null })), true);
+    }
+
+    /// Doesn't take a call.
+    pub fn decline(&self, channel: Id) {
+        self.wish(&self.words, "POST", format!("/channels/{channel}/call/stop-ringing"), Some(serde_json::json!({})), true);
     }
 
     pub fn read(&self, channel: Id, message: Id) {

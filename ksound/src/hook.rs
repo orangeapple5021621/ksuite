@@ -173,7 +173,7 @@ mod tests {
         }
         assert!(!engine.mic_in_use(), "another app is listening");
 
-        let microphone = device::Listener::microphone().unwrap();
+        let microphone = device::Listener::microphone(&device::default_id(true).unwrap()).unwrap();
         // How much of a 500 Hz tone two seconds of the microphone hold, after half a second to settle.
         let listen = |engine: &mut crate::engine::Engine, voice| {
             let (mut sound, start) = (Vec::new(), Instant::now());

@@ -155,7 +155,7 @@ impl Lock {
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// `for_addresses` leaves out what has a meaning in an address, and the filling at the end.
-fn base64(bytes: &[u8], for_addresses: bool) -> String {
+pub fn base64(bytes: &[u8], for_addresses: bool) -> String {
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for part in bytes.chunks(3) {
         let whole = part.iter().fold(0u32, |whole, b| whole << 8 | *b as u32) << (8 * (3 - part.len()));

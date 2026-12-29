@@ -140,6 +140,10 @@ pub struct WireChannel {
     recipient_ids: Vec<Id>,
     #[serde(default, deserialize_with = "some")]
     permission_overwrites: Vec<Overwrite>,
+    #[serde(default, deserialize_with = "some")]
+    bitrate: u32,
+    #[serde(default, deserialize_with = "some")]
+    user_limit: u32,
 }
 
 impl WireChannel {
@@ -171,15 +175,31 @@ impl WireChannel {
             last: self.last_message_id,
             people: ids,
             exceptions: self.permission_overwrites.into_iter().map(|o| Exception { of: o.id, allow: o.allow.0, deny: o.deny.0 }).collect(),
+            bits: self.bitrate,
+            limit: self.user_limit,
         }
     }
 }
 
 #[derive(Deserialize)]
-struct Role {
+struct WireRole {
     id: Id,
     #[serde(default)]
     permissions: Id,
+    #[serde(default, deserialize_with = "some")]
+    name: String,
+    #[serde(default, deserialize_with = "some")]
+    color: u32,
+    #[serde(default, deserialize_with = "some")]
+    position: i32,
+    #[serde(default, deserialize_with = "some")]
+    managed: bool,
+}
+
+impl WireRole {
+    fn role(self) -> (Id, Role) {
+        (self.id, Role { name: self.name, color: (self.color != 0).then_some(self.color), place: self.position, rights: self.permissions.0, is_fixed: self.managed })
+    }
 }
 
 /// The name of a server stands on it or in a box inside, depending on how much Discord sends.
@@ -211,9 +231,76 @@ struct Guild {
     #[serde(default)]
     threads: Loose<WireChannel>,
     #[serde(default)]
-    roles: Loose<Role>,
+    roles: Loose<WireRole>,
+    #[serde(default)]
+    emojis: Loose<Emoji>,
     #[serde(default)]
     members: Loose<Member>,
+    #[serde(default)]
+    voice_states: Loose<WireGuest>,
+}
+
+/// Somebody in a call.
+#[derive(Deserialize)]
+struct WireGuest {
+    user_id: Id,
+    #[serde(default)]
+    channel_id: Id,
+    #[serde(default, deserialize_with = "some")]
+    mute: bool,
+    #[serde(default, deserialize_with = "some")]
+    deaf: bool,
+    #[serde(default, deserialize_with = "some")]
+    self_mute: bool,
+    #[serde(default, deserialize_with = "some")]
+    self_deaf: bool,
+    #[serde(default, deserialize_with = "some")]
+    self_video: bool,
+    #[serde(default, deserialize_with = "some")]
+    self_stream: bool,
+    /// On a stage: not allowed to speak.
+    #[serde(default, deserialize_with = "some")]
+    suppress: bool,
+    #[serde(default)]
+    member: Option<Member>,
+}
+
+impl WireGuest {
+    fn guest(self, people: &mut HashMap<Id, Person>) -> (Id, Guest) {
+        people.extend(self.member.and_then(|member| member.user).map(User::person));
+        let guest = Guest { channel: self.channel_id, is_muted: self.mute || self.self_mute || self.suppress, is_deaf: self.deaf || self.self_deaf, is_seen: self.self_video || self.self_stream };
+        (self.user_id, guest)
+    }
+}
+
+/// What opens the door to a call.
+#[derive(Deserialize, Clone, Default, PartialEq, Debug)]
+pub struct Entrance {
+    #[serde(default)]
+    pub guild_id: Id,
+    #[serde(default)]
+    pub channel_id: Id,
+    #[serde(default, deserialize_with = "some")]
+    pub token: String,
+    /// Nothing while Discord looks for another place.
+    #[serde(default, deserialize_with = "some")]
+    pub endpoint: String,
+}
+
+pub fn entrance(text: &str) -> Option<Entrance> {
+    serde_json::from_str(text).ok()
+}
+
+/// Where this account is in a call, if that was said about `session` and not about another PC.
+pub fn own_place(text: &str, session: &str) -> Option<Id> {
+    #[derive(Deserialize)]
+    struct Own {
+        #[serde(default)]
+        channel_id: Id,
+        #[serde(default, deserialize_with = "some")]
+        session_id: String,
+    }
+    serde_json::from_str::<Own>(text).ok().filter(|own| own.session_id == session).map(|own| own.channel_id)
 }
 
 impl Guild {
@@ -226,7 +313,8 @@ impl Guild {
             picture: properties.icon,
             owner: properties.owner_id,
             channels: self.channels.0.into_iter().chain(self.threads.0).map(|c| c.channel(self.id, people)).collect(),
-            roles: self.roles.0.into_iter().map(|role| (role.id, role.permissions.0)).collect(),
+            roles: self.roles.0.into_iter().map(WireRole::role).collect(),
+            letters: self.emojis.0.into_iter().map(Emoji::letter).collect(),
             mine: self.members.0.iter().find(is_me).map(|m| m.roles.clone()).unwrap_or_default(),
         }
     }
@@ -291,6 +379,8 @@ struct Relation {
 
 const FRIEND: u8 = 1;
 const BLOCKED: u8 = 2;
+const ASKS: u8 = 3;
+const ASKED: u8 = 4;
 
 #[derive(Deserialize, Default)]
 struct Activity {
@@ -351,6 +441,78 @@ impl WireMood {
     }
 }
 
+/// The list of the people in a server, and what changes in it.
+#[derive(Deserialize)]
+struct Crowded {
+    guild_id: Id,
+    #[serde(default)]
+    groups: Loose<Group>,
+    #[serde(default)]
+    ops: Loose<Op>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    id: String,
+    #[serde(default)]
+    count: u32,
+}
+
+#[derive(Deserialize)]
+struct Op {
+    op: String,
+    #[serde(default)]
+    range: Option<(usize, usize)>,
+    #[serde(default)]
+    index: usize,
+    #[serde(default)]
+    items: Loose<Item>,
+    #[serde(default)]
+    item: Option<Item>,
+}
+
+#[derive(Deserialize)]
+struct Item {
+    #[serde(default)]
+    group: Option<Group>,
+    #[serde(default)]
+    member: Option<Seen>,
+}
+
+#[derive(Deserialize)]
+struct Seen {
+    #[serde(default)]
+    user: Option<User>,
+    #[serde(default, deserialize_with = "some")]
+    nick: String,
+    #[serde(default)]
+    roles: Vec<Id>,
+    #[serde(default)]
+    presence: Option<WireMood>,
+}
+
+#[derive(Deserialize)]
+struct Joined {
+    channel_id: Id,
+    user: User,
+}
+
+#[derive(Deserialize)]
+struct Given {
+    guild_id: Id,
+    #[serde(default)]
+    role: Option<WireRole>,
+    #[serde(default)]
+    role_id: Id,
+}
+
+#[derive(Deserialize)]
+struct Lettered {
+    guild_id: Id,
+    #[serde(default)]
+    emojis: Loose<Emoji>,
+}
+
 /// What comes after the hello: who is there.
 #[derive(Deserialize, Default)]
 struct Merged {
@@ -364,6 +526,15 @@ struct Merged {
 struct Later {
     #[serde(default)]
     merged_presences: Merged,
+    #[serde(default)]
+    guilds: Loose<Called>,
+}
+
+/// The people who are in the calls of a server.
+#[derive(Deserialize)]
+struct Called {
+    #[serde(default)]
+    voice_states: Loose<WireGuest>,
 }
 
 #[derive(Deserialize)]
@@ -405,12 +576,13 @@ pub fn ready(text: &str) -> serde_json::Result<(World, Session)> {
     let mut people: HashMap<Id, Person> = ready.users.0.into_iter().map(User::person).collect();
     people.insert(me, person);
     let mut members = ready.merged_members.into_iter();
-    let mut servers = Vec::new();
-    for guild in ready.guilds.0 {
+    let (mut servers, mut guests) = (Vec::new(), HashMap::new());
+    for mut guild in ready.guilds.0 {
         let merged = members.next().unwrap_or_default();
         if guild.unavailable {
             continue;
         }
+        guests.extend(std::mem::take(&mut guild.voice_states.0).into_iter().map(|guest| guest.guest(&mut people)));
         let mut server = guild.server(me, &mut people);
         if server.mine.is_empty() {
             server.mine = merged.into_iter().find(|m| m.user_id == me).map(|m| m.roles).unwrap_or_default();
@@ -432,8 +604,9 @@ pub fn ready(text: &str) -> serde_json::Result<(World, Session)> {
     let reads = ready.read_state.list().into_iter().filter(|read| read.kind == 0).map(|read| (read.id, Read { last: read.last_message_id, calls: read.mention_count })).collect();
     let related = |kind| ready.relationships.0.iter().filter(|relation| relation.kind == kind).map(|relation| relation.id).collect();
     let (friends, blocked) = (related(FRIEND), related(BLOCKED));
+    let waiting = ready.relationships.0.iter().filter(|relation| [ASKS, ASKED].contains(&relation.kind)).map(|relation| (relation.id, relation.kind == ASKS)).collect();
     let moods = ready.presences.0.into_iter().map(WireMood::mood).collect();
-    let world = World { me, people, servers, folders, friends, moods, chats, reads, quiet, blocked, ..Default::default() };
+    let world = World { me, people, servers, folders, friends, moods, chats, reads, quiet, blocked, waiting, guests, ..Default::default() };
     Ok((world, Session { id: ready.session_id, address: ready.resume_gateway_url }))
 }
 
@@ -525,6 +698,14 @@ struct Emoji {
     id: Id,
     #[serde(default, deserialize_with = "some")]
     name: String,
+    #[serde(default, deserialize_with = "some")]
+    animated: bool,
+}
+
+impl Emoji {
+    fn letter(self) -> Letter {
+        Letter { id: self.id, name: self.name, moves: self.animated }
+    }
 }
 
 #[derive(Deserialize)]
@@ -736,6 +917,18 @@ pub fn news(name: &str, text: &str, me: Id) -> Option<Vec<News>> {
         #[serde(default, deserialize_with = "some")]
         mention_count: u32,
     }
+    #[derive(Deserialize)]
+    struct Ring {
+        channel_id: Id,
+        #[serde(default, deserialize_with = "some")]
+        ringing: Vec<Id>,
+        #[serde(default)]
+        voice_states: Loose<WireGuest>,
+    }
+    #[derive(Deserialize)]
+    struct Members {
+        members: Loose<Member>,
+    }
     fn read<'a, T: Deserialize<'a>>(text: &'a str) -> Option<T> {
         serde_json::from_str(text).ok()
     }
@@ -760,21 +953,82 @@ pub fn news(name: &str, text: &str, me: Id) -> Option<Vec<News>> {
         "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => vec![News::Channel(read::<WireChannel>(text)?.channel(Id::NONE, &mut people))],
         "CHANNEL_DELETE" | "THREAD_DELETE" => vec![News::ChannelGone(read::<Only>(text)?.id)],
         "GUILD_CREATE" | "GUILD_UPDATE" => {
-            let guild: Guild = read(text)?;
-            if guild.unavailable { Vec::new() } else { vec![News::Server(guild.server(me, &mut people))] }
+            let mut guild: Guild = read(text)?;
+            let guests: Vec<_> = std::mem::take(&mut guild.voice_states.0).into_iter().map(|guest| guest.guest(&mut people)).collect();
+            let server = (!guild.unavailable).then(|| News::Server(guild.server(me, &mut people)));
+            server.into_iter().chain(guests.into_iter().map(|(who, guest)| News::Guest(who, guest))).collect()
         }
         "GUILD_DELETE" => read::<Only>(text).filter(|only| !only.unavailable).map(|only| vec![News::ServerGone(only.id)])?,
         "RELATIONSHIP_ADD" | "RELATIONSHIP_REMOVE" => {
             let relation: Relation = read(text)?;
             let is_now = |kind| relation.kind == kind && name.ends_with("ADD");
-            let news = vec![News::Blocked(relation.id, is_now(BLOCKED)), News::Friend(relation.id, is_now(FRIEND))];
+            let waits = if is_now(ASKS) { Some(true) } else { is_now(ASKED).then_some(false) };
+            let news = vec![News::Blocked(relation.id, is_now(BLOCKED)), News::Friend(relation.id, is_now(FRIEND)), News::Waiting(relation.id, waits)];
             people.extend(relation.user.map(User::person));
             news
         }
         "READY_SUPPLEMENTAL" => {
-            let merged = read::<Later>(text)?.merged_presences;
-            merged.guilds.into_iter().chain([merged.friends]).flat_map(|list| list.0).map(WireMood::mood).map(|(id, mood)| News::Mood(id, mood)).collect()
+            let later: Later = read(text)?;
+            let merged = later.merged_presences;
+            let moods = merged.guilds.into_iter().chain([merged.friends]).flat_map(|list| list.0).map(WireMood::mood).map(|(id, mood)| News::Mood(id, mood));
+            let guests = later.guilds.0.into_iter().flat_map(|server| server.voice_states.0).map(|guest| guest.guest(&mut people)).map(|(who, guest)| News::Guest(who, guest));
+            moods.chain(guests).collect()
         }
+        "VOICE_STATE_UPDATE" => {
+            let (who, guest) = read::<WireGuest>(text)?.guest(&mut people);
+            vec![News::Guest(who, guest)]
+        }
+        "CALL_CREATE" | "CALL_UPDATE" => {
+            let ring: Ring = read(text)?;
+            let guests = ring.voice_states.0.into_iter().map(|guest| guest.guest(&mut people)).map(|(who, guest)| News::Guest(who, Guest { channel: ring.channel_id, ..guest }));
+            std::iter::once(News::Ring(ring.channel_id, ring.ringing)).chain(guests).collect()
+        }
+        "CALL_DELETE" => vec![News::Ring(read::<Ring>(text)?.channel_id, Vec::new())],
+        "GUILD_MEMBERS_CHUNK" => {
+            people.extend(read::<Members>(text)?.members.0.into_iter().filter_map(|member| member.user).map(User::person));
+            Vec::new()
+        }
+        "GUILD_MEMBER_LIST_UPDATE" => {
+            let list: Crowded = read(text)?;
+            let mut line = |item: Item| match (item.group, item.member) {
+                (Some(group), _) => Some(Told::Group(group.id, group.count)),
+                (None, Some(member)) => {
+                    let (who, person) = member.user?.person();
+                    let mood = member.presence.map(|presence| presence.mood().1).unwrap_or_default();
+                    people.insert(who, person);
+                    Some(Told::One(who, member.nick, mood, member.roles))
+                }
+                _ => None,
+            };
+            let shift = |op: Op| match (op.op.as_str(), op.range) {
+                ("SYNC", Some((from, _))) => Some(Shift::All(from, op.items.0.into_iter().filter_map(&mut line).collect())),
+                ("INVALIDATE", Some((from, to))) => Some(Shift::Lost(from, to)),
+                ("INSERT", _) => Some(Shift::New(op.index, line(op.item?)?)),
+                ("UPDATE", _) => Some(Shift::In(op.index, line(op.item?)?)),
+                ("DELETE", _) => Some(Shift::Out(op.index)),
+                _ => None,
+            };
+            let count = list.groups.0.iter().map(|group| group.count as usize + 1).sum();
+            vec![News::Crowd(list.guild_id, count, list.ops.0.into_iter().filter_map(shift).collect())]
+        }
+        "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
+            let one: Joined = read(text)?;
+            let (who, person) = one.user.person();
+            people.insert(who, person);
+            vec![News::Joined(one.channel_id, who, name.ends_with("ADD"))]
+        }
+        "USER_GUILD_SETTINGS_UPDATE" => {
+            let loudness: Loudness = read(text)?;
+            let server = (loudness.guild_id != Id::NONE).then_some(News::Quiet(loudness.guild_id, loudness.muted));
+            server.into_iter().chain(loudness.channel_overrides.iter().map(|c| News::Quiet(c.channel_id, c.muted))).collect()
+        }
+        "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
+            let given: Given = read(text)?;
+            let (id, role) = given.role?.role();
+            vec![News::Role(given.guild_id, id, Some(role))]
+        }
+        "GUILD_ROLE_DELETE" => read::<Given>(text).map(|given| vec![News::Role(given.guild_id, given.role_id, None)])?,
+        "GUILD_EMOJIS_UPDATE" => read::<Lettered>(text).map(|own| vec![News::Letters(own.guild_id, own.emojis.0.into_iter().map(Emoji::letter).collect())])?,
         "PRESENCE_UPDATE" => vec![read::<WireMood>(text)?.mood()].into_iter().map(|(id, mood)| News::Mood(id, mood)).collect(),
         "USER_UPDATE" => vec![read::<User>(text)?.person()].into_iter().map(|(id, person)| News::Person(id, person)).collect(),
         _ => return None,
@@ -869,6 +1123,62 @@ mod tests {
         assert_eq!((m.cards[0].from.as_str(), m.cards[0].text.as_str()), ("P", "D\n**F**\nV"));
         assert_eq!(m.marks[0], Mark { emoji: "x".into(), id: Id::NONE, count: 3, is_mine: true });
         assert_eq!(m.called, [(Id(5), "me".to_string())]);
+    }
+
+    #[test]
+    fn the_people_of_a_server_are_followed() {
+        let (mut world, _) = ready(&NEW.replace(r#""permissions":"3072"}]"#, r#""permissions":"3072"},{"id":"7","name":"Helpers","color":255,"position":3}]"#)).unwrap();
+        let mut tell = |name: &str, text: &str| news(name, text, Id(5)).unwrap().into_iter().for_each(|news| world.take(news));
+        let member = |id: u32, name: &str, roles: &str| format!(r#"{{"member":{{"user":{{"id":"{id}","username":"{name}"}},"nick":null,"roles":[{roles}],"presence":{{"status":"idle","user":{{"id":"{id}"}},"activities":[]}}}}}}"#);
+        let group = |id: &str, count: u32| format!(r#"{{"group":{{"id":"{id}","count":{count}}}}}"#);
+        tell("GUILD_MEMBER_LIST_UPDATE", &format!(r#"{{"guild_id":"1","id":"everyone","groups":[{{"id":"7","count":1}},{{"id":"online","count":1}}],"ops":[{{"op":"SYNC","range":[0,99],"items":[{},{},{},{}]}}]}}"#, group("7", 1), member(6, "ann", "\"7\""), group("online", 1), member(8, "zed", "")));
+        tell("GUILD_MEMBER_LIST_UPDATE", &format!(r#"{{"guild_id":"1","id":"everyone","groups":[{{"id":"7","count":1}},{{"id":"online","count":2}}],"ops":[{{"op":"UPDATE","index":2,"item":{}}},{{"op":"INSERT","index":3,"item":{}}},{{"op":"DELETE","index":900}},{{"op":"ODD"}}]}}"#, group("online", 2), member(9, "cat", "")));
+        let seen: Vec<String> = world.crowd.lines.iter().map(|line| match line {
+            Line::Unknown => "?".into(),
+            Line::Group(name, count) => format!("{name} {count}"),
+            Line::One { who, color, .. } => format!("{}{}", world.name(*who), if color.is_some() { " in colour" } else { "" }),
+        }).collect();
+        assert_eq!(seen, ["Helpers 1", "ann in colour", "Online 2", "cat", "zed"]);
+    }
+
+    #[test]
+    fn requests_groups_and_silence_are_followed() {
+        let (mut world, _) = ready(NEW).unwrap();
+        let mut tell = |name: &str, text: &str| news(name, text, Id(5)).unwrap().into_iter().for_each(|news| world.take(news));
+        tell("RELATIONSHIP_ADD", r#"{"id":"30","type":3,"user":{"id":"30","username":"new"}}"#);
+        tell("RELATIONSHIP_ADD", r#"{"id":"31","type":4,"user":{"id":"31","username":"other"}}"#);
+        tell("USER_GUILD_SETTINGS_UPDATE", r#"{"guild_id":"1","muted":true,"channel_overrides":[{"channel_id":"20","muted":false}]}"#);
+        tell("GUILD_EMOJIS_UPDATE", r#"{"guild_id":"1","emojis":[{"id":"50","name":"wave","animated":true}]}"#);
+        assert_eq!((world.waiting.get(&Id(30)), world.waiting.get(&Id(31))), (Some(&true), Some(&false)));
+        assert!(world.quiet.contains(&Id(1)) && !world.quiet.contains(&Id(20)));
+        assert_eq!(world.server(Id(1)).unwrap().letters, [Letter { id: Id(50), name: "wave".into(), moves: true }]);
+        let mut tell = |name: &str, text: &str| news(name, text, Id(5)).unwrap().into_iter().for_each(|news| world.take(news));
+        tell("RELATIONSHIP_ADD", r#"{"id":"30","type":1}"#);
+        assert!(world.friends.contains(&Id(30)) && !world.waiting.contains_key(&Id(30)));
+    }
+
+    #[test]
+    fn calls_are_followed() {
+        let guest = r#"{"user_id":"6","channel_id":"12","session_id":"x","self_mute":true,"self_deaf":false,"mute":false,"deaf":false,"suppress":false,"self_video":false}"#;
+        let (mut world, _) = ready(&NEW.replace(r#""members":[]},"#, &format!(r#""members":[],"voice_states":[{guest},{{"user_id":null}}]}},"#))).unwrap();
+        assert_eq!(world.guests(Id(12)), [(Id(6), Guest { channel: Id(12), is_muted: true, ..Default::default() })]);
+        let mut tell = |name: &str, text: &str| news(name, text, Id(5)).unwrap().into_iter().for_each(|news| world.take(news));
+        tell("READY_SUPPLEMENTAL", r#"{"guilds":[{"id":"1","voice_states":[{"user_id":"8","channel_id":"12"}]}],"merged_presences":{}}"#);
+        tell("GUILD_MEMBERS_CHUNK", r#"{"guild_id":"1","members":[{"user":{"id":"8","username":"zed"},"roles":[]}]}"#);
+        tell("VOICE_STATE_UPDATE", r#"{"user_id":"6","channel_id":"12","guild_id":"1","session_id":"x","self_stream":true,"member":{"user":{"id":"6","username":"ann"}}}"#);
+        tell("CALL_CREATE", r#"{"channel_id":"20","message_id":"1","region":"x","ringing":["5"],"voice_states":[{"user_id":"9","session_id":"q"}]}"#);
+        assert_eq!(world.guests(Id(12)).iter().map(|(who, guest)| (world.name(*who), guest.is_seen, guest.is_muted)).collect::<Vec<_>>(), [("ann", true, false), ("zed", false, false)]);
+        assert_eq!((world.caller(), world.guests(Id(20)).len()), (Some(Id(20)), 1));
+        let mut tell = |name: &str, text: &str| news(name, text, Id(5)).unwrap().into_iter().for_each(|news| world.take(news));
+        tell("CALL_UPDATE", r#"{"channel_id":"20","ringing":[]}"#);
+        tell("VOICE_STATE_UPDATE", r#"{"user_id":"6","channel_id":null,"session_id":"x"}"#);
+        assert_eq!((world.caller(), world.guests(Id(12)).len()), (None, 1));
+
+        assert_eq!(own_place(guest, "x"), Some(Id(12)));
+        assert_eq!(own_place(guest, "another PC"), None);
+        let known = Entrance { guild_id: Id(1), token: "t".into(), endpoint: "a.discord.media:443".into(), ..Default::default() };
+        assert_eq!(entrance(r#"{"token":"t","guild_id":"1","endpoint":"a.discord.media:443"}"#), Some(known));
+        assert_eq!(entrance(r#"{"token":"t","guild_id":null,"channel_id":"20","endpoint":null}"#).unwrap().endpoint, "");
     }
 
     #[test]

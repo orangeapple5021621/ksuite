@@ -7,6 +7,7 @@ use windows::Win32::UI::Shell::*;
 
 pub const PROGRAMS: (PCWSTR, PCWSTR) = (w!("Programs"), w!("*.exe"));
 pub const PICTURES: (PCWSTR, PCWSTR) = (w!("Pictures"), w!("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif"));
+pub const DRIVERS: (PCWSTR, PCWSTR) = (w!("Drivers"), w!("*.inf"));
 pub const FONTS: (PCWSTR, PCWSTR) = (w!("Fonts"), w!("*.ttf;*.otf;*.ttc"));
 
 /// The window of the dialog needs a thread of its own kind, so it gets one.

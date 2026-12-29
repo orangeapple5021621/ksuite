@@ -2,8 +2,12 @@
 
 mod ask;
 mod beside;
+mod bell;
+mod book;
 mod brush;
+mod call;
 mod cover;
+mod crowd;
 mod demo;
 mod door;
 mod friends;
@@ -11,18 +15,28 @@ mod home;
 mod key;
 mod lay;
 mod line;
+mod lock;
 mod markup;
 mod model;
 mod native;
 mod net;
 mod page;
+mod panel;
+mod phone;
 mod picture;
+mod plugins;
 mod post;
+mod scene;
+mod sheet;
 mod side;
+#[cfg(test)]
+mod stage;
+mod tabs;
 mod talk;
 mod time;
 mod veil;
 mod view;
+mod voice;
 mod wire;
 mod write;
 

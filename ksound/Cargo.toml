@@ -4,7 +4,7 @@ version.workspace = true
 edition = "2021"
 
 [dependencies]
-kit.workspace = true
+kit = { workspace = true, features = ["sound"] }
 kmic = { path = "../kmic" }
 kpick = { path = "../kpick" }
 symphonia = { version = "0.6.1", default-features = false, features = ["aac", "adpcm", "aiff", "alac", "caf", "flac", "isomp4", "mkv", "mpa", "ogg", "pcm", "vorbis", "wav"] }

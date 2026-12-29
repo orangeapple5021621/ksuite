@@ -1,10 +1,13 @@
 //! What the window needs from Windows itself.
 
-use crate::model::Attached;
-use kit::registry::{number, set_number, set_text, values, USER};
+use crate::call::Taste;
+use crate::model::{Presence, Attached, Id};
+use kit::registry::{number, set_number, set_text, text, values, USER};
 use kit::Win;
 use kpick::files::Wish;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::Mutex;
 use windows::core::{w, Result, HSTRING};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Win32::Foundation::HWND;
@@ -31,6 +34,11 @@ pub fn open_link(address: &str) {
 pub fn show_in_files(path: &Path) {
     let files = kit::sibling("kfiles.exe").unwrap_or("explorer.exe".into());
     let _ = std::process::Command::new(files).arg("--select").arg(path).spawn();
+}
+
+pub fn open_folder(path: &Path) {
+    let files = kit::sibling("kfiles.exe").unwrap_or("explorer.exe".into());
+    let _ = std::process::Command::new(files).arg(path).spawn();
 }
 
 /// How a file looks in a message before it has left.
@@ -113,13 +121,36 @@ pub fn set_shows_profile(on: bool) {
     set_number(KEY, "Profile", on as u32);
 }
 
-/// Whether others see this account as offline.
-pub fn is_unseen() -> bool {
-    is_wanted("Unseen")
+/// Whether the people of a server are shown beside the conversation.
+pub fn shows_people() -> bool {
+    is_wanted("People list")
 }
 
-pub fn set_unseen(on: bool) {
-    set_number(KEY, "Unseen", on as u32);
+pub fn set_shows_people(on: bool) {
+    set_number(KEY, "People list", on as u32);
+}
+
+/// How others see this account.
+pub fn presence() -> Presence {
+    match number(USER, KEY, "Presence") {
+        Some(1) => Presence::Idle,
+        Some(2) => Presence::Busy,
+        Some(3) => Presence::Offline,
+        _ => Presence::Online,
+    }
+}
+
+pub fn set_presence(presence: Presence) {
+    set_number(KEY, "Presence", presence as u32);
+}
+
+/// What this account says about itself.
+pub fn words() -> String {
+    text(USER, KEY, "Words").unwrap_or_default()
+}
+
+pub fn set_words(words: &str) {
+    kit::registry::set_text(KEY, "Words", words);
 }
 
 /// Whether the window is left out when the screen is shared or recorded.
@@ -129,6 +160,65 @@ pub fn is_hidden() -> bool {
 
 pub fn set_hidden(on: bool) {
     set_number(KEY, "Hidden", on as u32);
+}
+
+/// Keeps how loud people are, by their number.
+const PEOPLE: &str = if cfg!(feature = "rehearse") { r"Software\ksuite\Kcord rehearsal\People" } else { r"Software\ksuite\Kcord\People" };
+
+/// How this account speaks and hears, as it was last.
+pub fn taste() -> Taste {
+    let loud = |name| number(USER, KEY, name).filter(|loud| *loud <= 400).unwrap_or(100).into();
+    let volumes = values(USER, PEOPLE).iter().filter_map(|who| Some((Id(who.parse().ok()?), number(USER, PEOPLE, who)? as f32 / 100.0))).collect();
+    Taste {
+        is_muted: is_wanted("Muted").into(),
+        is_deaf: is_wanted("Deaf").into(),
+        is_open: is_wanted("Always send").into(),
+        gain: loud("Own volume"),
+        volume: loud("Volume"),
+        devices: (text(USER, KEY, "Microphone").unwrap_or_default(), text(USER, KEY, "Speakers").unwrap_or_default()).into(),
+        volumes: Mutex::new(volumes),
+    }
+}
+
+pub fn keep_taste(taste: &Taste) {
+    [("Muted", &taste.is_muted), ("Deaf", &taste.is_deaf), ("Always send", &taste.is_open)].iter().for_each(|(name, on)| set_number(KEY, name, on.load(Relaxed) as u32));
+    [("Own volume", &taste.gain), ("Volume", &taste.volume)].iter().for_each(|(name, loud)| set_number(KEY, name, loud.load(Relaxed)));
+    let devices = taste.devices.lock().unwrap();
+    [("Microphone", &devices.0), ("Speakers", &devices.1)].iter().for_each(|(name, id)| set_text(KEY, name, id));
+}
+
+/// Remembers how loud somebody is here. As loud as everybody needs no note.
+pub fn keep_loudness(who: Id, loud: u32) {
+    match loud {
+        100 => kit::registry::forget(PEOPLE, &who.to_string()),
+        _ => set_number(PEOPLE, &who.to_string(), loud),
+    }
+}
+
+/// Which look was chosen, and whether something moves in it.
+pub fn look() -> usize {
+    number(USER, KEY, "Look").unwrap_or(0) as usize
+}
+
+pub fn set_look(look: usize) {
+    set_number(KEY, "Look", look as u32);
+}
+
+pub fn moves() -> bool {
+    is_on("Moves")
+}
+
+pub fn set_moves(on: bool) {
+    set_number(KEY, "Moves", on as u32);
+}
+
+/// Whether somebody has read what Discord may do about programs like this one.
+pub fn is_warned() -> bool {
+    is_wanted("Warned")
+}
+
+pub fn set_warned() {
+    set_number(KEY, "Warned", 1);
 }
 
 pub fn hide_from_screens(win: Win) {
@@ -154,7 +244,11 @@ const ENTRY: &str = if cfg!(feature = "rehearse") { r"Software\Classes\AppUserMo
 
 /// Takes this program out of Windows' list of those that send notifications.
 pub fn forget() {
-    values(USER, ENTRY).iter().for_each(|name| kit::registry::forget(ENTRY, name));
+    for key in [ENTRY, KEY] {
+        values(USER, key).iter().for_each(|name| kit::registry::forget(key, name));
+    }
+    let _ = std::fs::remove_file(kit::settings::folder().join("kcord problem.txt"));
+    crate::plugins::forget();
 }
 
 fn show_notice(title: &str, text: &str) -> Result<()> {

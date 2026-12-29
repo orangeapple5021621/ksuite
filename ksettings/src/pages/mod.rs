@@ -17,6 +17,7 @@ mod sound;
 mod storage;
 mod suite;
 pub mod time;
+pub mod tools;
 pub mod updates;
 mod wallpaper;
 
@@ -41,10 +42,14 @@ pub enum Page {
     Account,
     Privacy,
     Updates,
+    Tools,
     About,
+    Drivers,
+    Services,
+    Tasks,
 }
 
-pub const PAGES: [(Page, &str, &str); 18] = [
+pub const PAGES: [(Page, &str, &str); 19] = [
     (Page::Display, "Display", "\u{E7F4}"),
     (Page::Sound, "Sound", "\u{E767}"),
     (Page::Notifications, "Notifications", "\u{EA8F}"),
@@ -62,7 +67,15 @@ pub const PAGES: [(Page, &str, &str); 18] = [
     (Page::Account, "Account", "\u{E77B}"),
     (Page::Privacy, "Privacy", "\u{E72E}"),
     (Page::Updates, "Updates", "\u{E895}"),
+    (Page::Tools, "Tools", "\u{E90F}"),
     (Page::About, "This PC", "\u{E977}"),
+];
+
+/// The pages behind "Tools": what they are called and for, and with which others they stand.
+pub const TOOLS: [(Page, &str, &str, &str, &str); 3] = [
+    (Page::Drivers, "Devices and drivers", "\u{E950}", "Every part of this PC, and what makes it work", "The PC"),
+    (Page::Services, "Services", "\u{E912}", "Programs that Windows runs in the background", "What runs"),
+    (Page::Tasks, "Scheduled tasks", "\u{E823}", "What starts by itself, and when", "What runs"),
 ];
 
 /// Single settings for the search: the row's title, other words for it, and its page.
@@ -174,6 +187,10 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Windows Update", "updates patches", Page::Updates),
     ("Pause updates", "stop windows update", Page::Updates),
     ("Drivers too", "windows update drivers", Page::Updates),
+    ("Look for new devices", "device manager drivers hardware devmgmt", Page::Drivers),
+    ("Take drivers from a folder", "install driver inf device manager", Page::Drivers),
+    ("Services", "services.msc background", Page::Services),
+    ("Scheduled tasks", "task scheduler taskschd", Page::Tasks),
     ("Name", "computer rename", Page::About),
     ("Version", "windows build 11", Page::About),
     ("Graphics", "gpu card", Page::About),
@@ -186,7 +203,22 @@ pub const INDEX: &[(&str, &str, Page)] = &[
 impl Page {
     /// A page by its name, as on the command line.
     pub fn named(name: &str) -> Option<Self> {
-        PAGES.iter().map(|(page, ..)| *page).find(|page| format!("{page:?}").eq_ignore_ascii_case(name))
+        Self::all().find(|page| format!("{page:?}").eq_ignore_ascii_case(name))
+    }
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        PAGES.iter().map(|(page, ..)| *page).chain(TOOLS.iter().map(|(page, ..)| *page))
+    }
+
+    pub fn is_tool(self) -> bool {
+        TOOLS.iter().any(|(page, ..)| *page == self)
+    }
+
+    /// What it is called, and its sign.
+    pub fn looks(self) -> (&'static str, &'static str) {
+        let own = PAGES.iter().map(|(page, name, glyph)| (*page, *name, *glyph));
+        let tools = TOOLS.iter().map(|(page, name, glyph, ..)| (*page, *name, *glyph));
+        own.chain(tools).find(|(page, ..)| *page == self).map_or(("", ""), |(_, name, glyph)| (name, glyph))
     }
 
     /// Asks Windows how everything on the page is set. Can take a while.
@@ -209,7 +241,9 @@ impl Page {
             Page::Account => account::read(),
             Page::Privacy => privacy::read(),
             Page::Updates => updates::read(),
+            Page::Tools => tools::read(),
             Page::About => about::read(),
+            tool => tools::read_one(tool),
         };
         groups.retain(|group| !group.rows.is_empty());
         groups
@@ -235,7 +269,8 @@ mod tests {
     #[ignore]
     fn what_the_pages_say() {
         crate::worker::prepare();
-        for (page, title, _) in PAGES {
+        for page in Page::all() {
+            let (title, _) = page.looks();
             let start = std::time::Instant::now();
             let groups = page.read();
             println!("\n== {title}, {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
@@ -250,7 +285,7 @@ mod tests {
                         Control::Colours { chosen, .. } => format!("colour {chosen}"),
                         Control::Button(label) | Control::Careful(label) => format!("[{label}]"),
                         Control::Field { text, hint, .. } => format!("({text}) {hint}"),
-                        Control::Link => ">".into(),
+                        Control::Link | Control::Fold(_) => ">".into(),
                     };
                     println!("    {} | {} | {control}", row.title, row.note);
                 }

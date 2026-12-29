@@ -22,6 +22,7 @@ static GUARD: OnceLock<Guard> = OnceLock::new();
 fn guard() -> &'static Guard {
     GUARD.get_or_init(|| {
         let _ = std::fs::create_dir_all(shield_folder());
+        crate::lock::open_to_pages(&shield_folder());
         Guard { shield: RwLock::new(Shield::open(&shield_folder(), &program_folder())), pauses: Pauses::open(&shield_folder(), true), tabs: Mutex::default(), allowed: Mutex::default() }
     })
 }
@@ -250,6 +251,10 @@ wrap_request_handler! {
     struct Requests;
 
     impl RequestHandler {
+        fn on_before_browse(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _by_hand: i32, _is_redirect: i32) -> i32 {
+            crate::names::stops(frame, request) as i32
+        }
+
         fn resource_request_handler(
             &self,
             browser: Option<&mut Browser>,

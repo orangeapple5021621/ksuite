@@ -14,7 +14,7 @@ fn channel(id: u64, server: u64, kind: Kind, name: &str, parent: u64, place: i32
 }
 
 const ME: Id = Id(1 << 22);
-const MIRA: Id = Id(2 << 22);
+pub const MIRA: Id = Id(2 << 22);
 const JONAS: Id = Id(3 << 22);
 const LEE: Id = Id(4 << 22);
 const HELPER: Id = Id(6 << 22);
@@ -36,7 +36,7 @@ pub fn world() -> World {
         channel(113, 10, Kind::Voice, "Lounge", 110, 2),
         channel(114, 10, Kind::Voice, "Quiet corner", 110, 3),
     ];
-    let server = |id: u64, name: &str, channels| Server { id: Id(id), name: name.into(), channels, roles: HashMap::from([(Id(id), right::SEE | right::WRITE)]), ..Default::default() };
+    let server = |id: u64, name: &str, channels| Server { id: Id(id), name: name.into(), channels, roles: HashMap::from([(Id(id), Role { rights: right::SEE | right::WRITE, ..Default::default() })]), ..Default::default() };
     let direct = |id: u64, who: &[Id], last: u64| Channel { people: who.to_vec(), last: Id(last), kind: if who.len() == 1 { Kind::Direct } else { Kind::Crowd }, ..channel(id, 0, Kind::Direct, "", 0, 0) };
     let mut reads: HashMap<Id, Read> = club.iter().map(|c| (c.id, Read { last: c.last, calls: 0 })).collect();
     reads.insert(Id(103), Read { last: Id(1), calls: 0 });
@@ -66,6 +66,24 @@ pub fn world() -> World {
     world
 }
 
+/// Lets a few of them be in a call. Returns where.
+#[cfg(feature = "rehearse")]
+pub fn call(world: &mut World) -> (Id, Id) {
+    let (server, channel) = (world.servers[0].id, Id(113));
+    let guest = |is_muted, is_seen| Guest { channel, is_muted, is_seen, is_deaf: false };
+    world.guests = [(ME, guest(false, false)), (JONAS, guest(true, false)), (LEE, guest(false, true))].into();
+    world.speaking = [LEE].into();
+    world.servers[0].channels.iter_mut().filter(|one| one.id == Id(114)).for_each(|one| one.limit = 4);
+    (server, channel)
+}
+
+#[cfg(feature = "rehearse")]
+pub fn chat_call(world: &mut World) {
+    let guest = |is_muted| Guest { channel: CHAT, is_muted, ..Default::default() };
+    world.guests = [(ME, guest(true)), (MIRA, guest(false))].into();
+    world.speaking = [MIRA].into();
+}
+
 fn messages(world: &World, channel: Id) -> Vec<Message> {
     let now = now();
     let mut count = 0;
@@ -91,3 +109,22 @@ fn messages(world: &World, channel: Id) -> Vec<Message> {
         say(1, LEE, "\u{1F60D}\u{1F525}"),
     ]
 }
+/// The people of the server that is open.
+pub fn crowd(world: &mut World) {
+    let one = |who: Id, name: &str, presence, doing: &str, color: Option<u32>| Line::One { who, name: name.into(), mood: Mood { presence, doing: doing.into() }, color };
+    world.crowd = Crowd {
+        server: world.servers[0].id,
+        lines: vec![
+            Line::Group("Hosts".into(), 1),
+            one(MIRA, "", Presence::Online, "Playing Example Quest", Some(0xE67E22)),
+            Line::Group("Online".into(), 2),
+            one(JONAS, "Jonas the Builder", Presence::Busy, "Not before eight", Some(0x2ECC71)),
+            one(LEE, "", Presence::Idle, "", None),
+            Line::Group("Offline".into(), 3),
+            one(SAM, "", Presence::Offline, "", None),
+            Line::Unknown,
+            Line::Unknown,
+        ],
+    };
+}
+

@@ -25,11 +25,6 @@ pub fn ask(path: &str) -> String {
     stage().map_or_else(|| format!("https://discord.com/api/v9{path}"), |stage| format!("http://{stage}/api{path}"))
 }
 
-/// What the addresses of Discord's own pages start with.
-pub fn pages() -> String {
-    stage().map_or_else(|| "https://discord.com/".into(), |stage| format!("http://{stage}/"))
-}
-
 pub fn line() -> String {
     stage().map_or_else(|| "wss://gateway.discord.gg".into(), |stage| format!("ws://{stage}/line"))
 }

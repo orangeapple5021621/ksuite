@@ -5,8 +5,6 @@ use kpick::files::Wish;
 use std::path::{Path, PathBuf};
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::*;
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -90,34 +88,6 @@ pub fn write_at(window: HWND, (x, y, high): (i32, i32, i32)) {
 pub fn keep_on_top(window: HWND, on: bool) {
     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
     let _ = unsafe { SetWindowPos(window, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
-}
-
-/// Fills the whole screen with the window and returns how it was before.
-pub fn fill_screen(window: HWND) -> WINDOWPLACEMENT {
-    let mut before = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-    unsafe {
-        let _ = GetWindowPlacement(window, &mut before);
-        let screen = kit::window::monitor_area(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), false);
-        frame(window, false);
-        let _ = SetWindowPos(window, Some(HWND_TOP), screen.x as i32, screen.y as i32, screen.w as i32, screen.h as i32, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
-    }
-    before
-}
-
-pub fn leave_screen(window: HWND, before: &WINDOWPLACEMENT) {
-    unsafe {
-        frame(window, true);
-        let _ = SetWindowPlacement(window, before);
-        let _ = SetWindowPos(window, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
-    }
-}
-
-unsafe fn frame(window: HWND, on: bool) {
-    let style = GetWindowLongPtrW(window, GWL_STYLE);
-    let framed = WS_OVERLAPPEDWINDOW.0 as isize;
-    SetWindowLongPtrW(window, GWL_STYLE, if on { style | framed } else { style & !framed });
-    let corners = if on { DWMWCP_ROUND } else { DWMWCP_DONOTROUND };
-    let _ = DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, size_of_val(&corners) as u32);
 }
 
 /// Starts this program once more.

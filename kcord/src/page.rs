@@ -1,230 +1,177 @@
-//! Discord's own page for signing in, shown inside the window. The password, the question whether somebody is
-//! human and the code from the phone stay between the person and Discord; this program only takes the key at the end.
+//! Discord's own page for signing in, shown inside the window by Tangerine. The password, the question whether
+//! somebody is human and the code from the phone stay between the person and Discord; this program only takes
+//! the key at the end, and then the whole engine is gone again.
 
 use crate::door::Step;
 use crate::key::Key;
 use crate::post::{Post, Told};
 use kit::Win;
-use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
-use std::rc::Rc;
+use std::io::{BufRead, BufReader};
+use std::os::windows::io::AsRawHandle;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::*;
-use windows::core::{w, Interface, Result, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{E_POINTER, RECT};
+use windows::core::{Owned, Result};
+use windows::Win32::Foundation::{HANDLE, HWND, RECT};
+use windows::Win32::System::JobObjects::*;
+use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER};
 
-const MISSING: &str = "Windows' part for showing pages is missing. Sign in with your phone instead.";
+const MISSING: &str = "Kcord shows Discord's page with Tangerine, and that is missing. Sign in with your phone instead.";
+const BROKEN: &str = "Discord's page closed by itself. Try it again, or sign in with your phone.";
 const AWAY: &str = "Discord can't be reached. Is the internet on?";
-
-const LOOKS: PCWSTR = w!("document.querySelector('input') != null && performance.getEntriesByName('first-contentful-paint').length > 0");
 /// After this long the page is shown even if nothing can be typed there.
 const PATIENCE: Duration = Duration::from_secs(5);
-/// A key is longer than this; anything shorter is no key.
-const SHORTEST: usize = 20;
 
-#[derive(Default)]
 struct Inside {
-    controller: RefCell<Option<ICoreWebView2Controller>>,
-    area: Cell<RECT>,
-    is_shown: Cell<bool>,
+    /// The window of the page, once there is one.
+    view: AtomicIsize,
+    area: Mutex<RECT>,
+    is_shown: AtomicBool,
     /// When the page itself had arrived.
-    since: Cell<Option<Instant>>,
-    is_over: Cell<bool>,
+    since: OnceLock<Instant>,
+    is_over: AtomicBool,
 }
 
 impl Inside {
-    /// Windows holds a page back that is not visible, so until it can be used it stands below the window's edge.
+    /// Until it can be used, the page stands below the window's edge.
     fn place(&self) {
-        let (mut area, high) = (self.area.get(), self.area.get().bottom);
-        if !self.is_shown.get() {
-            (area.top, area.bottom) = (area.top + high, area.bottom + high);
+        let view = self.view.load(Relaxed);
+        let Ok(area) = self.area.lock() else { return };
+        if view != 0 {
+            let top = if self.is_shown.load(Relaxed) { area.top } else { area.top + area.bottom };
+            let _ = unsafe { SetWindowPos(HWND(view as *mut _), None, area.left, top, area.right - area.left, area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
         }
-        if let Some(controller) = &*self.controller.borrow() {
-            let _ = unsafe { controller.SetBounds(area) };
+    }
+
+    fn show(&self, post: &Post) {
+        if !self.is_shown.swap(true, Relaxed) {
+            self.place();
+            post.tell(Told::Door(Step::Shown));
+        }
+    }
+
+    /// Follows what the engine says, until it says nothing more.
+    fn follow(&self, words: impl BufRead, post: &Post) {
+        for line in words.lines().map_while(std::io::Result::ok) {
+            if self.is_over.load(Relaxed) {
+                return;
+            }
+            let (word, rest) = line.split_once(' ').unwrap_or((&line, ""));
+            match word {
+                "window" => {
+                    self.view.store(rest.parse().unwrap_or(0), Relaxed);
+                    self.place();
+                }
+                "there" => _ = self.since.set(Instant::now()),
+                "shown" => self.show(post),
+                "open" => crate::native::open_link(rest),
+                "away" => return self.fail(post, AWAY),
+                "key" => {
+                    self.is_over.store(true, Relaxed);
+                    return post.tell(Told::Door(Step::In(Key::new(rest.into()))));
+                }
+                _ => {}
+            }
+        }
+        self.fail(post, BROKEN);
+    }
+
+    fn fail(&self, post: &Post, why: &'static str) {
+        if !self.is_over.swap(true, Relaxed) {
+            post.tell(Told::Door(Step::Failed(why)));
         }
     }
 }
 
-pub struct Page(Rc<Inside>);
+pub struct Page {
+    inside: Arc<Inside>,
+    /// Every process of the engine is in it, and ends with it.
+    job: Option<Owned<HANDLE>>,
+    folder: PathBuf,
+}
 
 fn folder() -> PathBuf {
     kit::settings::folder().join("sign in")
 }
 
+fn engine() -> Option<PathBuf> {
+    #[cfg(feature = "rehearse")]
+    if let Some(engine) = std::env::var_os("KCORD_ENGINE") {
+        return Some(engine.into());
+    }
+    kit::sibling("Tangerine\\Tangerine.exe").map(Into::into)
+}
+
 impl Page {
     /// Loads the page. It appears in `area` of the window once it is there.
     pub fn open(win: Win, area: RECT, post: Post) -> Self {
-        let inside = Rc::new(Inside { area: Cell::new(area), ..Default::default() });
-        if load(win, &inside, &post).is_err() {
-            post.tell(Told::Door(Step::Failed(MISSING)));
+        let inside = Arc::new(Inside { view: AtomicIsize::new(0), area: Mutex::new(area), is_shown: AtomicBool::new(false), since: OnceLock::new(), is_over: AtomicBool::new(false) });
+        let folder = folder().join(crate::model::now().to_string());
+        let job = match engine() {
+            Some(engine) => load(&engine, &folder, win, &inside, &post).ok(),
+            None => None,
+        };
+        if job.is_none() {
+            inside.fail(&post, MISSING);
         }
-        Self(inside)
+        Self { inside, job, folder }
     }
 
     pub fn lay(&self, area: RECT) {
-        self.0.area.set(area);
-        self.0.place();
+        if let Ok(mut known) = self.inside.area.lock() {
+            *known = area;
+        }
+        self.inside.place();
     }
 
-    /// Shows the page as soon as something can be typed there. Asked again and again until then.
+    /// Shows the page if it is there for long and still doesn't look like it should. Asked again and again until then.
     pub fn look(&self, post: &Post) {
-        let Some(since) = self.0.since.get().filter(|_| !self.0.is_shown.get()) else { return };
-        let (own, post) = (self.0.clone(), post.clone());
-        let seen = ExecuteScriptCompletedHandler::create(Box::new(move |_, answer| {
-            if (answer == "true" || since.elapsed() > PATIENCE) && !own.is_over.get() && !own.is_shown.replace(true) {
-                own.place();
-                if let Some(controller) = &*own.controller.borrow() {
-                    unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)? };
-                }
-                post.tell(Told::Door(Step::Shown));
-            }
-            Ok(())
-        }));
-        if let Some(view) = self.0.controller.borrow().as_ref().and_then(|controller| unsafe { controller.CoreWebView2() }.ok()) {
-            let _ = unsafe { view.ExecuteScript(LOOKS, &seen) };
+        if self.inside.since.get().is_some_and(|since| since.elapsed() > PATIENCE) && !self.inside.is_over.load(Relaxed) {
+            self.inside.show(post);
         }
     }
 }
 
 impl Drop for Page {
     fn drop(&mut self) {
-        self.0.is_over.set(true);
-        if let Some(controller) = self.0.controller.take() {
-            let _ = unsafe { controller.Close() };
-        }
-        clean();
+        self.inside.is_over.store(true, Relaxed);
+        self.job = None;
+        remove(self.folder.clone());
     }
 }
 
-/// Removes what the page left behind, as soon as Windows lets go of it.
+/// Removes what earlier pages left behind.
 pub fn clean() {
-    let folder = folder();
+    remove(folder());
+}
+
+/// As soon as Windows lets go of it.
+fn remove(folder: PathBuf) {
     if folder.exists() {
         std::thread::spawn(move || (0..20).any(|_| {
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(300));
             std::fs::remove_dir_all(&folder).is_ok()
         }));
     }
 }
 
-fn load(win: Win, inside: &Rc<Inside>, post: &Post) -> Result<()> {
-    let options = CoreWebView2EnvironmentOptions::default();
-    unsafe {
-        options.set_additional_browser_arguments("--disable-background-networking --disable-component-update --disable-features=msSmartScreenProtection".into());
-        // Without this, Windows would send reports about crashes to Microsoft.
-        options.set_is_custom_crash_reporting_enabled(true);
+fn load(engine: &Path, folder: &Path, win: Win, inside: &Arc<Inside>, post: &Post) -> Result<Owned<HANDLE>> {
+    std::fs::create_dir_all(folder)?;
+    let job = unsafe {
+        let job = Owned::new(CreateJobObjectW(None, None)?);
+        let mut rules = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        rules.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(*job, JobObjectExtendedLimitInformation, (&raw const rules).cast(), size_of_val(&rules) as u32)?;
+        job
+    };
+    let mut child = Command::new(engine).arg(format!("--sign-in={}", win.hwnd.0 as isize)).env("TANGERINE_HOME", folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    if let Err(wrong) = unsafe { AssignProcessToJobObject(*job, HANDLE(child.as_raw_handle())) } {
+        let _ = child.kill();
+        return Err(wrong);
     }
-    let (inside, post) = (inside.clone(), post.clone());
-    let made = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, around| {
-        let work = || -> Result<()> {
-            result?;
-            let around: ICoreWebView2Environment10 = around.ok_or(E_POINTER)?.cast()?;
-            unsafe {
-                let how = around.CreateCoreWebView2ControllerOptions()?;
-                // Nothing of it is written to the disk.
-                how.SetIsInPrivateModeEnabled(true)?;
-                let (inside, post) = (inside.clone(), post.clone());
-                let made = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, controller| {
-                    let shown = result.and_then(|()| show(controller.ok_or(E_POINTER)?, &inside, &post));
-                    fail(&inside, &post, shown, MISSING);
-                    Ok(())
-                }));
-                around.CreateCoreWebView2ControllerWithOptions(win.hwnd, &how, &made)
-            }
-        };
-        fail(&inside, &post, work(), MISSING);
-        Ok(())
-    }));
-    let options: ICoreWebView2EnvironmentOptions = options.into();
-    unsafe { CreateCoreWebView2EnvironmentWithOptions(None, &HSTRING::from(folder().as_path()), &options, &made) }
-}
-
-fn fail(inside: &Inside, post: &Post, result: Result<()>, why: &'static str) {
-    if result.is_err() && !inside.is_over.get() {
-        post.tell(Told::Door(Step::Failed(why)));
-    }
-}
-
-fn show(controller: ICoreWebView2Controller, inside: &Rc<Inside>, post: &Post) -> Result<()> {
-    unsafe {
-        if inside.is_over.get() {
-            return controller.Close();
-        }
-        let view = controller.CoreWebView2()?;
-        let look = if kit::theme::is_dark() { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK } else { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT };
-        view.cast::<ICoreWebView2_13>()?.Profile()?.SetPreferredColorScheme(look)?;
-        *inside.controller.borrow_mut() = Some(controller);
-        inside.place();
-        let rules: ICoreWebView2Settings8 = view.Settings()?.cast()?;
-        for (set, on) in [
-            (ICoreWebView2Settings::SetAreDevToolsEnabled as unsafe fn(&ICoreWebView2Settings, bool) -> Result<()>, false),
-            (ICoreWebView2Settings::SetAreHostObjectsAllowed, false),
-            (ICoreWebView2Settings::SetIsWebMessageEnabled, false),
-            (ICoreWebView2Settings::SetIsStatusBarEnabled, false),
-        ] {
-            set(&rules, on)?;
-        }
-        rules.SetAreBrowserAcceleratorKeysEnabled(false)?;
-        rules.SetIsPasswordAutosaveEnabled(false)?;
-        rules.SetIsGeneralAutofillEnabled(false)?;
-        // It would tell Microsoft which page this is.
-        rules.SetIsReputationCheckingRequired(false)?;
-
-        let mut token = 0;
-        // Only Discord's own pages may stand here; whatever else is clicked opens in the browser.
-        let stays = NavigationStartingEventHandler::create(Box::new(|_, about| {
-            let about = about.ok_or(E_POINTER)?;
-            let mut address = PWSTR::null();
-            about.Uri(&mut address)?;
-            about.SetCancel(!take_pwstr(address).starts_with(&crate::home::pages()))
-        }));
-        view.add_NavigationStarting(&stays, &mut token)?;
-        let elsewhere = NewWindowRequestedEventHandler::create(Box::new(|_, about| {
-            let about = about.ok_or(E_POINTER)?;
-            about.SetHandled(true)?;
-            let mut address = PWSTR::null();
-            about.Uri(&mut address)?;
-            crate::native::open_link(&take_pwstr(address));
-            Ok(())
-        }));
-        view.add_NewWindowRequested(&elsewhere, &mut token)?;
-
-        let own = inside.clone();
-        let there = DOMContentLoadedEventHandler::create(Box::new(move |_, _| {
-            own.since.set(Some(Instant::now()));
-            Ok(())
-        }));
-        view.cast::<ICoreWebView2_2>()?.add_DOMContentLoaded(&there, &mut token)?;
-        let (own, tell) = (inside.clone(), post.clone());
-        let ended = NavigationCompletedEventHandler::create(Box::new(move |_, about| {
-            let (mut is_there, mut why) = (false.into(), Default::default());
-            let about = about.ok_or(E_POINTER)?;
-            about.IsSuccess(&mut is_there)?;
-            about.WebErrorStatus(&mut why)?;
-            if !is_there.as_bool() && why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED && !own.is_over.get() {
-                tell.tell(Told::Door(Step::Failed(AWAY)));
-            }
-            Ok(())
-        }));
-        view.add_NavigationCompleted(&ended, &mut token)?;
-
-        // Once somebody is in, the page shows the key with everything it asks of Discord.
-        view.AddWebResourceRequestedFilter(&HSTRING::from(format!("{}api/*", crate::home::pages())), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
-        let (own, tell) = (inside.clone(), post.clone());
-        let asked = WebResourceRequestedEventHandler::create(Box::new(move |_, about| {
-            let mut key = PWSTR::null();
-            if own.is_over.get() || about.ok_or(E_POINTER)?.Request()?.Headers()?.GetHeader(w!("Authorization"), &mut key).is_err() {
-                return Ok(());
-            }
-            let key = take_pwstr(key);
-            if key.len() > SHORTEST {
-                own.is_over.set(true);
-                tell.tell(Told::Door(Step::In(Key::new(key))));
-            }
-            Ok(())
-        }));
-        view.add_WebResourceRequested(&asked, &mut token)?;
-        view.Navigate(&HSTRING::from(format!("{}login", crate::home::pages())))
-    }
+    let (inside, post, words) = (inside.clone(), post.clone(), child.stdout.take());
+    std::thread::spawn(move || words.into_iter().for_each(|words| inside.follow(BufReader::new(words), &post)));
+    Ok(job)
 }

@@ -14,7 +14,7 @@ enum To {
 use To::*;
 
 /// Goes up when something is added below, so that it reaches those who have Tangerine already.
-const EDITION: u32 = 1;
+const EDITION: u32 = 2;
 const ORANGE: u32 = 0xFFFF_7A1A;
 
 const PROFILE: [(&str, To); 25] = [
@@ -50,6 +50,13 @@ const PROFILE: [(&str, To); 25] = [
     ("ntp.custom_links_visible", No),
 ];
 
+/// What came with the second edition. Sites learn from these what kind of PC somebody has and when they are away.
+const PROFILE_2: [(&str, To); 3] = [
+    ("profile.default_content_setting_values.sensors", Number(2)),
+    ("profile.default_content_setting_values.idle_detection", Number(2)),
+    ("profile.default_content_setting_values.font_access", Number(2)),
+];
+
 const PROGRAM: [(&str, To); 4] = [
     ("user_experience_metrics.reporting_enabled", No),
     ("browser.promotions_enabled", No),
@@ -58,18 +65,30 @@ const PROGRAM: [(&str, To); 4] = [
     ("performance_tuning.high_efficiency_mode.state", Number(2)),
 ];
 
+/// Tabs that nobody looked at for two hours give their memory back, instead of after four.
+const PROGRAM_2: [(&str, To); 1] = [("performance_tuning.high_efficiency_mode.aggressiveness", Number(2))];
+
 /// Only once, with everything else of a profile that comes from another browser left alone.
 pub fn make(profile: &RequestContext) {
     let done = home_folder().join("User Data").join("Tangerine edition");
     put(profile, "newtab_page_location_override", &Text(crate::home::ADDRESS));
-    if std::fs::read_to_string(&done).ok().and_then(|edition| edition.trim().parse().ok()).is_some_and(|edition: u32| edition >= EDITION) {
+    let had: u32 = std::fs::read_to_string(&done).ok().and_then(|edition| edition.trim().parse().ok()).unwrap_or(0);
+    if had < 1 {
+        PROFILE.iter().for_each(|(name, to)| put(profile, name, to));
+        if let Some(program) = preference_manager_get_global() {
+            PROGRAM.iter().for_each(|(name, to)| put(&program, name, to));
+        }
+        profile.set_chrome_color_scheme(ColorVariant::TONAL_SPOT, ORANGE);
+    }
+    if had < 2 {
+        PROFILE_2.iter().for_each(|(name, to)| put(profile, name, to));
+        if let Some(program) = preference_manager_get_global() {
+            PROGRAM_2.iter().for_each(|(name, to)| put(&program, name, to));
+        }
+    }
+    if had >= EDITION {
         return;
     }
-    PROFILE.iter().for_each(|(name, to)| put(profile, name, to));
-    if let Some(program) = preference_manager_get_global() {
-        PROGRAM.iter().for_each(|(name, to)| put(&program, name, to));
-    }
-    profile.set_chrome_color_scheme(ColorVariant::TONAL_SPOT, ORANGE);
     let _ = std::fs::write(done, EDITION.to_string());
 }
 

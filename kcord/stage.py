@@ -15,6 +15,7 @@ CLUB, OTHER = "4194304000", "8388608000"
 TALK, PICTURES, HIDDEN, CHAT = "1001", "1002", "1003", "2001"
 WORDS = "the light is warmer now and I moved the lamp a little so the corner is not dark any more what do you think about it".split()
 uploads = {}
+notes, pins = {}, set()
 LOGIN = b"""<body style="font:16px Segoe UI;display:grid;place-content:center;gap:12px;height:90vh"><b>Made-up Discord</b><input id=a placeholder=Email autofocus>
 <input id=b type=password placeholder=Password><button onclick="fetch('/api/auth/login',{method:'POST',body:JSON.stringify({login:a.value,password:b.value})})
 .then(()=>fetch('/api/users/@me',{headers:{Authorization:'a-key-that-opens-nothing'}}))">Log in</button>"""
@@ -107,6 +108,14 @@ async def answer(channel):
     await tell("MESSAGE_CREATE", new)
 
 
+def crowd(server, ranges):
+    """340 people, of whom the first two are known."""
+    people = [{"group": {"id": "online", "count": 40}}, *({"member": {"user": user(who), "roles": [], "nick": "", "presence": {"status": "online", "user": {"id": who}, "activities": []}}} for who in (MIRA, JONAS))]
+    people += [{"member": {"user": {"id": str(i << 30), "username": f"guest{i}", "avatar": None}, "roles": [], "presence": {"status": "idle", "user": {"id": str(i << 30)}, "activities": []}}} for i in range(3, 41)]
+    people += [{"group": {"id": "offline", "count": 300}}, *({"member": {"user": {"id": str(i << 30), "username": f"guest{i}", "avatar": None}, "roles": []}} for i in range(41, 341))]
+    return {"guild_id": server, "id": "everyone", "groups": [{"id": "online", "count": 40}, {"id": "offline", "count": 300}], "ops": [{"op": "SYNC", "range": [low, high], "items": people[low:high + 1]} for low, high in ranges]}
+
+
 async def stay(reader, writer, key):
     accept = base64.b64encode(hashlib.sha1(key.encode() + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()).decode()
     writer.write(f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n".encode())
@@ -134,6 +143,10 @@ async def stay(reader, writer, key):
             game = [{"type": 0, "name": "Example Quest"}]
             await line.say(0, {"guilds": [[], []], "merged_presences": {"guilds": [[{"user_id": JONAS, "status": "dnd", "activities": [{"type": 4, "name": "Custom Status", "state": "Not before eight"}]}], []],
                                "friends": [{"user_id": MIRA, "status": "online", "activities": game}, {"user_id": LEE, "status": "idle", "activities": []}]}}, "READY_SUPPLEMENTAL")
+        elif said["op"] == 37:
+            for server, wanted in said["d"]["subscriptions"].items():
+                if wanted.get("channels"):
+                    await line.say(0, crowd(server, list(wanted["channels"].values())[0]), "GUILD_MEMBER_LIST_UPDATE")
         elif said["op"] == 6:
             if said["d"]["session_id"] != "first":
                 await line.say(9, False)
@@ -203,6 +216,19 @@ async def ask(method, path, body):
         return 429, "application/json", b'{"message":"You are being rate limited.","retry_after":0.6,"global":false}'
     if parts[1:3] == ["users", "@me"] and parts[3:] == ["channels"]:
         return 200, "application/json", json.dumps({"id": "2009", "type": 1, "recipients": [user(data["recipients"][0])], "last_message_id": None}).encode()
+    if parts[1:4] == ["users", "@me", "notes"]:
+        if method == "PUT":
+            notes[parts[4]] = data["note"]
+            return 204, "text/plain", b""
+        return (200, "application/json", json.dumps({"note": notes[parts[4]]}).encode()) if parts[4] in notes else (404, "application/json", b'{"message":"Unknown User","code":10013}')
+    if parts[1:4] == ["users", "@me", "relationships"]:
+        if method == "POST":
+            await tell("RELATIONSHIP_ADD", {"id": BEE, "type": 4, "user": {"id": BEE, "username": data["username"]}})
+        elif method == "PUT":
+            await tell("RELATIONSHIP_ADD", {"id": parts[4], "type": data.get("type", 1)})
+        else:
+            await tell("RELATIONSHIP_REMOVE", {"id": parts[4], "type": 1})
+        return 204, "text/plain", b""
     if parts[1:3] == ["users", "@me"]:
         return (401 if dead else 200), "application/json", json.dumps(user(ME)).encode()
     if parts[1:2] == ["users"]:
@@ -211,6 +237,11 @@ async def ask(method, path, body):
     if parts[1:2] != ["channels"]:
         return 204, "text/plain", b""
     channel, what = parts[2], parts[3:]
+    if what[:2] == ["messages", "pins"]:
+        if method == "GET":
+            return 200, "application/json", json.dumps({"items": [{"message": m} for m in history(channel) if m["id"] in pins], "has_more": False}).encode()
+        (pins.add if method == "PUT" else pins.discard)(what[2])
+        return 204, "text/plain", b""
     if what == ["messages"] and method == "GET":
         before = int(query.get("before", ["99999999999999999999"])[0])
         page = [m for m in history(channel) if int(m["id"]) < before][-int(query["limit"][0]):]

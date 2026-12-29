@@ -619,8 +619,8 @@ impl Term {
             ToTop => self.pane().scroll(Scroll::Top),
             ToEnd => self.pane().scroll(Scroll::Bottom),
             FullScreen => match self.full.take() {
-                Some(before) => native::leave_screen(win.hwnd, &before),
-                None => self.full = Some(native::fill_screen(win.hwnd)),
+                Some(before) => win.leave_screen(&before),
+                None => self.full = Some(win.fill_screen()),
             },
             NextLook => self.wear_next(win),
             HideBackground => self.bare = !self.bare,

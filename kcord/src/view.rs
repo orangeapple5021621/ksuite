@@ -2,25 +2,33 @@
 
 use crate::ask::{Hand, Letter};
 use crate::beside;
+use crate::book::{Book, Deed, Page, Then};
 use crate::brush::{edge, Brush, Hot};
 use crate::cover::{self, Cover, Door, For, Over, EMOJI};
+use crate::crowd::{People, WIDE};
 use crate::door::{self, Step};
 use crate::friends::{told, Friends};
 use crate::key::Key;
 use crate::line::Live;
 use crate::markup::Goal;
-use crate::model::{now, right, Id, Kind, Mark, Message, News, Server, State, World};
+use crate::model::{Line, Presence, now, right, Id, Kind, Mark, Message, News, Server, State, World};
 use crate::native;
-use crate::page::Page;
+use crate::page;
+use crate::phone::Phone;
 use crate::picture::Pictures;
+use crate::plugins::{self, Facts, Wish};
+use crate::panel::Knobs;
 use crate::post::{Post, Told, NEWS};
+use crate::scene::{Scene, BEAT};
+use crate::sheet::{choice, Sheet, What};
 use crate::side::{Side, FREE, HEAD, RAIL, TOP};
+use crate::tabs::{Place, Tabs};
 use crate::talk::{self, Talking};
 use crate::write::{About, Write};
 use kit::popup::{self, Item};
 use kit::window::{key_down, Pointer};
-use kit::{theme, Button, Canvas, Event, Hit, Input, Rect, Spring, Style, Text, Win};
-use std::collections::HashMap;
+use kit::{theme, Button, Canvas, Event, Hit, Input, Rect, Scroll, Spring, Style, Text, Win};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -32,12 +40,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const WAVES: usize = 1;
 /// Takes the words about a problem away again.
 const CALM: usize = 2;
+/// Moves what is in the air behind everything.
+const AIR: usize = 3;
 /// How often others are told that something is being written here.
 const TYPING: u64 = 8_000;
 /// New codes for signing in that are asked for without a click.
 const CODES: u32 = 3;
-/// Places that can be gone back to.
-const STEPS: usize = 40;
 /// How much a conversation needs beside the person it is with.
 const TALK: f32 = 430.0;
 /// How far one notch of the wheel goes.
@@ -50,13 +58,26 @@ pub struct Chat {
     side: Side,
     talk: Talking,
     friends: Friends,
+    phone: Phone,
+    /// People whose names were asked for.
+    asked: HashSet<Id>,
     write: Write,
     over: Over,
     /// How far the person beside the conversation has come in.
     beside: Spring,
-    /// Conversations in the order they were opened, and which of them is seen. Nothing stands for the friends.
-    trail: Vec<Id>,
-    step: usize,
+    tabs: Tabs,
+    scene: Scene,
+    /// Something a plugin made, instead of a conversation, and how far it is scrolled.
+    panel: Option<u32>,
+    rolled: Scroll,
+    most: f32,
+    /// The field on a panel that is written into.
+    focus: u32,
+    knobs: Knobs,
+    sheet: Option<Sheet>,
+    book: Option<Book>,
+    crowd: People,
+    crowd_there: Spring,
     hot: Vec<(Rect, Hot)>,
     under: Option<Hot>,
     /// What is held down with the mouse, and how far it gives.
@@ -74,7 +95,7 @@ pub struct Chat {
     key: Option<Key>,
     /// Nothing once somebody is signed in.
     door: Option<Door>,
-    page: Option<Page>,
+    page: Option<page::Page>,
     knock: Arc<AtomicBool>,
     codes: u32,
     drafts: HashMap<Id, String>,
@@ -101,10 +122,21 @@ impl Chat {
             side: Side::default(),
             talk: Talking::default(),
             friends: Friends::default(),
+            phone: Phone::new(),
+            asked: HashSet::new(),
             write: Write::default(),
             beside: Spring::at(native::shows_profile() as u8 as f32),
-            trail: Vec::new(),
-            step: 0,
+            tabs: Tabs::default(),
+            scene: Scene::new(native::look(), native::moves()),
+            panel: None,
+            rolled: Scroll::default(),
+            most: 0.0,
+            focus: 0,
+            knobs: Knobs::new(),
+            book: None,
+            crowd: People::default(),
+            crowd_there: Spring::at(native::shows_people() as u8 as f32),
+            sheet: (!native::is_warned()).then(|| Sheet::new(What::Welcome)),
             over: Over::default(),
             hot: Vec::new(),
             under: None,
@@ -137,7 +169,9 @@ impl Chat {
     fn begin(&mut self, win: Win) {
         let post = Post::new(win);
         self.pictures = Some(Pictures::new(post.clone()));
-        self.post = Some(post);
+        self.post = Some(post.clone());
+        plugins::begin(plugins::folder(), post);
+        self.stir(win);
         crate::page::clean();
         match Key::load() {
             Some(key) => self.enter(key),
@@ -155,7 +189,7 @@ impl Chat {
         self.knock.store(true, Relaxed);
         self.door = Some(Door::Page { line, is_there: false });
         win.timer(WAVES, 33, 0);
-        self.page = self.post.clone().map(|post| Page::open(win, Self::page_area(win), post));
+        self.page = self.post.clone().map(|post| page::Page::open(win, Self::page_area(win), post));
     }
 
     /// Asks for a code to sign in with.
@@ -183,6 +217,8 @@ impl Chat {
     }
 
     fn sign_out(&mut self, win: Win, tells: bool) {
+        self.phone.put_down();
+        self.asked.clear();
         if let Some(live) = self.live.take() {
             live.end();
         }
@@ -194,7 +230,8 @@ impl Chat {
         (self.world, self.side, self.talk, self.write) = Default::default();
         self.drafts.clear();
         self.last.clear();
-        self.trail.clear();
+        self.tabs = Tabs::default();
+        self.panel = None;
         if let Some(pictures) = &mut self.pictures {
             pictures.forget();
         }
@@ -223,14 +260,37 @@ impl Chat {
             None if server == Id::NONE => self.open_friends(),
             None => self.talk = Talking::default(),
         }
+        self.ask_names();
+    }
+
+    /// Asks who the people are that sit in the calls of the open server.
+    fn ask_names(&mut self) {
+        let Some(server) = self.world.server(self.side.server) else { return };
+        let is_here = |channel: Id| server.channels.iter().any(|known| known.id == channel);
+        let unknown: Vec<Id> = self.world.guests.iter().filter(|(who, guest)| !self.world.people.contains_key(who) && !self.asked.contains(who) && is_here(guest.channel)).map(|(who, _)| *who).collect();
+        if let (Some(live), false) = (&self.live, unknown.is_empty()) {
+            live.names(server.id, &unknown);
+            self.asked.extend(unknown);
+        }
+    }
+
+    fn call(&mut self, win: Win, channel: Id) {
+        let (Some(live), Some(hand)) = (&self.live, &self.hand) else { return };
+        if let Err(why) = self.phone.join(&self.world, channel, live, hand) {
+            return self.say(win, why);
+        }
+        self.world.speaking.clear();
+        if self.world.channel(channel).is_some_and(|channel| channel.is_talk()) && self.talk.channel != channel {
+            self.open(channel);
+        }
     }
 
     fn open_friends(&mut self) {
         self.put_away();
         self.talk = Talking::default();
-        self.friends.show(self.friends.only_there);
+        self.friends.show(self.friends.which);
         self.side.open(Id::NONE, Id::NONE, -1.0);
-        self.went(Id::NONE);
+        self.arrive(Place::Friends);
     }
 
     /// Keeps what was written but not sent.
@@ -242,32 +302,294 @@ impl Chat {
         old
     }
 
-    fn went(&mut self, to: Id) {
-        if self.trail.get(self.step) == Some(&to) {
-            return;
+    fn arrive(&mut self, at: Place) {
+        (self.panel, self.focus) = (if let Place::Panel(panel) = at { Some(panel) } else { None }, 0);
+        self.tabs.went(at);
+    }
+
+    fn lists_people(&self) -> bool {
+        self.crowd_there.to > 0.0 && self.panel.is_none() && self.world.channel(self.talk.channel).is_some_and(|channel| channel.server != Id::NONE)
+    }
+
+    fn is_there(&self, place: Place) -> bool {
+        match place {
+            Place::Friends => true,
+            Place::Talk(channel) => self.world.channel(channel).is_some(),
+            Place::Panel(panel) => plugins::tabs().iter().any(|(known, _)| *known == panel),
         }
-        self.trail.truncate(self.step + 1);
-        self.trail.push(to);
-        if self.trail.len() > STEPS {
-            self.trail.remove(0);
-        }
-        self.step = self.trail.len() - 1;
     }
 
     /// The step to a place that is still there, before this one or after it.
     fn next(&self, back: bool) -> Option<usize> {
-        let is_there = |step: &usize| self.trail[*step] == Id::NONE || self.world.channel(self.trail[*step]).is_some();
-        if back { (0..self.step.min(self.trail.len())).rev().find(is_there) } else { (self.step + 1..self.trail.len()).find(is_there) }
+        self.tabs.next(back, |place| self.is_there(place))
     }
 
     fn walk(&mut self, back: bool) {
         if let Some(step) = self.next(back) {
-            self.step = step;
-            match self.trail[step] {
-                Id::NONE => self.open_friends(),
-                channel => self.open(channel),
+            let place = self.tabs.walk(step);
+            self.go(place);
+        }
+    }
+
+    /// Shows what a tab says it shows.
+    fn go(&mut self, place: Option<Place>) {
+        match place.filter(|place| self.is_there(*place)).unwrap_or(Place::Friends) {
+            Place::Friends => self.open_friends(),
+            Place::Talk(channel) => self.open(channel),
+            Place::Panel(panel) => {
+                self.put_away();
+                (self.talk, self.rolled) = Default::default();
+                self.side.channel = Id::NONE;
+                self.arrive(Place::Panel(panel));
             }
         }
+    }
+
+    fn close_tab(&mut self, win: Win, at: usize) {
+        let was_seen = at == self.tabs.now();
+        if !self.tabs.close(at) {
+            return self.leave_window(win);
+        }
+        if was_seen {
+            self.go(self.tabs.place());
+        }
+    }
+
+    fn new_tab(&mut self, win: Win) {
+        let open = self.tabs.places();
+        let closed: Vec<(u32, String)> = plugins::tabs().into_iter().filter(|(panel, _)| !open.contains(&Some(Place::Panel(*panel)))).collect();
+        let mut place = Place::Friends;
+        if !closed.is_empty() {
+            let items = [Item::new(1, "Conversation"), Item::line()].into_iter().chain(closed.iter().enumerate().map(|(i, (_, title))| Item::new(2 + i as u32, title.as_str())));
+            match popup::show(win, kit::window::pointer(), items.collect()) {
+                Some(1) => {}
+                Some(picked) => place = Place::Panel(closed[picked as usize - 2].0),
+                None => return,
+            }
+        }
+        self.tabs.open(place, true);
+        self.go(Some(place));
+        if place == Place::Friends {
+            self.over.show(Cover::Find { input: Input::default(), chosen: 0 });
+        }
+    }
+
+    /// What the tabs are called.
+    fn tab_names(&self) -> Vec<(String, &'static str)> {
+        let name = |place: Option<Place>| match place {
+            Some(Place::Talk(id)) => match self.world.channel(id) {
+                Some(channel) => (self.world.title(channel), match channel.kind {
+                    Kind::Direct => "\u{E77B}",
+                    Kind::Crowd => "\u{E716}",
+                    _ => "#",
+                }),
+                None => ("Gone".into(), "#"),
+            },
+            Some(Place::Panel(panel)) => (plugins::title(panel), "\u{EA86}"),
+            Some(Place::Friends) | None => ("Friends".into(), "\u{E716}"),
+        };
+        self.tabs.places().into_iter().map(name).collect()
+    }
+
+    /// Lets the air move as long as somebody can see it.
+    fn stir(&self, win: Win) {
+        if self.scene.moves() {
+            win.timer(AIR, BEAT, 10);
+        }
+    }
+
+    /// Tells the plugins how things are.
+    fn tell_plugins(&self) {
+        if self.post.is_some() {
+            plugins::tell(Facts { is_online: self.side.is_online && self.door.is_none(), me: self.world.me.0, channel: self.talk.channel.0, call: self.phone.there().0 });
+        }
+    }
+
+    fn wish(&mut self, win: Win, wish: Wish) {
+        match wish {
+            Wish::Look => {}
+            Wish::Tab { panel, is_shown } => {
+                let place = Place::Panel(panel);
+                match self.tabs.places().iter().position(|open| *open == Some(place)) {
+                    Some(at) if is_shown => _ = self.tabs.choose(at),
+                    Some(_) => return,
+                    None => self.tabs.open(place, is_shown),
+                }
+                if is_shown {
+                    self.go(Some(place));
+                }
+            }
+            Wish::TabGone(panel) => {
+                if self.tabs.forget(Place::Panel(panel)) {
+                    self.go(self.tabs.place());
+                }
+            }
+            Wish::Window(panel) => (self.sheet, self.focus) = (Some(Sheet::new(What::Plugin(panel))), 0),
+            Wish::WindowGone(panel) => self.sheet.iter_mut().filter(|sheet| sheet.what == What::Plugin(panel)).for_each(Sheet::leave),
+            Wish::Join(channel) => self.call(win, Id(channel)),
+            Wish::HangUp => self.click(win, Hot::HangUp),
+            Wish::Mute(on) if on != self.phone.is_muted() => self.phone.mute(self.live.as_deref()),
+            Wish::Deafen(on) if on != self.phone.is_deaf() => self.phone.deafen(self.live.as_deref()),
+            Wish::Mute(_) | Wish::Deafen(_) => {}
+            Wish::Open(channel) => self.open(Id(channel)),
+        }
+    }
+
+    /// Something on a panel was clicked.
+    fn piece(&mut self, win: Win, piece: u32) {
+        self.focus = 0;
+        if piece > plugins::OWN {
+            if plugins::click(piece) {
+                self.focus = piece;
+            }
+            return;
+        }
+        if let Some(book) = self.book.as_ref().filter(|book| book.has(piece)) {
+            if book.is_field(piece) {
+                self.focus = piece;
+            } else if let Some(deed) = book.deed(piece) {
+                self.do_deed(win, deed);
+            }
+            return;
+        }
+        match piece {
+            choice::MOVES => {
+                native::set_moves(!native::moves());
+                self.scene.set_moving(native::moves());
+                self.stir(win);
+            }
+            choice::NOTICES => native::set_notify(!native::may_notify()),
+            choice::STAYS => native::set_stays(!native::stays()),
+            choice::TYPING => native::set_tells_typing(!native::tells_typing()),
+            choice::HIDDEN => {
+                native::set_hidden(!native::is_hidden());
+                native::hide_from_screens(win);
+            }
+            choice::MUSIC => self.phone.set_open(),
+            choice::MICROPHONE => self.phone.choose(win, true),
+            choice::SPEAKERS => self.phone.choose(win, false),
+            choice::RELOAD => {
+                plugins::again();
+                self.say(win, "The plugins were loaded again.");
+            }
+            choice::FOLDER => {
+                let folder = plugins::folder();
+                let _ = std::fs::create_dir_all(&folder);
+                native::open_folder(&folder);
+            }
+            choice::UNDERSTOOD => {
+                native::set_warned();
+                self.sheet.iter_mut().for_each(Sheet::leave);
+            }
+            _ if piece >= choice::PLUGINS => plugins::choose(piece - choice::PLUGINS),
+            _ => {}
+        }
+    }
+
+    fn appear(&mut self, presence: Presence) {
+        native::set_presence(presence);
+        self.live.iter().for_each(|live| live.appear());
+    }
+
+    /// Opens a page about something, and asks Discord for what it needs.
+    fn turn(&mut self, page: Page) {
+        let book = Book::new(page, &self.world);
+        self.focus = book.first_field();
+        if book.is_waiting() {
+            self.hand.iter().for_each(|hand| hand.look(book.page.clone()));
+        }
+        self.book = Some(book);
+        match &mut self.sheet {
+            Some(sheet) if sheet.what == What::Book && sheet.is_open() => sheet.turn(),
+            _ => self.sheet = Some(Sheet::new(What::Book)),
+        }
+    }
+
+    fn close_sheet(&mut self) {
+        self.focus = 0;
+        self.sheet.iter_mut().for_each(Sheet::leave);
+    }
+
+    fn do_deed(&mut self, win: Win, deed: Deed) {
+        let Some(book) = &self.book else { return };
+        match deed {
+            Deed::Turn(page) => self.turn(page),
+            Deed::Ask(asked) => self.hand.iter().for_each(|hand| hand.act(book.page.clone(), asked.clone())),
+            Deed::Open(channel) => {
+                self.close_sheet();
+                self.open(channel);
+            }
+            Deed::Meet(who) => {
+                self.close_sheet();
+                self.meet(who);
+            }
+            Deed::Copy(text) => {
+                kit::input::copy(&text);
+                self.say(win, "Copied.");
+            }
+            Deed::Appear(presence) => {
+                self.appear(presence);
+                self.book.iter_mut().for_each(|book| book.write(&self.world));
+            }
+            Deed::Say => {
+                self.side.words = book.written().into_iter().next().unwrap_or_default();
+                native::set_words(&self.side.words);
+                self.live.iter().for_each(|live| live.appear());
+                self.close_sheet();
+            }
+        }
+    }
+
+    /// Discord did what a page asked for, or not.
+    fn acted(&mut self, win: Win, page: Page, then: Then, answer: Result<serde_json::Value, String>) {
+        let is_seen = self.sheet.as_ref().is_some_and(|sheet| sheet.what == What::Book && sheet.is_open()) && self.book.as_ref().is_some_and(|book| book.page == page);
+        match (answer, then) {
+            (Err(problem), _) => self.say(win, problem),
+            (Ok(answer), Then::Invite) => {
+                kit::input::copy(&format!("https://discord.gg/{}", answer["code"].as_str().unwrap_or_default()));
+                self.say(win, "The invitation is copied. It works for a week.");
+            }
+            (Ok(_), _) if !is_seen => {}
+            (Ok(_), Then::Again) => self.hand.iter().for_each(|hand| hand.look(page.clone())),
+            (Ok(_), Then::Leave) => self.close_sheet(),
+            (Ok(_), Then::Turn(page)) => self.turn(page),
+        }
+    }
+
+    /// The field of a panel that is written into.
+    fn into_field(&mut self, write: impl FnOnce(&mut Input)) {
+        match self.book.as_mut().filter(|_| self.focus < plugins::OWN) {
+            Some(book) => _ = book.field(self.focus).map(write),
+            None => plugins::write(self.focus, write),
+        }
+    }
+
+    /// People who can be called by name in the open conversation.
+    fn near(&self) -> Vec<(Id, String)> {
+        let Some(channel) = self.world.channel(self.talk.channel) else { return Vec::new() };
+        let writers = self.world.talks.get(&channel.id).into_iter().flat_map(|talk| talk.messages.iter().rev()).map(|message| message.from);
+        let listed = self.world.crowd.lines.iter().filter(|_| self.world.crowd.server == channel.server).filter_map(|line| if let Line::One { who, .. } = line { Some(*who) } else { None });
+        let mut known = std::collections::HashSet::from([Id::NONE]);
+        channel.people.iter().copied().chain(writers).chain(listed).filter(|who| known.insert(*who)).filter_map(|who| Some((who, self.world.people.get(&who)?.name.clone()))).collect()
+    }
+
+    fn guess(&mut self) {
+        let people = if self.write.input.text().contains('@') { self.near() } else { Vec::new() };
+        let server = self.world.channel(self.talk.channel).map_or(Id::NONE, |channel| channel.server);
+        self.write.guess(&people, self.world.server(server).map_or(&[], |server| &server.letters));
+    }
+
+    fn choose_emoji(&mut self, whose: For, x: f32, y: f32) {
+        let server = self.world.channel(self.talk.channel).map_or(Id::NONE, |channel| channel.server);
+        let own = self.world.server(server).map(|server| server.letters.iter().filter(|letter| !letter.moves).take(40).cloned().collect()).unwrap_or_default();
+        self.over.show(Cover::Emoji { whose, x, y, own });
+    }
+
+    /// Tells Discord which small news are wanted: only those of what is seen.
+    fn follow(&self) {
+        let server = self.world.channel(self.talk.channel).map_or(Id::NONE, |channel| channel.server);
+        let listed = if self.crowd_there.to > 0.0 { self.talk.channel } else { Id::NONE };
+        self.live.iter().for_each(|live| live.follow(server, listed, self.crowd.part));
     }
 
     /// Opens the conversation with somebody, and asks Discord for one if there is none yet.
@@ -308,10 +630,11 @@ impl Chat {
         self.side.open(server, channel, way);
         self.talk.open(&self.world, channel, way);
         self.world.look_at(channel);
-        self.went(channel);
+        self.arrive(Place::Talk(channel));
         self.look_beside();
         if let Some(live) = &self.live {
-            live.follow(server);
+            let listed = if self.crowd_there.to > 0.0 { channel } else { Id::NONE };
+            live.follow(server, listed, 0);
         }
         if !self.world.is_loaded(channel) {
             self.load(Id::NONE);
@@ -384,6 +707,27 @@ impl Chat {
                 }
                 self.talk.stale(None);
             }
+            Told::Call(number, news) => {
+                if let Some(word) = self.phone.news(&mut self.world, number, news, self.live.as_deref()) {
+                    self.say(win, word);
+                }
+            }
+            Told::Entrance(entrance, session) => {
+                if let Some(post) = &self.post {
+                    self.phone.enter(&self.world, entrance, session, post);
+                }
+            }
+            Told::Plugin(wish) => self.wish(win, wish),
+            Told::Papers(page, papers) => {
+                if let Some(book) = self.book.as_mut().filter(|book| book.page == page) {
+                    book.take(papers, &self.world);
+                    if self.focus == 0 {
+                        self.focus = book.first_field();
+                    }
+                }
+            }
+            Told::Acted(page, then, answer) => self.acted(win, page, then, answer),
+            Told::Moved(channel) => self.phone.moved(&self.world, channel),
             Told::Met(chat) => self.open(chat),
             Told::Sending { token, part } => _ = self.talk.sending.insert(token, part),
             Told::Problem(problem) => self.say(win, problem),
@@ -430,7 +774,9 @@ impl Chat {
         match news {
             News::World(world) => {
                 self.world.take(News::World(world));
-                self.side.is_unseen = native::is_unseen();
+                self.side.words = native::words();
+                self.live.iter().for_each(|live| self.phone.again(live));
+                self.asked.clear();
                 if let (Some(key), Some(post)) = (&self.key, &self.post) {
                     self.hand = Some(Hand::new(key.clone(), self.world.me, post.clone()));
                 }
@@ -495,6 +841,18 @@ impl Chat {
                     win.timer(WAVES, 33, 0);
                 }
             }
+            News::Guest(who, ref guest) => {
+                self.phone.met(&self.world, who, guest);
+                self.world.take(news);
+                self.ask_names();
+            }
+            News::Ring(..) => {
+                self.world.take(news);
+                if self.phone.listen(&self.world) && !self.is_active {
+                    self.called = self.world.caller();
+                    native::notify(&self.phone.caller(&self.world), "is calling");
+                }
+            }
             _ => self.world.take(news),
         }
     }
@@ -508,7 +866,7 @@ impl Chat {
             return;
         }
         let channel = self.talk.channel;
-        let text = crate::veil::plain_words(self.write.input.text().trim());
+        let text = crate::veil::plain_words(self.write.spoken().trim());
         let write = std::mem::take(&mut self.write);
         if let (About::Change(id), Some(hand)) = (&write.about, &self.hand) {
             hand.edit(channel, *id, &text);
@@ -583,12 +941,21 @@ impl Chat {
         const COPY: u32 = 3;
         const CHANGE: u32 = 4;
         const DELETE: u32 = 5;
+        const PIN: u32 = 6;
+        const WHO: u32 = 7;
         let Some(message) = self.message(i).filter(|message| message.state == State::There).cloned() else { return };
         let is_mine = message.from == self.world.me;
         let may_tidy = is_mine || self.world.channel(self.talk.channel).is_some_and(|channel| channel.server != Id::NONE && self.world.may(channel, right::TIDY));
         let mut items = vec![Item::new(ANSWER, "Answer").glyph("\u{E97A}"), Item::new(REACT, "React").glyph("\u{E76E}")];
         if !message.text.is_empty() {
             items.push(Item::new(COPY, "Copy text").glyph("\u{E8C8}"));
+        }
+        let may_pin = self.world.channel(self.talk.channel).is_some_and(|channel| channel.server == Id::NONE || self.world.may(channel, right::PIN) || self.world.may(channel, right::TIDY));
+        if may_pin && !message.is_note {
+            items.push(Item::new(PIN, "Pin").glyph("\u{E718}"));
+        }
+        if !is_mine {
+            items.push(Item::new(WHO, format!("About {}", message.name)).glyph("\u{E77B}"));
         }
         if is_mine && !message.is_note {
             items.push(Item::new(CHANGE, "Change").glyph("\u{E70F}"));
@@ -598,9 +965,14 @@ impl Chat {
         }
         match popup::show(win, kit::window::pointer(), items) {
             Some(ANSWER) => self.write.about = About::Answer(message.id, message.name),
-            Some(REACT) => self.over.show(Cover::Emoji { whose: For::Message(message.id), x: self.mouse.0, y: self.mouse.1 }),
+            Some(REACT) => self.choose_emoji(For::Message(message.id), self.mouse.0, self.mouse.1),
             Some(COPY) => kit::input::copy(&message.text),
             Some(CHANGE) => self.change(i),
+            Some(PIN) => {
+                self.hand.iter().for_each(|hand| hand.pin(message.channel, message.id));
+                self.say(win, "Pinned.");
+            }
+            Some(WHO) => self.turn(Page::Person(self.side.server, message.from)),
             Some(DELETE) => {
                 if let Some(hand) = &self.hand {
                     hand.delete(message.channel, message.id);
@@ -613,50 +985,115 @@ impl Chat {
     }
 
     fn me_menu(&mut self, win: Win) {
-        const OUT: u32 = 1;
-        const TOLD: u32 = 2;
-        const STAY: u32 = 3;
+        const SETTINGS: u32 = 1;
+        const STATUS: u32 = 2;
+        const OUT: u32 = 3;
         const QUIT: u32 = 4;
-        const TYPES: u32 = 5;
-        const UNSEEN: u32 = 6;
-        const HIDDEN: u32 = 7;
-        let tick = |id, name: &str, on| Item::new(id, name).mark(popup::Mark::Tick, on);
-        let items = vec![tick(TOLD, "Notifications", native::may_notify()), tick(STAY, "Stay when the window is closed", native::stays()), Item::line(),
-            tick(TYPES, "Show others when I type", native::tells_typing()), tick(UNSEEN, "Appear offline", native::is_unseen()), tick(HIDDEN, "Hide from screen sharing", native::is_hidden()),
-            Item::line(), Item::new(OUT, "Sign out"), Item::new(QUIT, "Quit")];
+        const PLUGINS: u32 = 10;
+        let mut items = vec![Item::new(SETTINGS, "Settings").glyph("\u{E713}"), Item::new(STATUS, "How others see you\u{2026}").glyph("\u{E77B}"), Item::line()];
+        items.extend(plugins::menu().into_iter().enumerate().map(|(i, label)| Item::new(PLUGINS + i as u32, label).glyph("\u{EA86}")));
+        items.extend([Item::line(), Item::new(OUT, "Sign out"), Item::new(QUIT, "Quit")]);
+        popup::tidy(&mut items);
         match popup::show(win, kit::window::pointer(), items) {
+            Some(SETTINGS) => self.sheet = Some(Sheet::new(What::Settings)),
+            Some(STATUS) => self.turn(Page::Status),
             Some(OUT) => self.sign_out(win, true),
-            Some(TOLD) => native::set_notify(!native::may_notify()),
-            Some(STAY) => native::set_stays(!native::stays()),
-            Some(TYPES) => native::set_tells_typing(!native::tells_typing()),
-            Some(UNSEEN) => {
-                self.side.is_unseen = !native::is_unseen();
-                native::set_unseen(self.side.is_unseen);
-                self.live.iter().for_each(|live| live.appear());
-            }
-            Some(HIDDEN) => {
-                native::set_hidden(!native::is_hidden());
-                native::hide_from_screens(win);
-            }
             Some(QUIT) => self.close(),
-            _ => {}
+            Some(picked) => plugins::pick((picked - PLUGINS) as usize),
+            None => {}
         }
     }
 
     fn channel_menu(&mut self, win: Win, id: Id) {
         const READ: u32 = 1;
         const QUIET: u32 = 2;
-        let is_quiet = self.world.quiet.contains(&id);
-        let items = vec![Item::new(READ, "Mark as read").glyph("\u{E73E}"), Item::new(QUIET, "Quiet on this PC").mark(popup::Mark::Tick, is_quiet)];
+        const PINS: u32 = 3;
+        const THREADS: u32 = 4;
+        const PEOPLE: u32 = 5;
+        const WHO: u32 = 6;
+        const AWAY: u32 = 7;
+        const INVITE: u32 = 8;
+        const TAB: u32 = 9;
+        let Some(channel) = self.world.channel(id).cloned() else { return };
+        let (is_quiet, is_crowd) = (self.world.quiet.contains(&id), channel.kind == Kind::Crowd);
+        let mut items = Vec::new();
+        if channel.is_talk() {
+            items.extend([Item::new(READ, "Mark as read").glyph("\u{E73E}"), Item::new(TAB, "Open in a new tab").glyph("\u{E7C4}"), Item::new(PINS, "Pinned messages").glyph("\u{E718}")]);
+        }
+        items.push(Item::new(QUIET, "Mute").mark(popup::Mark::Tick, is_quiet));
+        if channel.server != Id::NONE {
+            if matches!(channel.kind, Kind::Text | Kind::News) {
+                items.push(Item::new(THREADS, "Threads").glyph("\u{E8F2}"));
+            }
+            if self.world.may(&channel, right::INVITE) {
+                items.push(Item::new(INVITE, "Copy an invitation").glyph("\u{E71B}"));
+            }
+        } else {
+            items.push(Item::new(PEOPLE, if is_crowd { "People" } else { "Add friends" }).glyph("\u{E8FA}"));
+            if !is_crowd {
+                items.push(Item::new(WHO, "About them").glyph("\u{E77B}"));
+            }
+            items.extend([Item::line(), Item::new(AWAY, if is_crowd { "Leave" } else { "Close" }).glyph("\u{E711}")]);
+        }
         match popup::show(win, kit::window::pointer(), items) {
             Some(READ) => {
                 if let (Some(last), Some(hand)) = (self.world.mark_read(id), &self.hand) {
                     hand.read(id, last);
                 }
             }
-            Some(QUIET) if is_quiet => _ = self.world.quiet.remove(&id),
-            Some(QUIET) => _ = self.world.quiet.insert(id),
+            Some(QUIET) => {
+                self.world.take(News::Quiet(id, !is_quiet));
+                self.hand.iter().for_each(|hand| hand.quiet(channel.server, id, !is_quiet));
+            }
+            Some(TAB) => self.tabs.open(Place::Talk(id), false),
+            Some(PINS) => self.turn(Page::Pins(id)),
+            Some(THREADS) => self.turn(Page::Threads(id)),
+            Some(PEOPLE) => self.turn(Page::People(id)),
+            Some(WHO) => channel.people.first().into_iter().for_each(|who| self.turn(Page::Person(Id::NONE, *who))),
+            Some(AWAY) => self.hand.iter().for_each(|hand| hand.close(id)),
+            Some(INVITE) => self.hand.iter().for_each(|hand| hand.act(Page::Server(channel.server), crate::book::invite(id))),
             _ => {}
+        }
+    }
+
+    fn server_menu(&mut self, win: Win, id: Id) {
+        const READ: u32 = 1;
+        const QUIET: u32 = 2;
+        const MORE: u32 = 3;
+        let Some(server) = self.world.server(id) else { return };
+        let is_quiet = self.world.quiet.contains(&id);
+        let items = vec![Item::new(READ, "Mark as read").glyph("\u{E73E}"), Item::new(QUIET, "Mute").mark(popup::Mark::Tick, is_quiet), Item::line(), Item::new(MORE, "About this server").glyph("\u{E713}")];
+        match popup::show(win, kit::window::pointer(), items) {
+            Some(READ) => {
+                let channels: Vec<Id> = server.channels.iter().filter(|channel| channel.is_talk()).map(|channel| channel.id).collect();
+                for channel in channels {
+                    let is_new = self.world.channel(channel).is_some_and(|channel| self.world.unread(channel).0 || self.world.unread(channel).1 > 0);
+                    if let (true, Some(last), Some(hand)) = (is_new, self.world.mark_read(channel), &self.hand) {
+                        hand.read(channel, last);
+                    }
+                }
+            }
+            Some(QUIET) => {
+                self.world.take(News::Quiet(id, !is_quiet));
+                self.hand.iter().for_each(|hand| hand.quiet(id, Id::NONE, !is_quiet));
+            }
+            Some(MORE) => self.turn(Page::Server(id)),
+            _ => {}
+        }
+    }
+
+    fn guest_menu(&mut self, win: Win, who: Id) {
+        const TALK: u32 = 1;
+        const WHO: u32 = 2;
+        if who == self.world.me {
+            return self.phone.choose(win, true);
+        }
+        let items = vec![Item::new(TALK, "Write to them").glyph("\u{E8BD}"), Item::new(WHO, "About them").glyph("\u{E77B}"), self.phone.loudness(who)];
+        match popup::show(win, kit::window::pointer(), items) {
+            Some(TALK) => self.meet(who),
+            Some(WHO) => self.turn(Page::Person(self.side.server, who)),
+            Some(picked) => self.phone.set_loudness(who, picked),
+            None => {}
         }
     }
 
@@ -669,9 +1106,26 @@ impl Chat {
             Hot::Forth => self.walk(false),
             Hot::Chats => self.open_server(Id::NONE),
             Hot::Friends => self.open_friends(),
-            Hot::There(only_there) => self.friends.show(only_there),
+            Hot::Which(which) => self.friends.show(which),
+            Hot::AddFriend => self.turn(Page::Friend),
+            Hot::JoinServer => self.turn(Page::Join),
+            Hot::Accept(who) => self.hand.iter().for_each(|hand| hand.answer(who, true)),
+            Hot::Refuse(who) => self.hand.iter().for_each(|hand| hand.answer(who, false)),
+            Hot::Person(who) => self.turn(Page::Person(self.side.server, who)),
+            Hot::Pins => self.turn(Page::Pins(self.talk.channel)),
+            Hot::Hint(at) => self.write.choose(at),
+            Hot::Above => {
+                if let Some(page) = self.book.as_ref().and_then(|book| book.page.above()) {
+                    self.turn(page);
+                }
+            }
             Hot::Meet(who) => self.meet(who),
             Hot::Folder(id) => self.side.toggle(id),
+            Hot::Beside if self.world.channel(self.talk.channel).is_some_and(|channel| channel.server != Id::NONE) => {
+                self.crowd_there.to = 1.0 - self.crowd_there.to;
+                native::set_shows_people(self.crowd_there.to > 0.0);
+                self.follow();
+            }
             Hot::Beside => {
                 self.beside.to = 1.0 - self.beside.to;
                 native::set_shows_profile(self.beside.to > 0.0);
@@ -680,16 +1134,49 @@ impl Chat {
             Hot::Server(id) => self.open_server(id),
             Hot::Channel(id) => {
                 if self.world.channel(id).is_some_and(|channel| channel.kind == Kind::Voice) {
-                    return self.say(win, "Calls are not in this program yet.");
+                    return self.call(win, id);
                 }
                 self.open(id);
             }
+            Hot::Call(id) => self.call(win, id),
+            Hot::HangUp => {
+                self.live.iter().for_each(|live| self.phone.hang_up(live));
+                self.world.speaking.clear();
+            }
+            Hot::Decline(id) => {
+                self.hand.iter().for_each(|hand| hand.decline(id));
+                self.world.take(News::Ring(id, Vec::new()));
+                self.phone.listen(&self.world);
+            }
+            Hot::Mute => self.phone.mute(self.live.as_deref()),
+            Hot::Deaf => self.phone.deafen(self.live.as_deref()),
+            Hot::Guest(who) => self.guest_menu(win, who),
+            Hot::Secret => self.say(win, self.phone.secret()),
+            Hot::Tab(at) => {
+                let place = self.tabs.choose(at);
+                self.go(place);
+            }
+            Hot::Untab(at) => self.close_tab(win, at),
+            Hot::NewTab => self.new_tab(win),
+            Hot::Piece(piece) => self.piece(win, piece),
+            Hot::Look(look) => {
+                native::set_look(look);
+                self.scene.choose(look);
+                self.stir(win);
+                // Letters are kept in their colours.
+                self.talk.stale(None);
+            }
+            Hot::CloseSheet => {
+                self.focus = 0;
+                self.sheet.iter_mut().for_each(Sheet::leave);
+            }
+            Hot::Nothing => self.focus = 0,
             Hot::Find => self.over.show(Cover::Find { input: Input::default(), chosen: 0 }),
             Hot::Me => self.me_menu(win),
             Hot::Row(_) | Hot::Write => {}
             Hot::React(i) => {
                 if let Some(id) = self.message(i).map(|message| message.id) {
-                    self.over.show(Cover::Emoji { whose: For::Message(id), x: self.mouse.0 + 60.0, y: self.mouse.1 - 14.0 });
+                    self.choose_emoji(For::Message(id), self.mouse.0 + 60.0, self.mouse.1 - 14.0);
                 }
             }
             Hot::Answer(i) => {
@@ -736,7 +1223,7 @@ impl Chat {
                     self.write.add(files);
                 }
             }
-            Hot::Smile => self.over.show(Cover::Emoji { whose: For::Text, x: self.mouse.0 + 20.0, y: self.mouse.1 - 24.0 }),
+            Hot::Smile => self.choose_emoji(For::Text, self.mouse.0 + 20.0, self.mouse.1 - 24.0),
             Hot::Send => self.send(win),
             Hot::Drop(i) => self.write.drop(i),
             Hot::Leave => {
@@ -746,10 +1233,15 @@ impl Chat {
                 self.write.about = About::Nothing;
             }
             Hot::Emoji(i) => {
-                let whose = if let Cover::Emoji { whose, .. } = self.over.cover { whose } else { For::Text };
-                match whose {
-                    For::Text => self.write.input.insert(EMOJI[i]),
-                    For::Message(id) => self.mark(id, Mark { emoji: EMOJI[i].into(), ..Default::default() }, true),
+                let Cover::Emoji { whose, own, .. } = &self.over.cover else { return };
+                let (whose, own) = (*whose, i.checked_sub(EMOJI.len()).and_then(|at| own.get(at)).cloned());
+                match (whose, own) {
+                    (For::Text, None) => self.write.input.insert(EMOJI[i]),
+                    (For::Text, Some(own)) => self.write.own_letter(own.id, &own.name),
+                    (For::Message(id), own) => {
+                        let mark = own.map_or_else(|| Mark { emoji: EMOJI[i].into(), ..Default::default() }, |own| Mark { emoji: own.name, id: own.id, ..Default::default() });
+                        self.mark(id, mark, true);
+                    }
                 }
                 self.over.leave();
             }
@@ -831,6 +1323,8 @@ impl Chat {
     }
 
     fn close(&mut self) {
+        self.phone.put_down();
+        plugins::stop_all();
         if let Some(live) = self.live.take() {
             live.end();
         }
@@ -859,8 +1353,29 @@ impl Chat {
             }
             return;
         }
+        if self.focus != 0 && code != VK_ESCAPE {
+            if code == VK_RETURN {
+                let deed = self.book.as_ref().filter(|_| self.focus < plugins::OWN).and_then(|book| book.usual(self.focus));
+                return deed.into_iter().for_each(|deed| self.do_deed(win, deed));
+            }
+            return self.into_field(|input| _ = input.key(key));
+        }
+        let tabs = |this: &mut Self, place| this.go(place);
         match code {
+            VK_ESCAPE if self.sheet.as_ref().is_some_and(|sheet| sheet.is_open() && sheet.what != What::Welcome) => self.click(win, Hot::CloseSheet),
+            _ if self.sheet.as_ref().is_some_and(Sheet::is_open) => {}
+            VK_T if ctrl => self.new_tab(win),
+            VK_W if ctrl => self.close_tab(win, self.tabs.now()),
+            VK_TAB if ctrl => {
+                let place = self.tabs.turn(key_down(VK_SHIFT));
+                tabs(self, place);
+            }
+            VIRTUAL_KEY(digit @ 0x31..=0x39) if ctrl => {
+                let place = self.tabs.choose(digit as usize - 0x31);
+                tabs(self, place);
+            }
             VK_ESCAPE if self.over.is_open() => self.over.leave(),
+            VK_ESCAPE if !self.write.hints.all.is_empty() => self.write.refuse(),
             VK_ESCAPE if self.write.about != About::Nothing => self.click(win, Hot::Leave),
             VK_ESCAPE => {
                 self.talk.to_end();
@@ -869,6 +1384,11 @@ impl Chat {
             VK_K if ctrl => self.click(win, Hot::Find),
             VK_LEFT | VK_RIGHT if key_down(VK_MENU) => self.walk(code == VK_LEFT),
             _ if self.talk.channel == Id::NONE => {}
+            VK_UP | VK_DOWN if !self.write.hints.all.is_empty() => {
+                let count = self.write.hints.all.len();
+                self.write.hints.chosen = (self.write.hints.chosen + if code == VK_UP { count - 1 } else { 1 }) % count;
+            }
+            VK_RETURN | VK_TAB if !self.write.hints.all.is_empty() => self.write.choose(self.write.hints.chosen),
             VK_RETURN if key_down(VK_SHIFT) => self.write.input.insert("\n"),
             VK_RETURN => self.send(win),
             VK_UP if self.write.input.is_empty() => {
@@ -889,6 +1409,7 @@ impl Chat {
             }
             _ => {
                 self.write.key(key, &mut self.text);
+                self.guess();
             }
         }
     }
@@ -915,26 +1436,41 @@ impl Chat {
         let mut hot = std::mem::take(&mut self.hot);
         hot.clear();
         let Some(mut pictures) = self.pictures.take() else { return false };
+        self.scene.draw(c, w, h);
+        let names = self.tab_names();
         let moving = self.held.1.step(dt, if self.held.1.to > 0.0 { 0.12 } else { 0.34 }, if self.held.1.to > 0.0 { 1.0 } else { 0.5 });
         let (is_with_friends, steps) = (self.is_with_friends(), [true, false].map(|back| self.next(back).is_some()));
-        let mut b = Brush { c, text: &mut self.text, pictures: &mut pictures, hot: &mut hot, over: self.under.clone(), held: (self.held.0.clone(), self.held.1.x), dt, moving };
-        let mut wants_older = false;
+        let mut b = Brush { c, text: &mut self.text, pictures: &mut pictures, scene: &self.scene, hot: &mut hot, over: self.under.clone(), held: (self.held.0.clone(), self.held.1.x), dt, moving };
+        let (mut wants_older, mut turned) = (false, false);
         b.moving |= self.arrival.step(b.dt, 0.5, 1.0);
         if let Some(door) = &self.door {
             cover::door(&mut b, door, w, h);
         } else {
             let left = self.side.fit(w);
-            b.c.fill(Rect::new(0.0, 0.0, w, h), 0.0, theme::sheet());
             // The panel reaches out of the window, so that only its upper left corner is round.
             b.c.stroke(Rect::new(RAIL, TOP, w, h), 9.0, 1.0, edge());
             b.c.fill(Rect::new(RAIL + 1.0, TOP + HEAD - 1.0, w - RAIL, 1.0), 0.0, edge());
-            self.side.draw(&mut b, &self.world, h);
+            self.side.draw(&mut b, &self.world, &mut self.phone, h);
             let whole = Rect::new(left, TOP, w - left, h - TOP);
             let channel = self.world.channel(self.talk.channel);
             let who = channel.and_then(beside::whose).filter(|_| whole.w > TALK + beside::WIDE);
             b.moving |= self.beside.step(b.dt, 0.34, 1.0);
-            let area = if who.is_some() && self.beside.to > 0.0 { Rect { w: whole.w - beside::WIDE - 9.0, ..whole } } else { whole };
-            if is_with_friends {
+            let has_people = channel.is_some_and(|channel| channel.server != Id::NONE) && self.panel.is_none() && whole.w > TALK + WIDE;
+            b.moving |= self.crowd_there.step(b.dt, 0.34, 1.0);
+            let area = match (who.is_some() && self.beside.to > 0.0, has_people) {
+                (true, _) => Rect { w: whole.w - beside::WIDE - 9.0, ..whole },
+                (_, true) if self.crowd_there.to > 0.0 => Rect { w: whole.w - WIDE, ..whole },
+                _ => whole,
+            };
+            if let Some(panel) = self.panel {
+                let (focus, knobs) = (self.focus, &mut self.knobs);
+                let below = Rect::new(whole.x, TOP + HEAD, whole.w, whole.h - HEAD);
+                b.fit(&plugins::title(panel), Style::ui(16.0, 650), (left + 20.0, TOP + HEAD / 2.0 - 0.5), whole.w - 40.0, theme::ink());
+                let (scrolled, mut high) = (self.rolled.x(), 0.0);
+                b.inside(below, |b| high = plugins::show(panel, |panel| panel.draw(b, below, scrolled, focus, knobs)));
+                self.most = (high - below.h).max(0.0);
+                b.moving |= self.rolled.step(b.dt, self.most);
+            } else if is_with_friends {
                 self.friends.draw(&mut b, &self.world, whole);
             } else if let Some(channel) = channel {
                 let title = self.world.title(channel);
@@ -948,12 +1484,15 @@ impl Chat {
                     _ => Some("Several people are typing".into()),
                 };
                 let may_write = self.world.may(channel, right::WRITE | right::SEE);
-                let end = self.write.draw(&mut b, &self.world, area, &place, may_write, typing);
-                let sheet = Rect::new(area.x, TOP + HEAD, area.w, end - TOP - HEAD);
+                let end = self.write.draw(&mut b, area, &place, may_write, typing);
+                let used = self.phone.stage(&mut b, &self.world, channel.id, Rect::new(area.x, TOP + HEAD, area.w, end - TOP - HEAD));
+                let sheet = Rect::new(area.x, TOP + HEAD + used, area.w, end - TOP - HEAD - used);
                 wants_older = self.talk.draw(&mut b, &self.world, sheet);
+                self.write.offer(&mut b, &self.world, area);
 
                 let middle = TOP + HEAD / 2.0;
-                let end = if who.is_some() { w - 64.0 } else { w - 20.0 };
+                let end = if who.is_some() { w - 64.0 } else { w - 14.0 };
+                let end = end - if is_server { 72.0 } else { 36.0 };
                 match (beside::whose(channel), is_server) {
                     (Some(who), _) => {
                         let nobody = Default::default();
@@ -973,24 +1512,39 @@ impl Chat {
                     b.c.fill(Rect::around(from, middle, 1.0, 22.0), 0.0, edge());
                     b.fit(more, Style::ui(14.0, 400), (from + 12.0, middle), (end - from - 24.0).max(0.0), theme::muted());
                 }
+                if is_server {
+                    b.knob(Rect::around(end + 16.0, middle, 34.0, 34.0), "\u{E718}", 15.0, false, Hot::Pins);
+                    b.knob(Rect::around(end + 52.0, middle, 34.0, 34.0), "\u{E716}", 16.0, self.crowd_there.to > 0.0, Hot::Beside);
+                } else {
+                    b.knob(Rect::around(end + 16.0, middle, 34.0, 34.0), "\u{E717}", 16.0, false, Hot::Call(channel.id));
+                }
                 if who.is_some() {
                     b.knob(Rect::around(w - 30.0, middle, 34.0, 34.0), "\u{E77B}", 17.0, self.beside.to > 0.0, Hot::Beside);
                 }
             } else {
                 b.middle("Nothing is open", Style::ui(14.0, 450), whole.centre(), theme::faint());
             }
+            if has_people && self.crowd_there.x > 0.005 {
+                let list = Rect::new(w - WIDE * self.crowd_there.x, TOP + HEAD, WIDE, h - TOP - HEAD);
+                turned = self.crowd.draw(&mut b, &self.world, list);
+            }
             if let Some(who) = who.filter(|_| self.beside.x > 0.005) {
                 let top = TOP + HEAD + 9.0;
                 let card = Rect::new(w - (beside::WIDE + 9.0) * self.beside.x, top, beside::WIDE, h - top - FREE);
                 b.inside(Rect::new(left, TOP + HEAD, w - left, h - TOP - HEAD), |b| beside::draw(b, &self.world, who, card));
             }
-            bar(&mut b, self.world.server(self.side.server), steps, w);
+            arrows(&mut b, steps);
+            match self.tabs.len() {
+                1 => bar(&mut b, self.world.server(self.side.server), w),
+                _ => self.tabs.draw(&mut b, &names, w, TOP),
+            }
         }
         if self.arrival.x < 1.0 {
-            b.c.fill(Rect::new(RAIL, TOP, w - RAIL, h - TOP), 0.0, theme::sheet().fade(1.0 - self.arrival.x));
+            b.ground(Rect::new(RAIL, TOP, w - RAIL, h - TOP), 1.0 - self.arrival.x);
         }
         if self.door.is_none() {
-            self.side.above(&mut b, &self.world, h);
+            self.side.above(&mut b, &self.world, &self.phone, h);
+            self.phone.banner(&mut b, &self.world, w);
         }
         let (word, there) = &mut self.word;
         b.moving |= there.step(b.dt, 0.3, 0.85);
@@ -1007,6 +1561,12 @@ impl Chat {
             b.hot.push((card, Hot::Word));
         }
         self.over.draw(&mut b, &self.world, w, h);
+        if let Some(sheet) = &mut self.sheet {
+            sheet.draw(&mut b, &self.scene, &self.phone, (self.book.as_ref(), &self.world), self.focus, &mut self.knobs, w, h);
+            if sheet.is_gone() {
+                (self.sheet, self.book) = (None, None);
+            }
+        }
         let is_dark = matches!(self.over.cover, Cover::Picture { .. }) && self.over.is_open();
         if !is_dark {
             for (right, glyph, hot) in [(88.0, "\u{E921}", Hot::Minimise), (52.0, if self.maximised { "\u{E923}" } else { "\u{E922}" }, Hot::Maximise), (17.0, "\u{E8BB}", Hot::Close)] {
@@ -1016,6 +1576,9 @@ impl Chat {
         let moving = b.moving;
         self.hot = hot;
         self.pictures = Some(pictures);
+        if turned {
+            self.follow();
+        }
         if wants_older {
             let first = self.world.talks.get(&self.talk.channel).and_then(|talk| talk.messages.iter().find(|m| m.state == State::There)).map_or(Id::NONE, |m| m.id);
             self.load(first);
@@ -1024,7 +1587,7 @@ impl Chat {
     }
 
     fn is_with_friends(&self) -> bool {
-        self.side.server == Id::NONE && self.talk.channel == Id::NONE
+        self.side.server == Id::NONE && self.talk.channel == Id::NONE && self.panel.is_none()
     }
 
     /// Something in the window goes on by itself.
@@ -1037,8 +1600,8 @@ impl Chat {
     }
 }
 
-/// The bar above everything: back and forth, as far as there is something, and where one is.
-fn bar(b: &mut Brush, server: Option<&Server>, steps: [bool; 2], w: f32) {
+/// Back and forth, as far as there is something.
+fn arrows(b: &mut Brush, steps: [bool; 2]) {
     let middle = TOP / 2.0;
     for ((x, glyph, hot), is_there) in [(20.0, "\u{E72B}", Hot::Back), (50.0, "\u{E72A}", Hot::Forth)].into_iter().zip(steps) {
         match is_there {
@@ -1046,7 +1609,12 @@ fn bar(b: &mut Brush, server: Option<&Server>, steps: [bool; 2], w: f32) {
             false => b.middle(glyph, Style::icon(12.5), (x, middle), theme::faint()),
         }
     }
-    let style = Style::ui(13.5, 600);
+}
+
+/// The name of where one is, as long as there are no tabs.
+fn bar(b: &mut Brush, server: Option<&Server>, w: f32) {
+    let (middle, style) = (TOP / 2.0, Style::ui(13.5, 600));
+    b.knob(Rect::around(82.0, middle, 26.0, TOP - 4.0), "\u{E710}", 11.5, false, Hot::NewTab);
     let name = b.text.fit(server.map_or("Direct Messages", |server| &server.name), style, (w - 300.0).max(60.0));
     let left = (w - b.text.width(&name, style) - 26.0) / 2.0;
     match server {
@@ -1067,6 +1635,7 @@ impl kit::View for Chat {
                 for told in all {
                     self.told(win, told);
                 }
+                self.tell_plugins();
                 if !is_seen {
                     return;
                 }
@@ -1109,24 +1678,52 @@ impl kit::View for Chat {
                     win.capture(false);
                 } else if let Some(hot) = self.at(x, y).cloned().filter(|hot| self.under.as_ref() == Some(hot)) {
                     self.click(win, hot);
+                    self.guess();
+                    self.tell_plugins();
                     self.moved(x, y);
                 }
             }
+            Event::Up(Button::Middle, x, y) => {
+                self.moved(x, y);
+                match self.under {
+                    Some(Hot::Tab(at) | Hot::Untab(at)) => self.close_tab(win, at),
+                    Some(Hot::Channel(id)) if self.world.channel(id).is_some_and(|channel| channel.is_talk()) => self.tabs.open(Place::Talk(id), false),
+                    Some(Hot::Friends) => self.tabs.open(Place::Friends, false),
+                    _ => return,
+                }
+            }
+            Event::Up(Button::Back, ..) => self.walk(true),
+            Event::Up(Button::Forward, ..) => self.walk(false),
             Event::Up(Button::Right, x, y) => {
                 self.moved(x, y);
                 match (&self.under, self.talk.under) {
                     (Some(Hot::Channel(id)), _) => self.channel_menu(win, *id),
+                    (Some(Hot::Server(id)), _) => self.server_menu(win, *id),
+                    (Some(Hot::Meet(who) | Hot::Person(who)), _) => self.turn(Page::Person(self.side.server, *who)),
+                    (Some(Hot::Guest(who)), _) => self.guest_menu(win, *who),
+                    (Some(Hot::Mute), _) => self.phone.choose(win, true),
+                    (Some(Hot::Deaf), _) => self.phone.choose(win, false),
                     (Some(hot), Some(i)) if !matches!(hot, Hot::Write | Hot::Behind) => self.more(win, i),
                     _ => {}
                 }
             }
             Event::Wheel(by) => {
                 let ((x, _), h) = (self.mouse, win.size().1);
+                if x > win.size().0 - WIDE && self.sheet.is_none() && self.lists_people() {
+                    self.crowd.wheel(-by * NOTCH);
+                    return win.redraw();
+                }
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.wheel(-by * NOTCH);
+                    return win.redraw();
+                }
                 if self.over.is_open() || self.door.is_some() {
                     return;
                 }
                 if x < self.side.end() {
                     self.side.wheel(x, -by * NOTCH, &self.world, h);
+                } else if self.panel.is_some() {
+                    self.rolled.wheel(-by * NOTCH, self.most);
                 } else if self.is_with_friends() {
                     self.friends.wheel(-by * NOTCH, &self.world, h);
                 } else {
@@ -1135,12 +1732,15 @@ impl kit::View for Chat {
                 }
             }
             Event::Key(key) if self.door.is_none() => self.key(win, key),
+            Event::Char(c) if self.focus != 0 && !c.is_control() => self.into_field(|input| input.char(c)),
+            Event::Char(_) if self.sheet.as_ref().is_some_and(Sheet::is_open) => return,
             Event::Char(c) if self.door.is_none() && !c.is_control() => {
                 if let Cover::Find { input, chosen } = &mut self.over.cover {
                     input.char(c);
                     *chosen = 0;
                 } else if self.talk.channel != Id::NONE {
                     self.write.input.char(c);
+                    self.guess();
                     self.wrote();
                 }
             }
@@ -1148,6 +1748,7 @@ impl kit::View for Chat {
                 self.is_active = on;
                 if on {
                     native::clear_notices();
+                    self.stir(win);
                 }
                 self.read();
             }
@@ -1160,6 +1761,11 @@ impl kit::View for Chat {
                 }
                 if win.minimised() {
                     return;
+                }
+            }
+            Event::Timer(AIR) => {
+                if !self.scene.moves() || !self.is_active || win.minimised() || !win.visible() {
+                    return win.stop_timer(AIR);
                 }
             }
             Event::Timer(CALM) => {
@@ -1227,14 +1833,14 @@ pub fn shot(layout: &str, w: &str, h: &str, out: &str) {
     let win = Win { hwnd: Default::default() };
     let post = Post::new(win);
     let mut chat = Chat { pictures: Some(Pictures::new(post.clone())), post: Some(post.clone()), world: crate::demo::world(), door: None, ..Chat::new() };
-    (chat.side.is_online, chat.is_active) = (true, false);
+    (chat.side.is_online, chat.is_active, chat.sheet) = (true, false, None);
     let mut canvas = Canvas::new(w.parse().unwrap_or(1060), h.parse().unwrap_or(700));
     chat.beside = Spring::at(1.0);
     chat.open(if layout == "chat" { crate::demo::CHAT } else { crate::demo::TALK });
     match layout {
         "door" => chat.door = Some(Door::Code("https://discord.com/ra/a-code-that-leads-nowhere-1234567890abc".into())),
         "find" => chat.over.show(Cover::Find { input: Input::new("", 0), chosen: 0 }),
-        "emoji" => chat.over.show(Cover::Emoji { whose: For::Text, x: 1000.0, y: 600.0 }),
+        "emoji" => chat.over.show(Cover::Emoji { whose: For::Text, x: 1000.0, y: 600.0, own: Vec::new() }),
         "write" => {
             chat.write.about = About::Answer(Id(1), "Jonas".into());
             chat.write.set("The light is much warmer now. I also moved the lamp a little so that the corner isn't dark any more, and the shadows are softer.\nWant to see it?");
@@ -1242,6 +1848,53 @@ pub fn shot(layout: &str, w: &str, h: &str, out: &str) {
         }
         "friends" => chat.open_friends(),
         "folder" => chat.side.toggle(1),
+        "tabs" => {
+            chat.tabs.open(Place::Talk(crate::demo::CHAT), false);
+            chat.tabs.open(Place::Talk(Id(202)), false);
+            chat.tabs.open(Place::Friends, false);
+        }
+        "people" => {
+            chat.crowd_there = Spring::at(1.0);
+            crate::demo::crowd(&mut chat.world);
+        }
+        "pins" => {
+            chat.turn(Page::Pins(chat.talk.channel));
+            let papers = vec![Ok(serde_json::json!({ "items": [{ "message": { "id": "1100000000000000000", "content": "Rules: be kind, no spoilers.", "author": { "id": "6", "username": "Mira Holt" } } }] }))];
+            chat.book.iter_mut().for_each(|book| book.take(papers.clone(), &chat.world));
+        }
+        "about" => {
+            chat.turn(Page::Person(Id::NONE, crate::demo::MIRA));
+            let papers = vec![Ok(serde_json::json!({ "note": "Has the old map files" }))];
+            chat.book.iter_mut().for_each(|book| book.take(papers.clone(), &chat.world));
+        }
+        "status" => chat.turn(Page::Status),
+        "server" => {
+            chat.world.servers[0].owner = chat.world.me;
+            chat.turn(Page::Server(chat.world.servers[0].id));
+        }
+        "role" => {
+            chat.world.servers[0].owner = chat.world.me;
+            let role = chat.world.servers[0].roles.iter().find(|(_, role)| !role.is_fixed).map_or(Id::NONE, |(id, _)| *id);
+            chat.turn(Page::Role(chat.world.servers[0].id, role));
+        }
+        "hints" => {
+            chat.write.set("Hey @jo");
+            chat.guess();
+        }
+        "settings" => chat.sheet = Some(Sheet::new(What::Settings)),
+        "welcome" => (chat.sheet, chat.door) = (Some(Sheet::new(What::Welcome)), Some(Door::Code("https://discord.com/ra/a-code-that-leads-nowhere-1234567890abc".into()))),
+        look if look.starts_with("look") => chat.scene.choose(look[4..].parse().unwrap_or(0)),
+        #[cfg(feature = "rehearse")]
+        "call" => {
+            let (server, channel) = crate::demo::call(&mut chat.world);
+            chat.phone.pretend(server, channel, crate::demo::CHAT);
+        }
+        #[cfg(feature = "rehearse")]
+        "ring" => {
+            chat.open(crate::demo::CHAT);
+            crate::demo::chat_call(&mut chat.world);
+            chat.phone.pretend(Id::NONE, crate::demo::CHAT, Id::NONE);
+        }
         "hover" => {
             while chat.draw(&mut canvas, 1.0 / 60.0) {}
             chat.moved(700.0, 420.0);

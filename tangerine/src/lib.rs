@@ -2,12 +2,15 @@
 //! against advertising and tracking. `bootstrap.exe` of the engine starts this library in every process.
 
 mod choices;
+mod door;
 mod guard;
 mod home;
 mod loading;
+mod lock;
 mod look;
 mod motion;
 mod move_in;
+mod names;
 mod page;
 mod register;
 mod tabs;
@@ -23,10 +26,19 @@ use windows::Win32::System::Threading::CreateMutexW;
 /// Tells the process of a page where the shield's files are.
 const SHIELD: &str = "--shield=";
 
+fn usual_folder() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Tangerine")
+}
+
 /// Where everything that belongs to the user lies.
 fn home_folder() -> PathBuf {
-    let own = || PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Tangerine");
-    std::env::var_os("TANGERINE_HOME").map_or_else(own, PathBuf::from)
+    std::env::var_os("TANGERINE_HOME").map_or_else(usual_folder, PathBuf::from)
+}
+
+/// Whether this is somebody's real browser, and not one for trying things out.
+fn is_real() -> bool {
+    let full = |folder: PathBuf| folder.canonicalize().unwrap_or(folder);
+    full(home_folder()) == full(usual_folder())
 }
 
 fn shield_folder() -> PathBuf {
@@ -53,7 +65,8 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
         "--register" | "--unregister" => return !register::register(first == "--register") as i32,
         _ => {}
     }
-    if !std::env::args().any(|argument| argument.starts_with("--type=")) && is_first() {
+    let door = door::asked();
+    if door.is_none() && !std::env::args().any(|argument| argument.starts_with("--type=")) && is_first() {
         let moves = move_in::is_due();
         loading::show(moves);
         if moves && !move_in::run() {
@@ -72,6 +85,14 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
     if code >= 0 {
         return code;
     }
+    if let Some(parent) = door {
+        return door::run(args.as_main_args(), parent, sandbox);
+    }
+    if is_real() {
+        // Would write down the keys of every encrypted connection.
+        std::env::remove_var("SSLKEYLOGFILE");
+    }
+    names::take_over();
     guard::prepare();
     motion::begin();
     let data = home_folder().join("User Data");
@@ -88,13 +109,18 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
 /// What the engine offers and nobody asked for: reports, field trials, sales talk and helpers that send
 /// what is on the screen to somebody.
 /// The first one opens a port, which makes Windows ask about its firewall; calls tell no local address anyway.
-const WITHOUT: &str = "WebRtcHideLocalIpsWithMdns,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,Translate,LensOverlay,LensStandalone,AiModeOmniboxEntryPoint,Glic,Compose,ChromeWhatsNewUI,PrivacySandboxSettings4,BrowsingTopics,Fledge,AttributionReportingCrossAppWeb,InterestFeedV2,NtpDriveModule,SidePanelCompanion,AutofillServerCommunication,NetworkTimeServiceQuerying,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,ContextualTasks,HistoryEmbeddings,OptimizationGuideModelExecution,OnDeviceModelExecution,AIPromptAPI,AISummarizationAPI,AIWriterAPI,AIRewriterAPI,AIProofreadingAPI,AIEmbeddingsAPI,AIDecisionModelAPI,Skills";
-/// The last two store what pages keep the way current Chromiums do, so that it can be brought along.
-const WITH: &str = "GlobalPrivacyControlApi,GlobalPrivacyControlForce,ParallelDownloading,DomStorageSqliteNewDatabases:DomStorageSqliteNewDatabasesStage/UseSqliteForNewDatabases,IdbSqliteOnDiskRollout:stage/UseSqliteForNewStores";
-const SWITCHES: [&str; 11] = [
+const WITHOUT: &str = "WebRtcHideLocalIpsWithMdns,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,Translate,LensOverlay,LensStandalone,AiModeOmniboxEntryPoint,Glic,Compose,ChromeWhatsNewUI,PrivacySandboxSettings4,BrowsingTopics,Fledge,AttributionReportingCrossAppWeb,InterestFeedV2,NtpDriveModule,SidePanelCompanion,AutofillServerCommunication,NetworkTimeServiceQuerying,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,ContextualTasks,HistoryEmbeddings,OptimizationGuideModelExecution,OnDeviceModelExecution,AIPromptAPI,AISummarizationAPI,AIWriterAPI,AIRewriterAPI,AIProofreadingAPI,AIEmbeddingsAPI,AIDecisionModelAPI,Skills,WebUIOmniboxPopup,PreloadTopChromeWebUI";
+/// The databases store what pages keep the way current Chromiums do, so that it can be brought along. The last two
+/// clean up in tabs soon after they are left, and let those rest that were not looked at for long.
+const WITH: &str = "GlobalPrivacyControlApi,GlobalPrivacyControlForce,ParallelDownloading,DomStorageSqliteNewDatabases:DomStorageSqliteNewDatabasesStage/UseSqliteForNewDatabases,IdbSqliteOnDiskRollout:stage/UseSqliteForNewStores,MemoryPurgeInBackground:memory_purge_background_min_delay/15s/memory_purge_background_max_delay/30s,InfiniteTabsFreezing";
+/// Locks pages in a second time.
+const LOCK: &str = "RendererAppContainer";
+const SWITCHES: [&str; 12] = [
     "disable-background-networking",
     "disable-breakpad",
     "disable-client-side-phishing-detection",
+    // Google's assistant, and a voice that reads texts aloud after sending them to Google.
+    "disable-component-extensions-with-background-pages",
     "disable-component-update",
     "disable-default-apps",
     "disable-domain-reliability",
@@ -105,19 +131,55 @@ const SWITCHES: [&str; 11] = [
     "no-pings",
 ];
 
+/// Whoever can change a shortcut could steer the browser with these, read along, or take its protection away.
+/// Programs that steal sign-ins start browsers with the first one.
+const HARMFUL: [&str; 17] = [
+    "remote-debugging-port",
+    "remote-debugging-pipe",
+    "remote-debugging-io-pipes",
+    "remote-allow-origins",
+    "auto-open-devtools-for-tabs",
+    "enable-automation",
+    "load-extension",
+    "disable-extensions-except",
+    "no-sandbox",
+    "disable-web-security",
+    "disable-site-isolation-trials",
+    "allow-running-insecure-content",
+    "ignore-certificate-errors",
+    "ignore-certificate-errors-spki-list",
+    "host-resolver-rules",
+    "ssl-key-log-file",
+    "log-net-log",
+];
+
+fn disarm(line: &CommandLine) {
+    HARMFUL.iter().for_each(|switch| line.remove_switch(Some(&string(switch))));
+}
+
+/// Leaves out what nobody asked for.
+fn tidy(line: &mut CommandLine) {
+    for switch in SWITCHES {
+        line.append_switch(Some(&string(switch)));
+    }
+    let with = if lock::is_ready() { format!("{WITH},{LOCK}") } else { WITH.into() };
+    for (name, own) in [("disable-features", WITHOUT), ("enable-features", &with)] {
+        let given = plain(&line.switch_value(Some(&string(name))));
+        let all = if given.is_empty() { own.to_string() } else { format!("{given},{own}") };
+        line.append_switch_with_value(Some(&string(name)), Some(&string(all)));
+    }
+}
+
 wrap_app! {
     pub struct Tangerine;
 
     impl App {
         fn on_before_command_line_processing(&self, process: Option<&CefString>, line: Option<&mut CommandLine>) {
-            let Some(line) = line.filter(|_| process.is_none_or(|kind| kind.to_string().is_empty())) else { return };
-            for switch in SWITCHES {
-                line.append_switch(Some(&string(switch)));
-            }
-            for (name, own) in [("disable-features", WITHOUT), ("enable-features", WITH)] {
-                let given = plain(&line.switch_value(Some(&string(name))));
-                let all = if given.is_empty() { own.to_string() } else { format!("{given},{own}") };
-                line.append_switch_with_value(Some(&string(name)), Some(&string(all)));
+            if let Some(line) = line.filter(|_| process.is_none_or(|kind| kind.to_string().is_empty())) {
+                if is_real() {
+                    disarm(line);
+                }
+                tidy(line);
             }
         }
 

@@ -4,7 +4,6 @@
 mod apps;
 mod board;
 mod decode;
-mod device;
 mod engine;
 mod hook;
 mod hush;
@@ -12,6 +11,7 @@ mod native;
 mod tone;
 mod view;
 
+use kit::sound as device;
 use kit::Win;
 use view::{Page, Window};
 use windows::core::w;

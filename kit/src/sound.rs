@@ -1,6 +1,5 @@
-//! Windows' sound devices: playing to one, and listening to a single app.
+//! Windows' sound devices: playing to one, listening to a microphone, or to a single program.
 
-use kmic::{Frame, RATE};
 use std::mem::ManuallyDrop;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -12,6 +11,11 @@ use windows::Win32::System::Com::StructuredStorage::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Variant::VT_BLOB;
+
+/// Left and right at one moment.
+pub type Frame = [f32; 2];
+/// Moments per second.
+pub const RATE: u32 = 48_000;
 
 /// Prepares a thread for sound: Windows runs it before ordinary work.
 pub fn join_audio() {
@@ -28,8 +32,17 @@ pub fn devices() -> Result<IMMDeviceEnumerator> {
 
 /// Everything that can play sound right now, as (id, name).
 pub fn speakers() -> Vec<(String, String)> {
+    list(eRender)
+}
+
+/// The same for everything that can hear.
+pub fn microphones() -> Vec<(String, String)> {
+    list(eCapture)
+}
+
+fn list(flow: EDataFlow) -> Vec<(String, String)> {
     let list = || unsafe {
-        let all = devices()?.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        let all = devices()?.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
         (0..all.GetCount()?).map(|i| all.Item(i).and_then(|device| Ok((id(&device)?, name(&device)?)))).collect::<Result<Vec<_>>>()
     };
     list().unwrap_or_default()
@@ -60,8 +73,8 @@ unsafe fn owned(text: PWSTR) -> String {
 const FORMAT: WAVEFORMATEX = WAVEFORMATEX {
     wFormatTag: 3,
     nChannels: 2,
-    nSamplesPerSec: RATE as u32,
-    nAvgBytesPerSec: RATE as u32 * 8,
+    nSamplesPerSec: RATE,
+    nAvgBytesPerSec: RATE * 8,
     nBlockAlign: 8,
     wBitsPerSample: 32,
     cbSize: 0,
@@ -135,7 +148,7 @@ impl Speaker {
     }
 }
 
-/// Hears one program and the processes it started, whichever device they play on.
+/// Hears a microphone, or one program and the processes it started, whichever device they play on.
 pub struct Listener {
     stream: Stream,
     buffer: IAudioCaptureClient,
@@ -151,10 +164,9 @@ impl Listener {
         }
     }
 
-    #[cfg(test)]
-    pub fn microphone() -> Result<Self> {
+    pub fn microphone(id: &str) -> Result<Self> {
         unsafe {
-            let device = devices()?.GetDefaultAudioEndpoint(eCapture, eConsole)?;
+            let device = devices()?.GetDevice(&HSTRING::from(id))?;
             let stream = Stream::start(device.Activate(CLSCTX_ALL, None)?, 0)?;
             let listener = Self { buffer: stream.client.GetService()?, stream };
             listener.stream.client.Start()?;
