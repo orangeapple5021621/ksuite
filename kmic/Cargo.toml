@@ -1,0 +1,17 @@
+[package]
+name = "kmic"
+version = "1.0.0"
+edition = "2021"
+
+# The library is both the plugin that Equalizer APO loads and the code the soundboard shares with it.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Memory",
+]

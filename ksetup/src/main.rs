@@ -1,0 +1,100 @@
+#![windows_subsystem = "windows"]
+
+mod ban;
+mod behind;
+mod bloat;
+mod bundle;
+mod change;
+mod edge;
+mod files;
+mod install;
+mod machine;
+mod packages;
+mod pointers;
+mod running;
+mod tune;
+mod view;
+
+use machine::Part;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+fn main() {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let done = match arguments[..] {
+        ["--replace", on] => switch(Part::Replace, on == "on", replace),
+        ["--tune", on] => switch(Part::Tune, on == "on", optimise),
+        ["--apps", on] => switch(Part::Apps, on == "on", clear),
+        ["--signin", on] => switch(Part::SignIn, on == "on", |on| machine::ask(&[Part::SignIn], on, &|| ())),
+        ["--pointers", on] => {
+            install::want_pointers(on == "on");
+            pointers::turn(on == "on")
+        }
+        // Runs at a sign-in, for what was in use before.
+        ["--clear"] => {
+            install::clear(&install::active(), &|_| ());
+            true
+        }
+        ["--machine", parts, on, user] => Part::named(parts).is_some_and(|parts| machine::run(&parts, on == "on", user).unwrap_or(false)),
+        ["--guard", user] => {
+            machine::watch(user);
+            true
+        }
+        ["--shot", page, zoom, out] => kit::scale::at(zoom.parse().unwrap_or(1.0), || view::shot(page, out)).is_ok(),
+        // Shows what installing looks like, and changes nothing.
+        ["--play"] => view::open(true),
+        _ => view::open(false),
+    };
+    std::process::exit(!done as i32);
+}
+
+/// Settings turns a part on or off, and updates keep to that.
+fn switch(part: Part, on: bool, turn: fn(bool) -> bool) -> bool {
+    install::choose(part, on);
+    turn(on)
+}
+
+/// Retires the programs of Windows that the suite has its own version of, or brings them back.
+fn replace(on: bool) -> bool {
+    let claim = |when| kit::sibling("kshell.exe").is_some_and(|bar| std::process::Command::new(bar).args(["--claim", when]).status().is_ok_and(|status| status.success()));
+    if on {
+        // Notepad takes its kinds of files along, so they are taken over before it goes and once more after.
+        let claimed = claim("on");
+        install::clear(&[Part::Replace], &|_| ());
+        claimed & machine::ask(&[Part::Replace], true, &|| ()) & claim("again")
+    } else {
+        let back = packages::bring_back(&kit::settings::folder().join(install::REPLACED)).is_ok_and(|missing| missing.is_empty());
+        machine::ask(&[Part::Replace], false, &|| ()) & back & claim("off")
+    }
+}
+
+/// Turns off what Windows does for Microsoft, or gives it back.
+fn optimise(on: bool) -> bool {
+    let home = kit::settings::folder();
+    let values = home.join(install::TUNED_VALUES);
+    if on {
+        let own = change::make(&tune::user(), &values).is_ok_and(|refused| refused.is_empty());
+        // The machine has to let go of its own apps first, and to take them back first below.
+        let asked = machine::ask(&[Part::Tune], true, &|| ());
+        install::clear(&[Part::Tune], &|_| ());
+        own & asked
+    } else {
+        change::undo(&values);
+        let asked = machine::ask(&[Part::Tune], false, &|| ());
+        asked & packages::bring_back(&home.join(install::TUNED)).is_ok_and(|missing| missing.is_empty())
+    }
+}
+
+/// Takes away Edge, Xbox and the other apps that nobody asked for, or lets them come back.
+fn clear(on: bool) -> bool {
+    if on {
+        bloat::save_favourites();
+        let asked = machine::ask(&[Part::Apps], true, &|| ());
+        install::clear(&[Part::Apps], &|_| ());
+        asked
+    } else {
+        bloat::bring_back(&kit::settings::folder());
+        machine::ask(&[Part::Apps], false, &|| ())
+    }
+}

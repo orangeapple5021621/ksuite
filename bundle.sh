@@ -1,0 +1,30 @@
+#!/bin/sh
+# bundle.sh: builds everything and packs it into `dist/K Suite.exe`, the installer.
+set -e
+root=$(cd "$(dirname "$0")" && pwd)
+blur="$root/kblur"
+[ -d "$blur" ] || blur="$HOME/kblur"
+files="$root/dist/files"
+rm -rf "$files"
+mkdir -p "$files"
+
+sh "$root/release.sh" kshell ktask ksettings kfiles knote kterm kpaint ksound kwall ksetup kdesk kpick kmic
+built="$root/target/ship/release"
+for name in kshell ktask ksettings kfiles knote kterm kpaint ksound kwall ksetup; do cp "$built/$name.exe" "$files/"; done
+for name in kdesk kpick kmic; do cp "$built/$name.dll" "$files/"; done
+# Programs with 32 bits need a library of their own kind.
+TARGET=i686-pc-windows-msvc sh "$root/release.sh" kpick
+cp "$root/target/ship/i686-pc-windows-msvc/release/kpick.dll" "$files/kpick32.dll"
+SOURCE="$blur" sh "$root/release.sh" kblur
+cp "$root/target/ship-kblur/release/kblur.exe" "$files/"
+
+sh "$root/tangerine/pack.sh"
+cp -r "$root/engine/Tangerine" "$files/"
+cp -r "$root/engine/console" "$files/"
+cp -r "$root/icons/pointers" "$files/Pointers"
+python "$root/licences.py" "$(cygpath -w "$files/Licences.txt")"
+
+# The installer itself has to start on any PC, if only to say that it needs a newer one.
+CPU=x86-64 sh "$root/release.sh" ksetup
+CARGO_TARGET_DIR="$root/target/fast-pack" nice -n 19 cargo run -q --release -p ksetup --features pack --example pack -- \
+    "$(cygpath -w "$root/target/ship-x86-64/release/ksetup.exe")" "$(cygpath -w "$files")" "$(cygpath -w "$root/dist/K Suite.exe")"

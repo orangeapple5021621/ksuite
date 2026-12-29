@@ -1,0 +1,128 @@
+//! The few settings that only an administrator may change. The window runs without those rights, so for each
+//! such change this program starts once more with them. That copy knows nothing but what is listed here.
+
+use crate::pages::{account, network, notifications, time, updates};
+use kit::registry::MACHINE;
+use windows::core::*;
+use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, REG_DWORD, REG_SZ};
+use windows::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, SetComputerNameExW};
+use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+pub const SWITCH: &str = "--admin";
+
+/// Numbers in the registry of the PC: what they are called here, their key and their name.
+pub const NUMBERS: [(&str, &str, &str); 5] = [
+    ("gpu scheduling", r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode"),
+    ("fast startup", r"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled"),
+    ("developer mode", r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock", "AllowDevelopmentWithoutDevLicense"),
+    ("long paths", r"SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled"),
+    ("no drivers", r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate", "ExcludeWUDriversInQualityUpdate"),
+];
+
+pub fn number(name: &str) -> Option<u32> {
+    let (_, key, value) = NUMBERS.iter().find(|entry| entry.0 == name)?;
+    kit::registry::number(MACHINE, key, value)
+}
+
+pub fn set_number(name: &str, value: u32) {
+    ask(&["number", name, &value.to_string()]);
+}
+
+/// Has the change made with administrator rights and waits for it.
+pub fn ask(arguments: &[&str]) -> bool {
+    if arguments.iter().any(|argument| argument.contains('"')) {
+        return false;
+    }
+    let quoted: Vec<String> = arguments.iter().map(|argument| format!("\"{}\"", argument.trim_end_matches('\\'))).collect();
+    let arguments = HSTRING::from(format!("{SWITCH} {}", quoted.join(" ")));
+    let program = HSTRING::from(std::env::current_exe().unwrap_or_default().as_os_str());
+    let mut start = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(program.as_ptr()),
+        lpParameters: PCWSTR(arguments.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        if ShellExecuteExW(&mut start).is_err() || start.hProcess.is_invalid() {
+            return false;
+        }
+        let mut code = 1;
+        let ended = WaitForSingleObject(start.hProcess, INFINITE) == WAIT_OBJECT_0;
+        let _ = GetExitCodeProcess(start.hProcess, &mut code);
+        let _ = CloseHandle(start.hProcess);
+        ended && code == 0
+    }
+}
+
+/// What the copy with administrator rights does. Returns whether it worked.
+pub fn run(arguments: &[&str]) -> bool {
+    match arguments {
+        ["number", name, value] => {
+            let (Some((_, key, name)), Ok(value)) = (NUMBERS.iter().find(|entry| entry.0 == *name), value.parse()) else { return false };
+            write_number(key, name, value)
+        }
+        ["rename", name] => is_computer_name(name) && unsafe { SetComputerNameExW(ComputerNamePhysicalDnsHostname, &HSTRING::from(*name)) }.is_ok(),
+        ["clock", when] => time::set_clock(when),
+        ["clock by internet", follow] => time::follow_the_internet(*follow == "yes"),
+        ["internet clock"] => time::ask_the_internet(),
+        ["pause updates", weeks] => weeks.parse().is_ok_and(updates::pause),
+        ["update", which] => updates::install(which),
+        ["clean updates"] => quietly("dism.exe", &["/Online", "/Cleanup-Image", "/StartComponentCleanup", "/Quiet"]),
+        ["name servers", adapter, servers] => network::use_servers(adapter, servers),
+        ["trust", adapter, yes] => network::trust(adapter, *yes == "yes"),
+        ["notifications"] => notifications::renew(),
+        ["full name", user, name] => account::rename(user, name),
+        ["picture", user, file] => account::use_picture(user, file),
+        _ => false,
+    }
+}
+
+pub fn write_number(key: &str, name: &str, value: u32) -> bool {
+    unsafe { RegSetKeyValueW(MACHINE, &HSTRING::from(key), &HSTRING::from(name), REG_DWORD.0, Some((&raw const value).cast()), 4) }.is_ok()
+}
+
+pub fn write_text(key: &str, name: &str, value: &str) -> bool {
+    let units: Vec<u16> = value.encode_utf16().chain([0]).collect();
+    let size = size_of_val(units.as_slice()) as u32;
+    unsafe { RegSetKeyValueW(MACHINE, &HSTRING::from(key), &HSTRING::from(name), REG_SZ.0, Some(units.as_ptr().cast()), size) }.is_ok()
+}
+
+pub fn remove(key: &str, name: &str) {
+    let _ = unsafe { RegDeleteKeyValueW(MACHINE, &HSTRING::from(key), &HSTRING::from(name)) };
+}
+
+/// What Windows accepts as the name of a PC everywhere.
+pub fn is_computer_name(name: &str) -> bool {
+    let fits = (1..=15).contains(&name.len()) && !name.starts_with('-') && !name.ends_with('-');
+    fits && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !name.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Runs a command of Windows without its black window.
+pub fn quietly(program: &str, arguments: &[&str]) -> bool {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    std::process::Command::new(program).args(arguments).creation_flags(NO_WINDOW).status().is_ok_and(|status| status.success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_listed_changes_are_made() {
+        assert!(!run(&["number", "something else", "1"]) && !run(&["number", "long paths", "x"]) && !run(&["format"]) && !run(&[]));
+        assert!(!ask(&["number", "a\" --more \"b", "1"]), "nothing can be smuggled in");
+    }
+
+    #[test]
+    fn names_of_a_pc() {
+        assert!(is_computer_name("DESKTOP-1") && is_computer_name("living-room"));
+        assert!(!["", "12345", "-a", "a-", "two words", "far-too-long-for-a-pc", "\u{FC}ber"].into_iter().any(is_computer_name));
+    }
+}

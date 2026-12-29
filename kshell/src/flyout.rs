@@ -1,0 +1,517 @@
+//! Small cards that drop down from the bar: calendar, sound, wallpapers, power and screens.
+
+use crate::bar::Shared;
+use crate::status::{self, Channel, Order, MONTHS};
+use crate::{apps, screens, spawn, volume, wallpaper};
+use kit::window::trim_memory;
+use kit::{rgb, rgba, theme, Align, Button, Canvas, Color, Event, Rect, Spring, Sprite, Style, Text, View, Win};
+use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use windows::core::{w, Result};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const OPEN: u32 = WM_APP + 7;
+pub const ATTACH: u32 = WM_APP + 8;
+
+/// Space around the card for its shadow.
+const MARGIN: f32 = 28.0;
+const PAD: f32 = 16.0;
+
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+#[repr(usize)]
+pub enum Kind {
+    #[default]
+    Calendar,
+    Sound,
+    Wallpapers,
+    Power,
+    Screens,
+}
+
+const KINDS: [Kind; 5] = [Kind::Calendar, Kind::Sound, Kind::Wallpapers, Kind::Power, Kind::Screens];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Hot {
+    Earlier,
+    Later,
+    Today,
+    Play,
+    Next,
+    Previous,
+    /// The title, while the suite's Spotify window is open.
+    Player,
+    /// 0 is the main volume, the rest are programs.
+    Slider(usize),
+    Wallpaper(usize),
+    Power(usize),
+    Screens(usize),
+}
+
+fn player() -> Option<HWND> {
+    unsafe { FindWindowW(w!("ksuite"), w!("Spotify")).ok() }
+}
+
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+pub fn create() -> Result<Win> {
+    let win = Win::overlay("kshell flyout", WS_EX_TOPMOST, Box::new(Flyout::default()))?;
+    WINDOW.store(win.hwnd.0 as isize, Relaxed);
+    Ok(win)
+}
+
+/// Lets a card drop down from a point at the lower edge of the bar, or closes it.
+pub fn open(kind: Kind, at: POINT) {
+    let win = Win { hwnd: HWND(WINDOW.load(Relaxed) as *mut _) };
+    win.post(OPEN, kind as usize, (at.y as isize) << 32 | at.x as u32 as isize);
+}
+
+pub fn open_in_the_middle(kind: Kind) {
+    let area = kit::window::monitor_at_cursor();
+    open(kind, POINT { x: area.centre().0 as i32, y: area.y as i32 });
+}
+
+const POWER_ORDER: [usize; 5] = [3, 2, 4, 1, 0];
+
+#[derive(Default)]
+pub struct Flyout {
+    hub: Option<Shared>,
+    kind: Kind,
+    text: Option<Text>,
+    open: Spring,
+    closing: bool,
+    hot: Vec<(Rect, Hot)>,
+    over: Option<Hot>,
+    held: Option<Hot>,
+    /// Months away from the current one.
+    month: i32,
+    channels: Vec<Channel>,
+    pictures: Vec<(String, Sprite)>,
+    /// The row that waits for a second click, or that is in use already.
+    confirming: Option<usize>,
+}
+
+impl Flyout {
+    fn size(&self) -> (f32, f32) {
+        match self.kind {
+            Kind::Calendar => (292.0, 322.0),
+            Kind::Sound => (320.0, 150.0 + self.channels.len() as f32 * 44.0),
+            Kind::Power => (200.0, 16.0 + POWER_ORDER.len() as f32 * 40.0),
+            Kind::Screens => (232.0, 16.0 + screens::WAYS.len() as f32 * 40.0),
+            Kind::Wallpapers => {
+                let columns = self.pictures.len().clamp(1, 5) as f32;
+                let rows = self.pictures.len().div_ceil(5).max(1) as f32;
+                (columns * 172.0 + PAD * 2.0 - 12.0, rows * 102.0 + PAD * 2.0 - 12.0)
+            }
+        }
+    }
+
+    fn prepare(&mut self, kind: Kind) {
+        let hub = self.hub.take();
+        *self = Self { hub, kind, text: Some(Text::new()), ..Default::default() };
+        match kind {
+            Kind::Sound => self.channels = status::mixer().unwrap_or_default(),
+            Kind::Wallpapers => self.pictures = wallpaper::thumbnails(),
+            Kind::Screens => self.confirming = screens::now(),
+            _ => {}
+        }
+        self.open.to = 1.0;
+    }
+
+    fn show(&mut self, win: Win, kind: Kind, anchor: POINT) {
+        if win.visible() && self.kind == kind && !self.closing {
+            return self.close(win);
+        }
+        self.prepare(kind);
+        let (w, h) = self.size();
+        let (w, h) = (w + MARGIN * 2.0, h + MARGIN * 2.0);
+        let (screen, scale) = kit::window::screen_at(anchor, false);
+        let x = (anchor.x as f32 / scale - w / 2.0).clamp(screen.x + 10.0 - MARGIN, screen.right() - w - 10.0 + MARGIN);
+        win.lay(Rect::new(x, anchor.y as f32 / scale - MARGIN + 4.0, w, h), scale);
+        win.post(crate::REVEAL, 0, 0);
+    }
+
+    fn close(&mut self, win: Win) {
+        self.closing = true;
+        self.open.to = 0.0;
+        win.redraw();
+    }
+
+    fn at(&self, x: f32, y: f32) -> Option<(Rect, Hot)> {
+        self.hot.iter().find(|(area, _)| area.has(x, y)).copied()
+    }
+
+    fn slide(&mut self, area: Rect, which: usize, x: f32) {
+        let level = ((x - area.x - 8.0) / (area.w - 16.0)).clamp(0.0, 1.0);
+        match which.checked_sub(1) {
+            None => volume::set(level),
+            Some(channel) => {
+                let _ = unsafe { self.channels[channel].control.SetMasterVolume(level, std::ptr::null()) };
+            }
+        }
+    }
+
+    fn press(&mut self, win: Win, hot: Hot) {
+        match hot {
+            Hot::Earlier => self.month -= 1,
+            Hot::Later => self.month += 1,
+            Hot::Today => self.month = 0,
+            Hot::Play => status::media(Order::Toggle),
+            Hot::Next => status::media(Order::Next),
+            Hot::Previous => status::media(Order::Previous),
+            Hot::Player => {
+                player().inspect(|open| unsafe {
+                    if IsIconic(*open).as_bool() {
+                        let _ = ShowWindow(*open, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(*open);
+                });
+                return self.close(win);
+            }
+            Hot::Slider(_) => {}
+            Hot::Wallpaper(i) => {
+                spawn(&["--wallpaper", &self.pictures[i].0]);
+                self.close(win);
+            }
+            Hot::Screens(i) => {
+                spawn(&["--screens", screens::WAYS[i].1]);
+                return self.close(win);
+            }
+            // Lock and sleep are harmless; the rest ask for a second click.
+            Hot::Power(i) => {
+                let row = POWER_ORDER[i];
+                if row == 2 || row == 3 || self.confirming == Some(i) {
+                    spawn(&["--open", apps::POWER[row].1, "open"]);
+                    return self.close(win);
+                }
+                self.confirming = Some(i);
+            }
+        }
+        win.redraw();
+    }
+
+    fn draw(&mut self, c: &mut Canvas) {
+        c.clear(rgba(0, 0));
+        self.hot.clear();
+        let seen = self.open.x.clamp(0.0, 1.0);
+        let (w, h) = self.size();
+        // The card grows from its top edge, like a macOS menu-bar panel.
+        let zoom = 0.94 + 0.06 * self.open.x;
+        let card = Rect::new(MARGIN + w * (1.0 - zoom) / 2.0, MARGIN - 10.0 * (1.0 - self.open.x), w * zoom, h * zoom);
+        c.shadow(Rect { y: card.y + 6.0, ..card }, 16.0, 20.0, rgba(0x000000, 62).fade(seen));
+        c.fill(card, 16.0, theme::pick(rgb(0xFBFBFD), theme::panel()).fade(seen));
+        c.stroke(card, 16.0, 1.0, theme::shade(24).fade(seen));
+        let mut text = self.text.take().unwrap_or_default();
+        c.clipped(card, |c| match self.kind {
+            Kind::Calendar => self.calendar(c, &mut text, card, seen),
+            Kind::Sound => self.sound(c, &mut text, card, seen),
+            Kind::Wallpapers => self.wallpapers(c, card, seen),
+            Kind::Power => self.power(c, &mut text, card, seen),
+            Kind::Screens => self.screens(c, &mut text, card, seen),
+        });
+        self.text = Some(text);
+    }
+
+    fn button(&mut self, c: &mut Canvas, text: &mut Text, glyph: &str, size: f32, (x, y): (f32, f32), hot: Hot, seen: f32) {
+        let area = Rect::around(x, y, size * 2.2, size * 2.2);
+        if self.over == Some(hot) {
+            c.fill(area, area.w / 2.0, theme::hover().fade(seen));
+        }
+        text.draw(c, glyph, Style::icon(size), (x, y), Align::Centre, theme::ink().fade(seen));
+        self.hot.push((area, hot));
+    }
+
+    fn calendar(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
+        let now = unsafe { GetLocalTime() };
+        let months = now.wYear as i32 * 12 + now.wMonth as i32 - 1 + self.month;
+        let (year, month) = (months.div_euclid(12), months.rem_euclid(12) as u32);
+        let first_day = first_day_of_week();
+        let title = format!("{} {year}", MONTHS[month as usize]);
+        let top = card.y + 30.0;
+        text.draw(c, &title, Style::ui(15.0, 650), (card.x + PAD + 4.0, top), Align::Left, theme::ink().fade(seen));
+        self.hot.push((Rect::new(card.x + PAD, top - 14.0, 150.0, 28.0), Hot::Today));
+        self.button(c, text, "\u{E70E}", 11.0, (card.right() - 60.0, top), Hot::Earlier, seen);
+        self.button(c, text, "\u{E70D}", 11.0, (card.right() - 30.0, top), Hot::Later, seen);
+
+        let step = (card.w - PAD * 2.0) / 7.0;
+        let column = |i: u32| card.x + PAD + step * (i as f32 + 0.5);
+        for i in 0..7 {
+            let name = ["S", "M", "T", "W", "T", "F", "S"][((i + first_day) % 7) as usize];
+            text.draw(c, name, Style::ui(11.0, 600), (column(i), top + 34.0), Align::Centre, theme::muted().fade(seen));
+        }
+        let lead = (weekday(year, month + 1, 1) + 7 - first_day) % 7;
+        for day in 1..=days_in(year, month + 1) {
+            let cell = lead + day - 1;
+            let at = (column(cell % 7), top + 64.0 + (cell / 7) as f32 * 36.0);
+            let today = self.month == 0 && day == now.wDay as u32;
+            if today {
+                c.fill(Rect::around(at.0, at.1, 30.0, 30.0), 15.0, theme::accent().fade(seen));
+            }
+            let ink = if today { theme::WHITE } else { theme::ink() };
+            let weight = if today { 700 } else { 450 };
+            text.draw(c, &day.to_string(), Style::ui(13.0, weight), at, Align::Centre, ink.fade(seen));
+        }
+    }
+
+    fn sound(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
+        let Some(status) = self.hub.as_ref().map(|hub| hub.borrow().status.clone()) else { return };
+        let left = card.x + PAD + 4.0;
+        let (title, artist) = match status.media.title.as_str() {
+            "" => ("Nothing playing", ""),
+            title => (title, status.media.artist.as_str()),
+        };
+        let y = card.y + 32.0;
+        let room = card.w - 150.0;
+        if player().is_some() {
+            let area = Rect::new(left - 8.0, y - 22.0, room + 12.0, 44.0);
+            if self.over == Some(Hot::Player) {
+                c.fill(area, 10.0, theme::hover().fade(seen));
+            }
+            self.hot.push((area, Hot::Player));
+        }
+        text.draw_fit(c, title, Style::ui(13.5, 650), (left, y - if artist.is_empty() { 0.0 } else { 8.0 }), room, theme::ink().fade(seen));
+        text.draw_fit(c, artist, Style::ui(12.0, 450), (left, y + 10.0), room, theme::muted().fade(seen));
+        let play = if status.media.playing { "\u{E769}" } else { "\u{E768}" };
+        let end = card.right() - PAD - 12.0;
+        self.button(c, text, "\u{E892}", 13.0, (end - 68.0, y), Hot::Previous, seen);
+        self.button(c, text, play, 16.0, (end - 34.0, y), Hot::Play, seen);
+        self.button(c, text, "\u{E893}", 13.0, (end, y), Hot::Next, seen);
+
+        c.fill(Rect::new(left, y + 32.0, card.right() - left - PAD - 4.0, 1.0), 0.0, theme::line().fade(seen));
+        let level = if status.muted { 0.0 } else { status.volume };
+        self.slider(c, text, card, y + 62.0, "Volume", level, 0, seen);
+        for i in 0..self.channels.len() {
+            let level = unsafe { self.channels[i].control.GetMasterVolume() }.unwrap_or(0.0);
+            let name = self.channels[i].name.clone();
+            self.slider(c, text, card, y + 106.0 + i as f32 * 44.0, &name, level, i + 1, seen);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn slider(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, y: f32, name: &str, level: f32, which: usize, seen: f32) {
+        let left = card.x + PAD + 4.0;
+        let track = Rect::new(left, y + 12.0, card.right() - left - PAD - 4.0, 6.0);
+        let style = Style::ui(12.0, 550);
+        text.draw_fit(c, name, style, (left, y - 4.0), track.w - 50.0, theme::ink().fade(seen));
+        let percent = format!("{}%", (level * 100.0).round());
+        text.draw(c, &percent, style, (track.right(), y - 4.0), Align::Right, theme::muted().fade(seen));
+        let knob = track.x + 8.0 + (track.w - 16.0) * level.clamp(0.0, 1.0);
+        c.fill(track, 3.0, theme::shade(24).fade(seen));
+        c.fill(Rect { w: knob - track.x, ..track }, 3.0, theme::accent().fade(seen));
+        let grip = Rect::around(knob, track.y + 3.0, 16.0, 16.0);
+        c.shadow(Rect { y: grip.y + 1.0, ..grip }, 8.0, 4.0, rgba(0x000000, 70).fade(seen));
+        c.fill(grip, 8.0, theme::WHITE.fade(seen));
+        self.hot.push((Rect::new(track.x, y - 12.0, track.w, 40.0), Hot::Slider(which)));
+    }
+
+    fn wallpapers(&mut self, c: &mut Canvas, card: Rect, seen: f32) {
+        for (i, (_, picture)) in self.pictures.iter().enumerate() {
+            let at = Rect::new(card.x + PAD + (i % 5) as f32 * 172.0, card.y + PAD + (i / 5) as f32 * 102.0, 160.0, 90.0);
+            let grown = if self.over == Some(Hot::Wallpaper(i)) { at.inset(-4.0) } else { at };
+            c.shadow(Rect { y: grown.y + 2.0, ..grown }, 8.0, 7.0, rgba(0x000000, 50).fade(seen));
+            c.picture(picture, grown, 9.0, seen);
+            self.hot.push((at, Hot::Wallpaper(i)));
+        }
+    }
+
+    fn power(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
+        for (i, entry) in POWER_ORDER.iter().enumerate() {
+            let (name, _, glyph) = apps::POWER[*entry];
+            let sure = self.confirming == Some(i);
+            self.row(c, text, card, i, (glyph, if sure { "Click again" } else { name }), sure.then(theme::danger), Hot::Power(i), seen);
+        }
+    }
+
+    fn screens(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
+        for (i, (name, _, glyph)) in screens::WAYS.iter().enumerate() {
+            self.row(c, text, card, i, (glyph, name), (self.confirming == Some(i)).then(theme::accent), Hot::Screens(i), seen);
+        }
+    }
+
+    /// One of several things to choose from, in a colour of its own if it stands out.
+    #[allow(clippy::too_many_arguments)]
+    fn row(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, i: usize, (glyph, label): (&str, &str), color: Option<Color>, hot: Hot, seen: f32) {
+        let row = Rect::new(card.x + 8.0, card.y + 8.0 + i as f32 * 40.0, card.w - 16.0, 40.0);
+        if self.over == Some(hot) || color.is_some() {
+            c.fill(row, 10.0, color.map_or(theme::hover(), |color| color.fade(0.12)).fade(seen));
+        }
+        let ink = color.unwrap_or(theme::ink()).fade(seen);
+        let y = row.centre().1;
+        text.draw(c, glyph, Style::icon(15.0), (row.x + 20.0, y), Align::Centre, ink);
+        text.draw(c, label, Style::ui(13.0, 550), (row.x + 40.0, y - 0.5), Align::Left, ink);
+        self.hot.push((row, hot));
+    }
+
+    /// The arrow keys walk through what there is to choose.
+    fn walk(&mut self, down: bool) {
+        let all: Vec<Hot> = self.hot.iter().map(|(_, hot)| *hot).filter(|hot| matches!(hot, Hot::Power(_) | Hot::Screens(_))).collect();
+        let now = all.iter().position(|hot| Some(*hot) == self.over);
+        self.over = match now {
+            _ if all.is_empty() => return,
+            Some(i) => all.get((i + if down { 1 } else { all.len() - 1 }) % all.len()).copied(),
+            None => if down { all.first() } else { all.last() }.copied(),
+        };
+    }
+}
+
+impl View for Flyout {
+    fn event(&mut self, win: Win, event: Event) {
+        match event {
+            Event::User(ATTACH, hub, _) => self.hub = Some(*unsafe { Box::from_raw(hub as *mut Shared) }),
+            Event::User(OPEN, kind, at) => {
+                self.show(win, KINDS[kind.min(KINDS.len() - 1)], POINT { x: at as i32, y: (at >> 32) as i32 });
+            }
+            Event::User(crate::REVEAL, ..) => {
+                win.show(SW_SHOWNA);
+                win.focus();
+            }
+            Event::Active(false) if win.visible() && !self.closing => self.close(win),
+            Event::Shown(false) => {
+                let hub = self.hub.take();
+                *self = Self { hub, ..Default::default() };
+                trim_memory();
+            }
+            _ if self.closing => {}
+            Event::Move(x, y) => {
+                if let Some(Hot::Slider(which)) = self.held {
+                    if let Some((area, _)) = self.hot.iter().find(|(_, hot)| *hot == Hot::Slider(which)).copied() {
+                        self.slide(area, which, x);
+                        self.refresh();
+                    }
+                }
+                self.over = self.at(x, y).map(|(_, hot)| hot);
+                win.redraw();
+            }
+            Event::Leave => {
+                self.over = None;
+                win.redraw();
+            }
+            Event::Down(Button::Left, x, y) | Event::Double(x, y) => {
+                let Some((area, hot)) = self.at(x, y) else { return };
+                self.held = Some(hot);
+                if let Hot::Slider(which) = hot {
+                    win.capture(true);
+                    self.slide(area, which, x);
+                    self.refresh();
+                }
+                win.redraw();
+            }
+            Event::Up(Button::Left, x, y) => {
+                win.capture(false);
+                let held = self.held.take();
+                match self.at(x, y) {
+                    Some((_, hot)) if held == Some(hot) => self.press(win, hot),
+                    _ => {}
+                }
+            }
+            Event::Wheel(turns) if self.kind == Kind::Calendar => {
+                self.month -= turns.signum() as i32;
+                win.redraw();
+            }
+            Event::Wheel(turns) => {
+                if let Some(level) = self.hub.as_ref().map(|hub| hub.borrow().status.volume) {
+                    volume::set(level + turns * 0.02);
+                    self.refresh();
+                }
+            }
+            Event::Key(27) | Event::Close => self.close(win),
+            Event::Key(key @ (38 | 40)) => {
+                self.walk(key == 40);
+                win.redraw();
+            }
+            Event::Key(13) => if let Some(hot) = self.over {
+                self.press(win, hot);
+            },
+            _ => {}
+        }
+    }
+
+    fn frame(&mut self, win: Win, canvas: &mut Canvas, dt: f32) -> bool {
+        let moving = if self.closing { self.open.step(dt, 0.14, 1.0) } else { self.open.step(dt, 0.28, 0.76) };
+        self.draw(canvas);
+        if self.closing && self.open.x < 0.02 {
+            win.hide();
+            return false;
+        }
+        moving
+    }
+}
+
+impl Flyout {
+    fn refresh(&self) {
+        if let Some(hub) = &self.hub {
+            crate::bar::catch_up(hub);
+        }
+    }
+}
+
+fn first_day_of_week() -> u32 {
+    let mut value = [0u16; 4];
+    unsafe { GetLocaleInfoEx(None, LOCALE_IFIRSTDAYOFWEEK, Some(&mut value)) };
+    // Windows counts from Monday, the calendar from Sunday.
+    (value[0].saturating_sub(b'0' as u16) as u32 + 1) % 7
+}
+
+/// 0 is Sunday (Sakamoto's method).
+fn weekday(year: i32, month: u32, day: u32) -> u32 {
+    let shift = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][month as usize - 1];
+    let year = if month < 3 { year - 1 } else { year };
+    (year + year / 4 - year / 100 + year / 400 + shift + day as i32).rem_euclid(7) as u32
+}
+
+fn days_in(year: i32, month: u32) -> u32 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// `--shot-flyout`: draws a card with sample values.
+pub fn shot(kind: usize, hub: Shared, path: &str) -> std::io::Result<()> {
+    kit::settings::Settings::load();
+    let mut flyout = Flyout { hub: Some(hub), ..Default::default() };
+    flyout.prepare(KINDS[kind.min(KINDS.len() - 1)]);
+    flyout.open = Spring::at(1.0);
+    flyout.over = Some([Hot::Later, Hot::Play, Hot::Wallpaper(1), Hot::Power(1), Hot::Screens(0)][kind.min(KINDS.len() - 1)]);
+    let (w, h) = flyout.size();
+    let mut canvas = Canvas::new((w + MARGIN * 2.0) as i32, (h + MARGIN * 2.0) as i32);
+    flyout.draw(&mut canvas);
+    canvas.save(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_dates_are_right() {
+        assert_eq!(weekday(2026, 12, 27), 0);
+        assert_eq!(weekday(2024, 2, 29), 4);
+        assert_eq!(weekday(2000, 1, 1), 6);
+        assert_eq!((days_in(2024, 2), days_in(2100, 2), days_in(2000, 2), days_in(2026, 12)), (29, 28, 29, 31));
+    }
+
+    /// `cargo test --release -p kshell cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn flyout_cost() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+        for kind in KINDS {
+            let mut flyout = Flyout { hub: Some(crate::bar::sample()), ..Default::default() };
+            let begin = std::time::Instant::now();
+            flyout.prepare(kind);
+            let ready = begin.elapsed();
+            let (w, h) = flyout.size();
+            let mut canvas = Canvas::new((w + MARGIN * 2.0) as i32, (h + MARGIN * 2.0) as i32);
+            flyout.draw(&mut canvas);
+            let first = begin.elapsed();
+            flyout.open.jump(1.0);
+            let begin = std::time::Instant::now();
+            (0..100).for_each(|_| flyout.draw(&mut canvas));
+            println!("{kind:?}: ready after {ready:.1?}, first frame after {first:.1?}, then {:.1?} a frame", begin.elapsed() / 100);
+        }
+    }
+}

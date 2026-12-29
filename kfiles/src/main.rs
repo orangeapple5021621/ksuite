@@ -1,0 +1,139 @@
+#![windows_subsystem = "windows"]
+
+mod ask;
+mod bin;
+mod desk;
+mod entries;
+mod folder;
+mod host;
+mod icons;
+mod native;
+mod places;
+mod shell;
+mod unpack;
+mod view;
+
+use ask::Ask;
+use kit::{Event, Win};
+use kpick::place::Place;
+use std::path::PathBuf;
+use view::{Files, Taste};
+use windows::Win32::Foundation::POINT;
+use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+/// The size of the window in which files are chosen for another program.
+const PICKER: (i32, i32) = (940, 600);
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    match arguments[..] {
+        ["--shot", path, layout, out] => view::shot(&folder_named(path), layout, out),
+        ["--select", path] => {
+            let path = PathBuf::from(path);
+            run(path.parent().unwrap_or(&path).into(), Some(path.clone()));
+        }
+        ["--pick"] => pick(),
+        ["--desk", x, y] => {
+            start();
+            desk::open(POINT { x: x.parse().unwrap_or_default(), y: y.parse().unwrap_or_default() });
+        }
+        ["--desk-shot", out] => {
+            start();
+            desk::shot(out);
+        }
+        // Windows adds a word of its own.
+        ["--host", ..] => host(),
+        [path] => {
+            let place = folder_named(path);
+            start();
+            show_place(if place.is_file() { Place::File(place) } else { Place::Folder(place) });
+        }
+        _ => run(view::first_folder(), None),
+    }
+}
+
+/// Windows passes a drive as `"C:\"`, whose last quote mark counts as part of the name.
+fn folder_named(text: &str) -> PathBuf {
+    let text = text.trim_matches('"');
+    if text.ends_with(':') { format!("{text}\\").into() } else { view::tidy(text.as_ref()) }
+}
+
+/// Lets the user choose files for another program, which reads the answer when this one ends.
+fn pick() {
+    let settings = start();
+    let mut request = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut request);
+    let ask = Ask::parse(&request);
+    if settings.text("replace explorer") == "no" && !ask.ours {
+        return;
+    }
+    let (w, h) = PICKER;
+    let taste = Taste { size: PICKER, ..Taste::load() };
+    let (title, place) = (ask.title.clone(), ask.place(w, h));
+    ask.watch();
+    let drops = shell::SharedDrops::default();
+    let files = Files::new(taste, drops.clone(), ask.start(), None).asked(ask);
+    let Ok(win) = Win::framed(&title, w, h, Box::new(files)) else { return };
+    if let Some([x, y, w, h]) = place {
+        win.place(x, y, w, h);
+    }
+    win.tell(Event::User(view::START, 0, 0));
+    shell::accept_drops(win, drops);
+    win.show(SW_SHOWNORMAL);
+    win.focus();
+    kit::window::run();
+}
+
+/// Windows starts this for a program that wants a folder window.
+fn host() {
+    start();
+    match host::wait() {
+        Some((Place::Folder(path) | Place::File(path), true)) if path.parent().is_some() => {
+            show(path.parent().unwrap_or(&path).into(), Some(path.clone()));
+        }
+        Some((place, _)) => show_place(place),
+        None => {}
+    }
+}
+
+fn show_place(place: Place) {
+    match place {
+        Place::Folder(folder) => show(folder, None),
+        Place::File(file) if unpack::knows(&file) => unpack::beside(file).into_iter().for_each(|folder| show(folder, None)),
+        Place::File(file) => {
+            shell::open(Win { hwnd: Default::default() }, &file);
+            shell::finish_opening();
+        }
+        Place::Start => show(view::first_folder(), None),
+        Place::Bin => show(folder_named("shell:RecycleBinFolder"), None),
+        Place::Other => {}
+    }
+}
+
+fn start() -> kit::settings::Settings {
+    let _ = unsafe { OleInitialize(None) };
+    kit::window::init();
+    kit::settings::Settings::load()
+}
+
+fn run(folder: PathBuf, select: Option<PathBuf>) {
+    start();
+    show(folder, select);
+}
+
+fn show(folder: PathBuf, select: Option<PathBuf>) {
+    let taste = Taste::load();
+    let (w, h) = taste.size;
+    let drops = shell::SharedDrops::default();
+    let files = Files::new(taste, drops.clone(), folder, select);
+    let Ok(win) = Win::framed("Files", w, h, Box::new(files)) else { return };
+    win.tell(Event::User(view::START, 0, 0));
+    shell::accept_drops(win, drops);
+    win.lively(kit::act::HOME);
+    win.show(SW_SHOWNORMAL);
+    win.focus();
+    kit::window::run();
+    shell::finish_opening();
+}

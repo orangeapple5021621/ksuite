@@ -1,0 +1,18 @@
+[package]
+name = "brand"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+brotli = "8"
+flate2 = "1"
+fruit = { path = "../fruit" }
+memchr = "2"
+png = "0.18"
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation",
+  "Win32_System_LibraryLoader",
+]

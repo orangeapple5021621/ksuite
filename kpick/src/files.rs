@@ -1,0 +1,144 @@
+//! Runs Files to let the user choose, while the program that asked keeps drawing.
+
+use std::io::{Read, Write};
+use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub enum Answer {
+    /// The number of the chosen file type and the files.
+    Picked(u32, Vec<PathBuf>),
+    Cancelled,
+    /// Files is missing, does not want to, or broke down.
+    None,
+}
+
+/// What a program of the suite wants, which needs no window of Windows in between.
+pub struct Wish<'a> {
+    /// "open", "many", "folder" or "save".
+    pub mode: &'a str,
+    pub title: &'a str,
+    pub near: Option<&'a Path>,
+    pub name: &'a str,
+    /// What each kind of file is called, and its patterns.
+    pub types: &'a [(&'a str, &'a str)],
+    pub kind: usize,
+}
+
+impl Wish<'_> {
+    /// Shows Files and returns what was chosen, which is nothing if the user changed their mind.
+    pub fn ask(&self, owner: HWND) -> Vec<PathBuf> {
+        match ask(owner, &self.request(owner)) {
+            Answer::Picked(_, paths) => paths,
+            _ => Vec::new(),
+        }
+    }
+
+    fn request(&self, owner: HWND) -> String {
+        let program = std::env::current_exe().ok().and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
+        let mut request = format!("ours\tyes\nmode\t{}\nowner\t{}\nprogram\t{program}\ntitle\t{}\nname\t{}\nkind\t{}\n", self.mode, owner.0 as isize, self.title, self.name, self.kind);
+        if let Some(folder) = self.near.and_then(Path::parent) {
+            request += &format!("folder\t{}\n", folder.display());
+        }
+        if self.mode == "save" {
+            request += "overwrite\tyes\n";
+            request += &format!("ending\t{}\n", Path::new(self.name).extension().unwrap_or_default().to_string_lossy());
+        }
+        self.types.iter().for_each(|(label, patterns)| request += &format!("type\t{label}\t{patterns}\n"));
+        request
+    }
+}
+
+/// Files lies next to this library, or with the rest of the suite.
+fn program() -> Option<PathBuf> {
+    let mut library = HMODULE::default();
+    let mut path = [0u16; 1024];
+    unsafe {
+        let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+        GetModuleHandleExW(flags, PCWSTR(program as *const u16), &mut library).ok()?;
+        let length = GetModuleFileNameW(Some(library), &mut path) as usize;
+        let beside = PathBuf::from(String::from_utf16_lossy(path.get(..length)?)).with_file_name("kfiles.exe");
+        let suite = std::env::var_os("LOCALAPPDATA").map(|data| Path::new(&data).join("ksuite\\kfiles.exe"));
+        [Some(beside), suite].into_iter().flatten().find(|path| path.exists())
+    }
+}
+
+pub fn ask(owner: HWND, request: &str) -> Answer {
+    let was_on = !owner.is_invalid() && unsafe { IsWindowEnabled(owner) }.as_bool();
+    let shut = |on: bool| {
+        if was_on {
+            let _ = unsafe { EnableWindow(owner, on) };
+        }
+    };
+    let Some(mut files) = start(request) else { return Answer::None };
+    shut(false);
+    let answer = wait(&mut files);
+    shut(true);
+    answer.map_or(Answer::None, |text| read(&text))
+}
+
+fn start(request: &str) -> Option<Child> {
+    let request = format!("process\t{}\n{request}", std::process::id());
+    let mut command = Command::new(program()?);
+    command.arg("--pick").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut files = command.creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let _ = unsafe { AllowSetForegroundWindow(files.id()) };
+    // Closing the pipe tells Files that this was all.
+    if files.stdin.take()?.write_all(request.as_bytes()).is_err() {
+        let _ = files.kill();
+        return None;
+    }
+    Some(files)
+}
+
+/// Waits for the end of the answer and handles this thread's window messages meanwhile.
+fn wait(files: &mut Child) -> Option<String> {
+    let mut answers = files.stdout.take()?;
+    let reading = std::thread::Builder::new().spawn(move || {
+        let mut text = String::new();
+        answers.read_to_string(&mut text).ok().map(|_| text)
+    });
+    let Ok(reading) = reading else {
+        let _ = files.kill();
+        return None;
+    };
+    let done = [HANDLE(reading.as_raw_handle())];
+    unsafe {
+        while MsgWaitForMultipleObjectsEx(Some(&done), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0 {
+            let mut message = MSG::default();
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                if message.message == WM_QUIT {
+                    // The program is closing; its own loop has to hear of it.
+                    let _ = files.kill();
+                    PostQuitMessage(message.wParam.0 as i32);
+                    return Some("cancelled".into());
+                }
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+    }
+    let text = reading.join().ok().flatten();
+    let _ = files.wait();
+    text
+}
+
+fn read(text: &str) -> Answer {
+    let mut lines = text.lines();
+    match lines.next() {
+        Some("cancelled") => Answer::Cancelled,
+        Some("picked") => {
+            let kind = lines.next().and_then(|kind| kind.parse().ok()).unwrap_or(0);
+            let paths: Vec<PathBuf> = lines.map(PathBuf::from).collect();
+            if paths.is_empty() { Answer::None } else { Answer::Picked(kind, paths) }
+        }
+        _ => Answer::None,
+    }
+}

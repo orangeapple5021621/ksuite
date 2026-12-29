@@ -1,0 +1,186 @@
+#![windows_subsystem = "windows"]
+
+mod adopt;
+mod apps;
+mod bar;
+mod claims;
+mod desk;
+mod dialogs;
+mod explorer;
+mod flyout;
+mod index;
+mod keys;
+mod level;
+mod lock;
+mod notices;
+mod overview;
+mod running;
+mod screens;
+mod start;
+mod status;
+mod switch;
+mod system;
+mod taskbar;
+mod usurp;
+mod volume;
+mod vpn;
+mod wallpaper;
+mod warm;
+
+use kit::Win;
+use std::os::windows::process::CommandExt;
+use windows::core::w;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// Shows the menu once its window has been moved into place.
+pub const REVEAL: u32 = WM_APP + 3;
+pub const QUIT: u32 = WM_APP + 4;
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    match arguments[..] {
+        ["--index"] => {
+            forget_old_versions();
+            std::process::exit(index::build().is_err() as i32)
+        }
+        ["--open", path, verb] => with_shell(|| apps::open(path, verb)),
+        ["--adopt", window] => with_shell(|| adopt::adopt(HWND(window.parse::<isize>().unwrap_or(0) as *mut _))),
+        ["--fill", window] => with_shell(|| dialogs::fill(HWND(window.parse::<isize>().unwrap_or(0) as *mut _))),
+        ["--usurp", window] => usurp::usurp(HWND(window.parse::<isize>().unwrap_or(0) as *mut _)),
+        ["--run", target] => with_shell(|| apps::execute(target, "open")),
+        ["--answer", app, words] => with_shell(|| notices::answer(app, words)),
+        ["--forget", ref apps @ ..] => with_shell(|| notices::forget(apps)),
+        ["--screens", way] => screens::show(way),
+        ["--sound", name] => notices::play(name),
+        ["--browser", program, option] => _ = std::process::Command::new(program).arg(option).spawn(),
+        ["--warm"] => warm::browser(),
+        ["--thumbnails"] => with_shell(|| _ = wallpaper::build()),
+        ["--claim", "off"] => claims::withdraw(),
+        ["--claim", when] => claims::make(when == "on"),
+        ["--lock-picture"] => std::process::exit(lock::dress().is_err() as i32),
+        ["--wallpaper", choice] => wallpaper::apply(choice),
+        ["--shot-bar", cursor, path] => bar::shot(cursor, path).unwrap(),
+        ["--shot-flyout", kind, path] => with_shell(|| flyout::shot(kind.parse().unwrap_or(0), bar::sample(), path).unwrap()),
+        ["--shot", scene, over, path] => start::shot(scene, over == "window", path).unwrap(),
+        ["--shot-switch", scene, path] => switch::shot(scene, path).unwrap(),
+        ["--shot-level", path] => level::shot(path).unwrap(),
+        ["--shot-notices", scene, path] => with_shell(|| notices::shot(scene, path).unwrap()),
+        ["--toggle"] => tell_running(keys::TAPPED),
+        ["--overview"] => tell_running(keys::OVERVIEW),
+        ["--quit"] => tell_running(QUIT),
+        ["--again"] => run(true),
+        _ => run(false),
+    }
+}
+
+/// Runs the bar and the Start menu, once there is no other copy. `again` means this copy
+/// replaces one that is just closing.
+fn run(again: bool) {
+    let patience = if again { 15_000 } else { 0 };
+    let first = unsafe {
+        CreateMutexW(None, false, w!("Local\\kshell")).is_ok_and(|turn| WaitForSingleObject(turn, patience) != WAIT_TIMEOUT)
+    };
+    if !first {
+        return;
+    }
+    kit::crash::recover(&["--again"]);
+    kit::window::init();
+    let Ok(menu) = Win::overlay("kshell start", WS_EX_TOPMOST, Box::new(start::Start::new())) else { return };
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let bars = bar::create(menu);
+    let settings = kit::settings::Settings::load();
+    let switcher = if settings.text("alt tab") == "no" { None } else { switch::create().ok() };
+    keys::listen(menu.hwnd, switcher.map(|win| win.hwnd), settings.text("win tab") != "no" && overview::is_possible());
+    if settings.text("hide taskbar") == "no" {
+        taskbar::show();
+    } else {
+        taskbar::banish();
+    }
+    let replaces = |what| settings.text(what) != "no";
+    if replaces("replace explorer") {
+        let _ = unsafe { RegisterShellHookWindow(menu.hwnd) };
+    }
+    if replaces("replace explorer") || replaces("replace settings") {
+        adopt::watch(replaces("replace explorer"), replaces("replace settings"));
+    }
+    desk::answer(replaces("desktop menu"));
+    if !again {
+        spawn(&["--claim", "again"]);
+        spawn(&["--index"]);
+        spawn(&["--thumbnails"]);
+        spawn(&["--warm"]);
+        dress_lock_screen();
+    }
+    kit::window::announce();
+    explorer::look_after();
+    wallpaper::start_moving();
+    kit::window::trim_memory();
+    kit::window::run();
+    if let Ok(bars) = bars {
+        bar::close_all(&bars);
+    }
+}
+
+/// The message Windows sends when other programs open windows.
+pub fn window_news() -> u32 {
+    static NEWS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *NEWS.get_or_init(|| unsafe { RegisterWindowMessageW(w!("SHELLHOOK")) })
+}
+
+/// The message Windows sends once its desktop program has started again. It has then
+/// forgotten the strip that the bar claimed.
+pub fn desktop_is_back() -> u32 {
+    static BACK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BACK.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+/// Starts over after the screens, the settings or the desktop program change.
+pub fn restart() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        spawn(&["--again"]);
+        kit::window::quit();
+    });
+}
+
+/// An update sets programs aside that are running just then.
+fn forget_old_versions() {
+    let old = kit::settings::folder().join("old");
+    std::fs::read_dir(&old).into_iter().flatten().flatten().for_each(|entry| _ = std::fs::remove_file(entry.path()));
+    let _ = std::fs::remove_dir(old);
+}
+
+fn with_shell(action: impl FnOnce()) {
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    action();
+}
+
+/// Keeps the lock screen in line with the wallpaper.
+pub fn dress_lock_screen() {
+    if kit::settings::Settings::load().text("lock screen") != "no" {
+        spawn(&["--lock-picture"]);
+    }
+}
+
+/// Runs this program again for one short job, letting it bring windows to the front.
+pub fn spawn(arguments: &[&str]) {
+    let Ok(program) = std::env::current_exe() else { return };
+    if let Ok(child) = std::process::Command::new(program).args(arguments).creation_flags(CREATE_NO_WINDOW.0).spawn() {
+        let _ = unsafe { AllowSetForegroundWindow(child.id()) };
+    }
+}
+
+fn running() -> Option<HWND> {
+    unsafe { FindWindowW(w!("ksuite"), w!("kshell start")).ok() }
+}
+
+/// Sends a message to the copy that is already running.
+fn tell_running(message: u32) {
+    if let Some(window) = running() {
+        let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
+    }
+}

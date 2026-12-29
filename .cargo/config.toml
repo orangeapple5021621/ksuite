@@ -1,0 +1,4 @@
+# Everything is drawn on the processor; the newer instructions of this PC draw eight pixels at a time.
+# The 32-bit library for old programs is built without them. Remove this to build for processors from before 2013.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v3"]

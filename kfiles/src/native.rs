@@ -1,0 +1,264 @@
+//! Reports the window to Windows the way File Explorer does, so "show in folder" in other
+//! programs finds it and can point out a file.
+
+use crate::shell::{place_of, Entry};
+use kit::Win;
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Ole::IOleWindow_Impl;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Variant::{InitVariantFromBuffer, VARIANT};
+use windows::Win32::UI::Controls::LPFNSVADDPROPSHEETPAGE;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::MSG;
+
+/// Files other programs want to have pointed out.
+pub type Wishes = Rc<RefCell<Vec<PathBuf>>>;
+
+type Place = Rc<RefCell<Option<Entry>>>;
+
+/// The entry of this window in Windows' list of open folders.
+pub struct Listing {
+    windows: IShellWindows,
+    cookie: i32,
+    place: Place,
+}
+
+impl Listing {
+    /// Posts `message` to `win` whenever there is a new wish.
+    pub fn new(win: Win, folder: &Path, message: u32, wishes: Wishes) -> Result<Self> {
+        let place = Place::default();
+        let window: IWebBrowserApp = Window { win, message, wishes, place: place.clone() }.into();
+        unsafe {
+            let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+            // A program that waits for this folder looks at the moment of registering, so the
+            // folder has to be known before that.
+            let item = Entry::new(folder)?;
+            let _ = windows.RegisterPending(GetCurrentThreadId() as i32, &item.location()?, &VARIANT::default(), SWC_BROWSER);
+            let cookie = windows.Register(&window, win.hwnd.0 as i32, SWC_BROWSER)?;
+            let listing = Self { windows, cookie, place };
+            listing.moved_to(folder);
+            Ok(listing)
+        }
+    }
+
+    pub fn moved_to(&self, folder: &Path) {
+        let Ok(item) = Entry::new(folder) else { return };
+        unsafe {
+            if let Ok(place) = item.location() {
+                let _ = self.windows.OnNavigate(self.cookie, &place);
+            }
+        }
+        self.place.replace(Some(item));
+    }
+}
+
+impl Entry {
+    /// The folder in the form Windows' list of open folders wants it.
+    unsafe fn location(&self) -> Result<VARIANT> {
+        InitVariantFromBuffer(self.0 as *const _, ILGetSize(Some(self.0)))
+    }
+}
+
+impl Drop for Listing {
+    fn drop(&mut self) {
+        let _ = unsafe { self.windows.Revoke(self.cookie) };
+    }
+}
+
+#[implement(IWebBrowserApp, IServiceProvider, IShellView)]
+struct Window {
+    win: Win,
+    message: u32,
+    wishes: Wishes,
+    place: Place,
+}
+
+/// Methods that belong to these interfaces but that nothing needs from this window.
+macro_rules! unsupported {
+    ($($name:ident($($kind:ty),*) $(-> $result:ty)?;)*) => {
+        $(fn $name(&self $(, _: $kind)*) -> Result<unsupported!(@ $($result)?)> { Err(E_NOTIMPL.into()) })*
+    };
+    (@) => { () };
+    (@ $result:ty) => { $result };
+}
+
+impl IServiceProvider_Impl for Window_Impl {
+    fn QueryService(&self, _: *const GUID, kind: *const GUID, out: *mut *mut c_void) -> Result<()> {
+        let me: IShellView = self.to_interface();
+        unsafe { me.query(kind, out).ok() }
+    }
+}
+
+impl IShellView_Impl for Window_Impl {
+    fn SelectItem(&self, item: *const ITEMIDLIST, _: u32) -> Result<()> {
+        let place = self.place.borrow();
+        let (Some(place), false) = (place.as_ref(), item.is_null()) else { return Ok(()) };
+        let whole = Entry(unsafe { ILCombine(Some(place.0), Some(item)) });
+        let file: IShellItem = unsafe { SHCreateItemFromIDList(whole.0)? };
+        if let Some(path) = unsafe { place_of(&file) } {
+            self.wishes.borrow_mut().push(path);
+            self.win.post(self.message, 0, 0);
+        }
+        Ok(())
+    }
+
+    fn TranslateAccelerator(&self, _: *const MSG) -> HRESULT {
+        E_NOTIMPL
+    }
+
+    unsupported! {
+        EnableModeless(BOOL);
+        UIActivate(u32);
+        Refresh();
+        CreateViewWindow(Ref<IShellView>, *const FOLDERSETTINGS, Ref<IShellBrowser>, *const RECT) -> HWND;
+        DestroyViewWindow();
+        GetCurrentInfo() -> FOLDERSETTINGS;
+        AddPropertySheetPages(u32, LPFNSVADDPROPSHEETPAGE, LPARAM);
+        SaveViewState();
+        GetItemObject(&_SVGIO, *const GUID, *mut *mut c_void);
+    }
+}
+
+impl IOleWindow_Impl for Window_Impl {
+    fn GetWindow(&self) -> Result<HWND> {
+        Ok(self.win.hwnd)
+    }
+
+    unsupported! { ContextSensitiveHelp(BOOL); }
+}
+
+impl IDispatch_Impl for Window_Impl {
+    fn GetTypeInfoCount(&self) -> Result<u32> {
+        Ok(0)
+    }
+
+    unsupported! {
+        GetTypeInfo(u32, u32) -> ITypeInfo;
+        GetIDsOfNames(*const GUID, *const PCWSTR, u32, u32, *mut i32);
+        Invoke(i32, *const GUID, u32, DISPATCH_FLAGS, *const DISPPARAMS, *mut VARIANT, *mut EXCEPINFO, *mut u32);
+    }
+}
+
+impl IWebBrowser_Impl for Window_Impl {
+    fn Busy(&self) -> Result<VARIANT_BOOL> {
+        Ok(false.into())
+    }
+
+    fn Document(&self) -> Result<IDispatch> {
+        Ok(self.to_interface::<IWebBrowserApp>().into())
+    }
+
+    unsupported! {
+        GoBack();
+        GoForward();
+        GoHome();
+        GoSearch();
+        Navigate(&BSTR, *const VARIANT, *const VARIANT, *const VARIANT, *const VARIANT);
+        Refresh();
+        Refresh2(*const VARIANT);
+        Stop();
+        Application() -> IDispatch;
+        Parent() -> IDispatch;
+        Container() -> IDispatch;
+        TopLevelContainer() -> VARIANT_BOOL;
+        Type() -> BSTR;
+        Left() -> i32;
+        SetLeft(i32);
+        Top() -> i32;
+        SetTop(i32);
+        Width() -> i32;
+        SetWidth(i32);
+        Height() -> i32;
+        SetHeight(i32);
+        LocationName() -> BSTR;
+        LocationURL() -> BSTR;
+    }
+}
+
+impl IWebBrowserApp_Impl for Window_Impl {
+    fn HWND(&self) -> Result<SHANDLE_PTR> {
+        Ok(SHANDLE_PTR(self.win.hwnd.0 as isize))
+    }
+
+    fn Visible(&self) -> Result<VARIANT_BOOL> {
+        Ok(self.win.visible().into())
+    }
+
+    unsupported! {
+        Quit();
+        ClientToWindow(*mut i32, *mut i32);
+        PutProperty(&BSTR, &VARIANT);
+        GetProperty(&BSTR) -> VARIANT;
+        Name() -> BSTR;
+        FullName() -> BSTR;
+        Path() -> BSTR;
+        SetVisible(VARIANT_BOOL);
+        StatusBar() -> VARIANT_BOOL;
+        SetStatusBar(VARIANT_BOOL);
+        StatusText() -> BSTR;
+        SetStatusText(&BSTR);
+        ToolBar() -> i32;
+        SetToolBar(i32);
+        MenuBar() -> VARIANT_BOOL;
+        SetMenuBar(VARIANT_BOOL);
+        FullScreen() -> VARIANT_BOOL;
+        SetFullScreen(VARIANT_BOOL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kit::{Canvas, Event, View};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    struct Blank;
+
+    impl View for Blank {
+        fn event(&mut self, _: Win, _: Event) {}
+
+        fn frame(&mut self, _: Win, _: &mut Canvas, _: f32) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn windows_finds_the_listed_folder() {
+        let folder = std::env::temp_dir();
+        unsafe { windows::Win32::System::Ole::OleInitialize(None).unwrap() };
+        kit::window::init();
+        let win = Win::overlay("kfiles test", WINDOW_EX_STYLE(0), Box::new(Blank)).unwrap();
+        let wishes = Wishes::default();
+        let listing = Listing::new(win, &folder, WM_APP, wishes.clone()).unwrap();
+        let file = folder.join(format!("kfiles-wish-{}.txt", std::process::id()));
+        std::fs::write(&file, "text").unwrap();
+        let wanted = file.clone();
+        let asking = std::thread::spawn(move || unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let start = std::time::Instant::now();
+            let item = Entry::new(&wanted).unwrap();
+            (SHOpenFolderAndSelectItems(item.0, None, 0), start.elapsed())
+        });
+        let start = std::time::Instant::now();
+        while !asking.is_finished() && start.elapsed().as_secs() < 3 {
+            let mut message = MSG::default();
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&message) };
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(asking.is_finished(), "Windows does not find the window");
+        println!("{:?}, wishes {:?}", asking.join().unwrap(), wishes.borrow());
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(*wishes.borrow(), [file]);
+        drop(listing);
+        win.close();
+    }
+}

@@ -1,0 +1,149 @@
+//! The drives, and what on them can go.
+
+use super::Page;
+use crate::admin;
+use crate::rows::{Group, Row};
+use crate::worker;
+use kit::registry::{number, set_number, USER};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+use windows::core::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::UI::Shell::*;
+
+const SENSE: &str = r"Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy";
+const GIGA: f64 = (1u64 << 30) as f64;
+/// Programs that run may still need what they put aside lately.
+const OLD: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How much of the temporary files is old, once it was counted.
+static SPARE: Mutex<Option<u64>> = Mutex::new(None);
+static CLEANING: Mutex<bool> = Mutex::new(false);
+
+pub fn read() -> Vec<Group> {
+    let spare = *SPARE.lock().unwrap();
+    if spare.is_none() {
+        count();
+    }
+    let temporary = Row::careful("\u{E74D}", "Temporary files", "Delete", || {
+        let _ = old_files(&std::env::temp_dir(), &mut |file, _| _ = std::fs::remove_file(file));
+        *SPARE.lock().unwrap() = None;
+    });
+    let mut bin = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    let _ = unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut bin) };
+    let recycled = Row::careful("\u{E74D}", "Recycle Bin", "Empty", || {
+        let _ = unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) };
+    });
+    let leftovers = if *CLEANING.lock().unwrap() {
+        Row::value("\u{E895}", "Leftovers of Windows updates", "Cleaning\u{2026}").note("Takes a few minutes")
+    } else {
+        Row::button("\u{E895}", "Leftovers of Windows updates", "Clean", clean_updates).note("Files that newer updates have replaced")
+    };
+    vec![
+        Group::new("Drives", drives()),
+        Group::new("What can go", vec![
+            temporary.note(spare.map_or("Counting\u{2026}".into(), |bytes| format!("{} that no program has touched since yesterday", size(bytes)))),
+            recycled.note(match bin.i64NumItems {
+                0 => "Empty".into(),
+                1 => format!("1 thing, {}", size(bin.i64Size as u64)),
+                things => format!("{things} things, {}", size(bin.i64Size as u64)),
+            }),
+            leftovers,
+        ]),
+        Group::new("By itself", vec![
+            Row::switch("\u{E823}", "Clean up when space runs low", number(USER, SENSE, "01") == Some(1), |on| {
+                set_number(SENSE, "01", on as u32);
+                set_number(SENSE, "04", on as u32);
+            }).note("Temporary files and what lay in the Recycle Bin for a month"),
+        ]),
+    ]
+}
+
+/// Counting can take seconds, so the page is shown before it is done.
+fn count() {
+    std::thread::spawn(|| {
+        let mut bytes = 0;
+        let _ = old_files(&std::env::temp_dir(), &mut |_, size| bytes += size);
+        *SPARE.lock().unwrap() = Some(bytes);
+        worker::load(Page::Storage);
+    });
+}
+
+fn clean_updates() {
+    *CLEANING.lock().unwrap() = true;
+    std::thread::spawn(|| {
+        admin::ask(&["clean updates"]);
+        *CLEANING.lock().unwrap() = false;
+        worker::load(Page::Storage);
+    });
+}
+
+/// Calls `found` with every old file and its size, without following links to other places.
+fn old_files(folder: &Path, found: &mut impl FnMut(&Path, u64)) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)?.flatten() {
+        let Ok(about) = entry.metadata() else { continue };
+        if about.is_dir() {
+            let _ = old_files(&entry.path(), found);
+        } else if about.is_file() && about.modified().is_ok_and(|then| SystemTime::now().duration_since(then).is_ok_and(|age| age > OLD)) {
+            found(&entry.path(), about.len());
+        }
+    }
+    Ok(())
+}
+
+fn drives() -> Vec<Row> {
+    let present = unsafe { GetLogicalDrives() };
+    let drive = |i: u8| {
+        let letter = (b'A' + i) as char;
+        let root = format!(r"{letter}:\");
+        let place = HSTRING::from(root.as_str());
+        let (mut free, mut total, mut label) = (0u64, 0u64, [0u16; 64]);
+        unsafe {
+            // Discs and network drives can take seconds to answer.
+            if GetDriveTypeW(&place) != 3 {
+                return None;
+            }
+            GetDiskFreeSpaceExW(&place, None, Some(&mut total), Some(&mut free)).ok()?;
+            let _ = GetVolumeInformationW(&place, Some(&mut label), None, None, None, None);
+        }
+        let label = String::from_utf16_lossy(&label).trim_end_matches('\0').to_string();
+        let name = if label.is_empty() { format!("Drive {letter}") } else { format!("{label} ({letter})") };
+        let full = 1.0 - free as f32 / total.max(1) as f32;
+        Some(Row::meter("\u{EDA2}", name, full, format!("{} free of {}", size(free), size(total))))
+    };
+    (0..26).filter(|i| present >> i & 1 == 1).filter_map(drive).collect()
+}
+
+fn size(bytes: u64) -> String {
+    match bytes as f64 / GIGA {
+        giga if giga >= 1000.0 => format!("{:.1} TB", giga / 1024.0),
+        giga if giga >= 10.0 => format!("{giga:.0} GB"),
+        giga if giga >= 1.0 => format!("{giga:.1} GB"),
+        giga => format!("{:.0} MB", giga * 1024.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_well() {
+        assert_eq!([2_000_398_934_016, 42 << 30, 3 << 29, 5 << 20, 0].map(size), ["1.8 TB", "42 GB", "1.5 GB", "5 MB", "0 MB"]);
+    }
+
+    #[test]
+    fn only_old_files_go() {
+        let folder = std::env::temp_dir().join(format!("ksettings spare {}", std::process::id()));
+        std::fs::create_dir_all(folder.join("inside")).unwrap();
+        let (old, new) = (folder.join(r"inside\old.txt"), folder.join("new.txt"));
+        std::fs::write(&new, "new").unwrap();
+        std::fs::write(&old, "old!").unwrap();
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(SystemTime::now() - OLD * 2).unwrap();
+        let mut found = Vec::new();
+        old_files(&folder, &mut |file, size| found.push((file.to_path_buf(), size))).unwrap();
+        assert_eq!(found, [(old, 4)]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

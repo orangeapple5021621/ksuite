@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Stopped</title>
+<style>
+    :root { --back: #f6f6f8; --text: #1d1d1f; --quiet: #86868b; }
+    @media (prefers-color-scheme: dark) { :root { --back: #1c1c1e; --text: #f5f5f7; --quiet: #98989d; } }
+    body { height: 100vh; margin: 0; display: grid; place-items: center; background: var(--back); color: var(--text); font: 16px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+    main { width: min(520px, 86vw); margin-top: -8vh; text-align: center; }
+    svg { width: 60px; height: 60px; }
+    h1 { margin: 14px 0 10px; font: 600 30px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+    p { margin: 0 0 30px; color: var(--quiet); }
+    b { color: var(--text); word-break: break-all; }
+    button { height: 40px; padding: 0 26px; border: 0; border-radius: 20px; background: #ff7a1a; color: #fff; font: inherit; font-weight: 600; }
+    button:active { transform: scale(.97); }
+    a { display: block; margin-top: 18px; color: var(--quiet); font-size: 13px; }
+</style>
+<main>
+    <svg viewBox="0 0 24 24" fill="none" stroke="#ff7a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 20 6v5.4c0 4.7-3.3 8.4-8 9.8-4.7-1.4-8-5.1-8-9.8V6zM12 8v4.5M12 15.8v.1"/></svg>
+    <h1>Tangerine stopped this page</h1>
+    <p><b>{site}</b> is known for tricking people out of their data or for spreading harmful programs.</p>
+    <button onclick="history.length > 1 ? history.back() : location.href = 'tangerine://home/'" autofocus>Go back</button>
+    <a href="tangerine://home/anyway?{address}">Open it anyway</a>
+</main>

@@ -1,0 +1,9 @@
+:host { all: initial; }
+.row { position: fixed; top: 16px; right: 14px; display: flex; gap: 4px; z-index: 2147483647; app-region: no-drag; }
+.drag { position: fixed; top: 0; left: 0; right: 124px; height: 40px; app-region: drag; }
+button {
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: 10px; background: transparent;
+  color: var(--window-ink, #1d1d1f); font: 11px "Segoe Fluent Icons", "Segoe MDL2 Assets"; transition: transform .28s cubic-bezier(.3, 1.7, .5, 1);
+}
+button:hover { background: var(--window-hover, #0000000b); transform: scale(1.1); }
+button:active { background: var(--window-hover, #00000016); transform: scale(.96); }

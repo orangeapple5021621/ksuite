@@ -1,0 +1,347 @@
+//! Notices a lone tap of the Windows key, Win+E, Win+N, Ctrl+Shift+Esc and Alt+Tab, and leaves every other key alone.
+
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub const TAPPED: u32 = WM_APP + 1;
+pub const FILES: u32 = WM_APP + 2;
+pub const TASKS: u32 = WM_APP + 9;
+pub const SETTINGS: u32 = WM_APP + 13;
+pub const NOTICES: u32 = WM_APP + 20;
+pub const SCREENS: u32 = WM_APP + 23;
+/// Win+Tab, with 0, or what a key asks of the overview, with a `Turn` and 1 added to it.
+pub const OVERVIEW: u32 = WM_APP + 16;
+/// Tells the window switcher what to do; carries a `Turn`.
+pub const SWITCH: u32 = WM_APP + 10;
+
+/// Marks the key we send ourselves.
+const OURS: usize = 0x6B73;
+/// An unassigned key. Sent before the Windows key is released, it tells Windows the
+/// key was part of a combination, so the original Start menu stays shut.
+const MASK: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+
+/// Windows drops a listener without a word after it was slow a few times, as in a game that takes
+/// the whole PC. Listening afresh every so many milliseconds brings the shortcuts back.
+const REFRESH: u32 = 30_000;
+
+static TARGET: AtomicIsize = AtomicIsize::new(0);
+/// The window switcher, or 0 while Alt+Tab is left to Windows.
+static SWITCHER: AtomicIsize = AtomicIsize::new(0);
+static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// Whether Win+Tab is ours, and whether all windows are spread out right now.
+static OVERVIEWS: AtomicBool = AtomicBool::new(false);
+static LOOKING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Turn {
+    Next,
+    Back,
+    Up,
+    Down,
+    Go,
+    Cancel,
+    Close,
+    Left,
+    Right,
+}
+
+impl Turn {
+    pub const ALL: [Turn; 9] = [Turn::Next, Turn::Back, Turn::Up, Turn::Down, Turn::Go, Turn::Cancel, Turn::Close, Turn::Left, Turn::Right];
+
+    /// What a key pressed together with Alt asks of the switcher, or None if it is not for it.
+    fn from_key(key: u16, open: bool, shift: bool) -> Option<Self> {
+        Some(match VIRTUAL_KEY(key) {
+            VK_TAB if shift => Turn::Back,
+            VK_TAB => Turn::Next,
+            _ if !open => return None,
+            VK_RIGHT => Turn::Right,
+            VK_LEFT => Turn::Left,
+            VK_UP => Turn::Up,
+            VK_DOWN => Turn::Down,
+            VK_RETURN | VK_SPACE => Turn::Go,
+            VK_ESCAPE => Turn::Cancel,
+            VK_DELETE => Turn::Close,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Meaning {
+    Nothing,
+    Tap,
+    Files,
+    Settings,
+    Overview,
+    Notices,
+    Screens,
+}
+
+#[derive(Default)]
+struct Watcher {
+    held: bool,
+    alone: bool,
+    last: u16,
+}
+
+impl Watcher {
+    fn key(&mut self, key: u16, down: bool) -> Meaning {
+        let windows_key = key == VK_LWIN.0 || key == VK_RWIN.0;
+        let repeat = std::mem::replace(&mut self.last, if down { key } else { 0 }) == key;
+        match (windows_key, down) {
+            (true, true) => {
+                if !repeat {
+                    (self.held, self.alone) = (true, true);
+                }
+            }
+            (true, false) => {
+                self.held = false;
+                if std::mem::take(&mut self.alone) {
+                    return Meaning::Tap;
+                }
+            }
+            (false, true) => {
+                self.alone = false;
+                match VIRTUAL_KEY(key) {
+                    VK_E if self.held => return Meaning::Files,
+                    VK_I if self.held => return Meaning::Settings,
+                    VK_N | VK_A if self.held && !repeat => return Meaning::Notices,
+                    VK_P if self.held && !repeat => return Meaning::Screens,
+                    VK_TAB if self.held && !repeat => return Meaning::Overview,
+                    _ => {}
+                }
+            }
+            (false, false) => {}
+        }
+        Meaning::Nothing
+    }
+}
+
+thread_local! {
+    static WATCHER: RefCell<Watcher> = RefCell::default();
+}
+
+/// Starts listening on a thread of its own, so drawing can never delay a key press.
+pub fn listen(target: HWND, switcher: Option<HWND>, overview: bool) {
+    OVERVIEWS.store(overview, Relaxed);
+    TARGET.store(target.0 as isize, Relaxed);
+    SWITCHER.store(switcher.map_or(0, |window| window.0 as isize), Relaxed);
+    let thread = std::thread::Builder::new().stack_size(64 * 1024);
+    let _ = thread.spawn(|| unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        let module = GetModuleHandleW(None).unwrap_or_default();
+        let hook = || SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), Some(module.into()), 0);
+        let mut current = hook();
+        SetTimer(None, 0, REFRESH, None);
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            if message.message == WM_TIMER {
+                // No key can arrive in between: Windows delivers them through this very loop.
+                if let Ok(old) = std::mem::replace(&mut current, hook()) {
+                    let _ = UnhookWindowsHookEx(old);
+                }
+            }
+        }
+    });
+}
+
+unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let info = &*(l.0 as *const KBDLLHOOKSTRUCT);
+    if code == HC_ACTION as i32 && info.dwExtraInfo != OURS {
+        let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        let meaning = WATCHER.with_borrow_mut(|watcher| watcher.key(info.vkCode as u16, down));
+        if down && info.vkCode == VK_ESCAPE.0 as u32 && held(VK_CONTROL) && held(VK_SHIFT) && !held(VK_MENU) {
+            post(TASKS);
+            return LRESULT(1);
+        }
+        if down && [VK_VOLUME_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE].contains(&VIRTUAL_KEY(info.vkCode as u16)) {
+            crate::level::show();
+        }
+        if SWITCHER.load(Relaxed) != 0 && switches(info, down) {
+            return LRESULT(1);
+        }
+        let windows_key = [VK_LWIN, VK_RWIN].contains(&VIRTUAL_KEY(info.vkCode as u16));
+        if LOOKING.load(Relaxed) && !windows_key && meaning != Meaning::Overview {
+            if let Some(turn) = Turn::from_key(info.vkCode as u16, true, held(VK_SHIFT)) {
+                if down {
+                    send(&TARGET, OVERVIEW, turn as usize + 1);
+                }
+                return LRESULT(1);
+            }
+        }
+        match meaning {
+            Meaning::Tap => {
+                press_mask();
+                post(if LOOKING.load(Relaxed) { OVERVIEW } else { TAPPED });
+            }
+            Meaning::Overview if OVERVIEWS.load(Relaxed) && !held(VK_CONTROL) && (held(VK_LWIN) || held(VK_RWIN)) => {
+                press_mask();
+                post(OVERVIEW);
+                return LRESULT(1);
+            }
+            // Locking the PC swallows the release, so ask Windows whether Win is really held.
+            Meaning::Files | Meaning::Settings if held(VK_LWIN) || held(VK_RWIN) => {
+                press_mask();
+                post(if meaning == Meaning::Files { FILES } else { SETTINGS });
+                return LRESULT(1);
+            }
+            Meaning::Notices | Meaning::Screens if crate::notices::are_ours() && !held(VK_SHIFT) && !held(VK_CONTROL) && (held(VK_LWIN) || held(VK_RWIN)) => {
+                press_mask();
+                post(if meaning == Meaning::Notices { NOTICES } else { SCREENS });
+                return LRESULT(1);
+            }
+            _ => {}
+        }
+    }
+    CallNextHookEx(None, code, w, l)
+}
+
+/// Handles Alt+Tab. Returns true for keys that no other program should see.
+unsafe fn switches(info: &KBDLLHOOKSTRUCT, down: bool) -> bool {
+    let key = info.vkCode as u16;
+    let open = SWITCHING.load(Relaxed);
+    let is_alt = [VK_MENU, VK_LMENU, VK_RMENU].contains(&VIRTUAL_KEY(key));
+    let with_alt = info.flags.contains(LLKHF_ALTDOWN);
+    if open && if is_alt { !down } else { !with_alt } {
+        SWITCHING.store(false, Relaxed);
+        send(&SWITCHER, SWITCH, Turn::Go as usize);
+        return false;
+    }
+    if is_alt || !with_alt {
+        return false;
+    }
+    let Some(turn) = Turn::from_key(key, open, held(VK_SHIFT)) else { return false };
+    if !down {
+        return open;
+    }
+    if !open {
+        // Without another key in between, letting go of Alt would open the menu of the window in front.
+        press_mask();
+    }
+    SWITCHING.store(!matches!(turn, Turn::Go | Turn::Cancel), Relaxed);
+    send(&SWITCHER, SWITCH, turn as usize);
+    true
+}
+
+/// Gives the keys back once the switcher has closed for a reason of its own.
+pub fn stop_switching() {
+    SWITCHING.store(false, Relaxed);
+}
+
+/// Says whether the overview is open and wants the arrows and the like.
+pub fn look(on: bool) {
+    LOOKING.store(on, Relaxed);
+}
+
+pub fn alt_is_held() -> bool {
+    unsafe { held(VK_MENU) }
+}
+
+unsafe fn held(key: VIRTUAL_KEY) -> bool {
+    GetAsyncKeyState(key.0 as i32) < 0
+}
+
+unsafe fn press_mask() {
+    if cfg!(test) {
+        return;
+    }
+    let key = |flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: MASK, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } },
+    };
+    SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32);
+}
+
+unsafe fn post(message: u32) {
+    send(&TARGET, message, 0);
+}
+
+unsafe fn send(to: &AtomicIsize, message: u32, what: usize) {
+    let _ = PostMessageW(Some(HWND(to.load(Relaxed) as *mut _)), message, WPARAM(what), LPARAM(0));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WIN: u16 = VK_LWIN.0;
+
+    fn press(keys: &[(u16, bool)]) -> Vec<Meaning> {
+        let mut watcher = Watcher::default();
+        keys.iter().map(|(key, down)| watcher.key(*key, *down)).filter(|m| *m != Meaning::Nothing).collect()
+    }
+
+    #[test]
+    fn a_lone_tap_opens_the_menu_even_when_held() {
+        assert_eq!(press(&[(WIN, true), (WIN, false)]), [Meaning::Tap]);
+        assert_eq!(press(&[(WIN, true), (WIN, true), (WIN, true), (WIN, false)]), [Meaning::Tap]);
+    }
+
+    #[test]
+    fn every_tap_counts_without_another_key_in_between() {
+        let tap = [(WIN, true), (WIN, false)];
+        assert_eq!(press(&[tap, tap, tap].concat()), [Meaning::Tap, Meaning::Tap, Meaning::Tap]);
+    }
+
+    #[test]
+    fn shortcuts_do_not_open_it() {
+        let d = VK_D.0;
+        assert_eq!(press(&[(WIN, true), (d, true), (d, false), (WIN, false)]), []);
+        assert_eq!(press(&[(WIN, true), (VK_E.0, true), (VK_E.0, false), (WIN, false)]), [Meaning::Files]);
+        assert_eq!(press(&[(WIN, true), (VK_I.0, true), (VK_I.0, false), (WIN, false)]), [Meaning::Settings]);
+        assert_eq!(press(&[(WIN, true), (VK_N.0, true), (VK_N.0, true), (VK_N.0, false), (WIN, false)]), [Meaning::Notices]);
+        assert_eq!(press(&[(VK_I.0, true), (VK_I.0, false)]), []);
+        assert_eq!(press(&[(d, true), (d, false)]), []);
+        let tab = VK_TAB.0;
+        assert_eq!(press(&[(WIN, true), (tab, true), (tab, true), (tab, true), (tab, false), (WIN, false)]), [Meaning::Overview]);
+        assert_eq!(press(&[(tab, true), (tab, false)]), []);
+    }
+
+    #[test]
+    fn alt_tab_takes_its_own_keys_and_no_others() {
+        let turn = |key: VIRTUAL_KEY, open, shift| Turn::from_key(key.0, open, shift);
+        assert_eq!(turn(VK_TAB, false, false), Some(Turn::Next));
+        assert_eq!(turn(VK_TAB, false, true), Some(Turn::Back));
+        for key in [VK_F4, VK_SPACE, VK_ESCAPE, VK_LEFT, VK_DELETE, VK_RETURN] {
+            assert_eq!(turn(key, false, false), None, "{key:?} belongs to other programs until the switcher opens");
+        }
+        assert_eq!(turn(VK_ESCAPE, true, false), Some(Turn::Cancel));
+        assert_eq!(turn(VK_F4, true, false), None);
+        assert!(Turn::ALL.iter().enumerate().all(|(i, turn)| *turn as usize == i));
+    }
+
+    /// Plays keys to the hook itself; true means the key was kept from other programs.
+    #[test]
+    fn letting_go_of_alt_always_gives_the_keys_back() {
+        SWITCHER.store(1, Relaxed);
+        let play = |key: VIRTUAL_KEY, down: bool, alt: bool| {
+            let flags = if alt { LLKHF_ALTDOWN } else { KBDLLHOOKSTRUCT_FLAGS(0) };
+            let info = KBDLLHOOKSTRUCT { vkCode: key.0 as u32, flags, ..Default::default() };
+            unsafe { switches(&info, down) }
+        };
+        assert!(!play(VK_TAB, true, false), "a plain Tab is for typing");
+        assert!(!play(VK_LMENU, true, true));
+        assert!(play(VK_TAB, true, true) && play(VK_TAB, false, true) && play(VK_RIGHT, true, true));
+        assert!(!play(VK_LMENU, false, false), "other programs must see Alt go up");
+        assert!(!play(VK_RIGHT, true, false) && !play(VK_RIGHT, true, true));
+
+        assert!(play(VK_TAB, true, true) && play(VK_ESCAPE, true, true));
+        assert!(!play(VK_LEFT, true, true), "Escape ends it even with Alt held");
+
+        assert!(play(VK_TAB, true, true));
+        assert!(!play(VK_A, true, false), "a missed Alt must not keep keys");
+        assert!(!SWITCHING.load(Relaxed));
+        SWITCHER.store(0, Relaxed);
+    }
+
+    #[test]
+    fn works_again_after_locking_the_pc() {
+        let l = VK_L.0;
+        assert_eq!(press(&[(WIN, true), (l, true), (WIN, true), (WIN, false)]), [Meaning::Tap]);
+    }
+}
