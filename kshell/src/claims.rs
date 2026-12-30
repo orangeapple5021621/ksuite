@@ -212,8 +212,11 @@ pub fn take_shell() {
     let Ok(program) = std::env::current_exe() else { return };
     registry::set_text(SIGN_IN, SHELL, &format!("\"{}\" --shell", program.display()));
     show_tray();
-    if let (Some(files), false) = (kit::sibling("kfiles.exe"), crate::host::is_on()) {
-        let _ = std::process::Command::new(files).arg("--learn-desktop").status();
+    if !crate::host::is_on() {
+        crate::autostart::settle();
+        if let Some(files) = kit::sibling("kfiles.exe") {
+            let _ = std::process::Command::new(files).arg("--learn-desktop").status();
+        }
     }
     crate::spawn(&["--shell"]);
 }

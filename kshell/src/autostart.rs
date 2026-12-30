@@ -8,11 +8,15 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::*;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::*;
 
 const ONCE: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
 /// Gone when the user signs out.
 const STARTED: &str = r"Software\ksuite\Started";
+/// Where Explorer writes down for each session what it has started, and what it calls that.
+const EXPLORERS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo";
+const ITS_MARKS: [&str; 2] = ["RunStuffHasBeenRun", "StartupHasBeenRun"];
 /// All at the same time would keep the bar and the desktop waiting.
 const PAUSE: Duration = Duration::from_millis(150);
 
@@ -21,6 +25,7 @@ pub fn run() {
     if !is_first(STARTED, &sign_in()) {
         return;
     }
+    tell_explorer();
     for name in registry::values(USER, ONCE) {
         let command = registry::text(USER, ONCE, &name);
         // Taken off the list before it runs, so one that restarts the PC doesn't do so for ever.
@@ -31,6 +36,19 @@ pub fn run() {
         "StartupFolder" => apps::execute(&entry.command, "open"),
         _ => start(&entry.command),
     });
+}
+
+/// Explorer has started everything already at this sign-in.
+pub fn settle() {
+    is_first(STARTED, &sign_in());
+}
+
+/// It would start everything once more if it came back before the user signs out.
+fn tell_explorer() {
+    let mut session = 0;
+    if unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }.is_ok() {
+        ITS_MARKS.iter().for_each(|mark| _ = is_first(&format!(r"{EXPLORERS}\{session}"), mark));
+    }
 }
 
 fn start(command: &str) {
