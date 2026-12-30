@@ -43,8 +43,12 @@ const WAVES: usize = 1;
 const CALM: usize = 2;
 /// Moves what is in the air behind everything.
 const AIR: usize = 3;
-/// Lets the engine of Discord's app give back what it doesn't need.
+/// Lets the page of Discord's app tidy up, again and again as long as nobody sees it.
 const REST: usize = 4;
+/// Takes from its engine what was left after that.
+const TRIM: usize = 5;
+/// Looks whether other windows hide this one.
+const SIGHT: usize = 6;
 /// How often others are told that something is being written here.
 const TYPING: u64 = 8_000;
 /// New codes for signing in that are asked for without a click.
@@ -201,7 +205,11 @@ impl Chat {
             Some(app) => app.load(win, post),
             None => self.app = Some(App::open(win, post)),
         }
+        native::watch_windows(win, AROUND);
         win.timer(WAVES, 33, 0);
+        if !win.visible() {
+            win.timer(REST, 20_000, 2000);
+        }
     }
 
     /// Back to Kcord's own view.
@@ -1368,10 +1376,8 @@ impl Chat {
             win.show(SW_SHOWNORMAL);
         }
         // Before the window is in front, which makes what is waiting old.
-        if let Some(app) = &mut self.app {
-            app.away(false);
-            app.follow_latest();
-        }
+        self.away(win, false);
+        self.app.iter_mut().for_each(App::follow_latest);
         kit::window::switch_to(win.hwnd);
         self.is_active = true;
         if let Some(channel) = self.called.take().filter(|id| self.world.unread_calls(*id) > 0) {
@@ -1382,6 +1388,25 @@ impl Chat {
 
     pub fn bring(&mut self, files: Vec<PathBuf>) {
         if self.door.is_some() { self.brought.extend(files) } else { self.write.add(files) }
+    }
+
+    /// Nobody sees Discord's app, or somebody does again.
+    fn away(&mut self, win: Win, is_away: bool) {
+        if self.app.as_mut().is_some_and(|app| app.away(is_away)) {
+            match is_away {
+                true => win.timer(REST, 20_000, 2000),
+                false => [REST, TRIM].into_iter().for_each(|timer| win.stop_timer(timer)),
+            }
+        }
+    }
+
+    /// Lets Discord's app rest while a game or another window hides all of this one. Looks again after `soon`.
+    fn look_around(&mut self, win: Win, soon: u32) {
+        if self.app.is_none() || self.is_active || !win.visible() || win.minimised() {
+            return win.stop_timer(SIGHT);
+        }
+        self.away(win, kit::sight::is_covered(win.hwnd));
+        win.timer(SIGHT, soon, soon / 4);
     }
 
     /// Stays in the background, or ends.
@@ -1733,6 +1758,7 @@ impl kit::View for Chat {
             Event::User(START, ..) => self.begin(win),
             Event::User(WM_HOTKEY, id, _) => return self.app.iter_mut().for_each(|app| app.key(id)),
             Event::User(END, ..) => return self.close(),
+            Event::User(AROUND, ..) => return self.look_around(win, 150),
             Event::User(WM_COPYDATA, _, l) => match kit::window::handed(l) {
                 Some(files) => self.wake(win, &files),
                 None => return,
@@ -1835,8 +1861,11 @@ impl kit::View for Chat {
             }
             Event::Active(on) => {
                 self.is_active = on;
+                if on {
+                    self.away(win, false);
+                }
+                self.look_around(win, 150);
                 if let Some(app) = self.app.as_mut().filter(|_| on) {
-                    app.away(false);
                     app.forget_latest();
                     kit::settings::Settings::load();
                     app.wear();
@@ -1868,9 +1897,15 @@ impl kit::View for Chat {
                 }
             }
             Event::Timer(REST) => {
-                win.stop_timer(REST);
+                self.app.iter_mut().for_each(App::tidy);
+                win.timer(TRIM, 4000, 1000);
+                return win.timer(REST, 600_000, 60_000);
+            }
+            Event::Timer(TRIM) => {
+                win.stop_timer(TRIM);
                 return self.app.iter().for_each(App::rest);
             }
+            Event::Timer(SIGHT) => return self.look_around(win, 1000),
             Event::Timer(CALM) => {
                 win.stop_timer(CALM);
                 self.word.1.to = 0.0;
@@ -1886,18 +1921,14 @@ impl kit::View for Chat {
                 if !win.maximised() && !is_minimised && !self.app.as_ref().is_some_and(App::is_full) {
                     self.size = win.outer_size();
                 }
-                if let Some(app) = self.app.as_mut().filter(|_| !is_minimised) {
-                    app.away(false);
-                    app.lay(win);
+                self.away(win, is_minimised || !win.visible());
+                if !is_minimised {
+                    self.app.iter().for_each(|app| app.lay(win));
                 }
                 self.page.iter().for_each(|page| page.lay(Self::page_area(win)));
             }
             Event::Shown(false) => {
-                if let Some(app) = &mut self.app {
-                    app.away(true);
-                    // The engine tidies up by itself first.
-                    win.timer(REST, 20_000, 2000);
-                }
+                self.away(win, true);
                 if let Some(pictures) = &mut self.pictures {
                     pictures.forget();
                 }
@@ -1945,6 +1976,8 @@ impl kit::View for Chat {
 pub const START: u32 = WM_APP + 2;
 /// `--quit`: ends the program, whatever is open.
 pub const END: u32 = WM_APP + 3;
+/// Something happened to other windows.
+const AROUND: u32 = WM_APP + 4;
 
 /// `--shot LAYOUT W H OUT`: draws the window with people who don't exist into a picture.
 pub fn shot(layout: &str, w: &str, h: &str, out: &str) {

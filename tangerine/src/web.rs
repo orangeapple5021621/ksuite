@@ -4,7 +4,7 @@
 
 use crate::door::{asked, discord, tell};
 use crate::text::*;
-use crate::{home, home_folder, look, tidy};
+use crate::{home, home_folder, look, rest, tidy};
 use cef::*;
 use std::cell::RefCell;
 use std::collections::hash_map::RandomState;
@@ -20,8 +20,14 @@ pub const ASKED: &str = "--discord=";
 /// Reload, larger, as it was and smaller are the only commands of a browser that make sense here.
 const COMMANDS: [i32; 5] = [33002, 33007, 38001, 38002, 38003];
 /// What the script in the page may say. Everything else Kcord hears from the browser itself.
-const WORDS: [&str; 4] = ["shown", "colour", "light", "notice"];
-/// Hands notifications to Kcord, puts its colours on, tells the colour of the page's upper edge, and when there is something to see.
+const WORDS: [&str; 5] = ["shown", "colour", "light", "notice", "calm"];
+/// The graphics card packs streams instead of the processor, and looking for cameras needs no process of its own.
+const WITH: &str = "WebRtcAV1HWEncode,RunVideoCaptureServiceInBrowserProcess";
+/// Messages arrive on time while the window is away, and no process waits for a second page.
+const WITHOUT: &str = "IntensiveWakeUpThrottling,SpareRendererForSitePerProcess";
+const DISK: &str = "134217728";
+/// Hands notifications to Kcord, puts its colours on, tells the colour of the page's upper edge, when there is something to
+/// see, and when nobody would notice fewer pictures a second.
 const SCRIPT: &str = r"(() => {
     if (window.kcord) return;
     const say = console.debug.bind(console), tell = words => say('MARK' + words);
@@ -87,7 +93,16 @@ const SCRIPT: &str = r"(() => {
         }
         if (!--looks) clearInterval(soon);
     }, 250);
-    new MutationObserver(() => setTimeout(look, 150)).observe(document.documentElement, { attributes: true });
+    const root = document.documentElement;
+    new MutationObserver(() => setTimeout(look, 150)).observe(root, { attributes: true });
+
+    let wasCalm, isPointed = false;
+    const calm = isCalm => isCalm === wasCalm || tell('calm ' + +(wasCalm = isCalm));
+    const watches = () => [...document.querySelectorAll('video')].some(film => !film.paused && film.clientWidth > 400);
+    setInterval(() => calm(!isPointed && !document.hasFocus() && !watches()), 3000);
+    root.addEventListener('pointerenter', () => calm(!(isPointed = true)));
+    root.addEventListener('pointerleave', () => isPointed = false);
+    addEventListener('focus', () => calm(false));
 })()";
 
 thread_local! {
@@ -170,6 +185,14 @@ fn wear(frame: &Frame) {
     }
 }
 
+/// Draws thirty pictures a second instead of as many as the screen can show.
+fn calm(on: bool) {
+    const ALWAYS: i32 = 3;
+    let (Some(program), Some(mut value)) = (preference_manager_get_global(), value_create()) else { return };
+    value.set_int(if on { ALWAYS } else { 0 });
+    program.set_preference(Some(&string("performance_tuning.battery_saver_mode.state")), Some(&mut value), Some(&mut string(" ")));
+}
+
 /// Presses a key together with Ctrl and Shift, as if somebody had done it in the page.
 fn press(host: &BrowserHost, key: char) {
     const CTRL_AND_SHIFT: i32 = 2 | 8;
@@ -204,6 +227,7 @@ wrap_task! {
                 ("focus", _) => host.set_focus(1),
                 ("wear", _) => browser.main_frame().iter().for_each(wear),
                 ("press", key @ ("M" | "D")) => key.chars().for_each(|key| press(&host, key)),
+                ("tidy", _) => rest::clean(&host),
                 ("click", id) if id.parse::<u32>().is_ok() => {
                     if let Some(frame) = browser.main_frame() {
                         frame.execute_java_script(Some(&string(format!("window.kcord?.click({id})"))), None, 0);
@@ -226,15 +250,26 @@ wrap_app! {
             #[cfg(not(feature = "rehearse"))]
             crate::disarm(line);
             tidy(line);
-            // Messages arrive on time while the window is away, and calls ring without a click before.
-            let without = format!("{},IntensiveWakeUpThrottling", plain(&line.switch_value(Some(&string("disable-features")))));
-            line.append_switch_with_value(Some(&string("disable-features")), Some(&string(without)));
+            for (name, more) in [("enable-features", WITH), ("disable-features", WITHOUT)] {
+                let all = format!("{},{more}", plain(&line.switch_value(Some(&string(name)))));
+                line.append_switch_with_value(Some(&string(name)), Some(&string(all)));
+            }
+            // Calls ring without a click before.
             line.append_switch_with_value(Some(&string("autoplay-policy")), Some(&string("no-user-gesture-required")));
+            line.append_switch_with_value(Some(&string("disk-cache-size")), Some(&string(DISK)));
+            // Switches to try out, as `name=value;;name=value`. Features are added to those above.
+            #[cfg(feature = "rehearse")]
+            for (name, value) in std::env::var("KCORD_TRY").unwrap_or_default().split(";;").filter_map(|one| one.split_once('=')) {
+                let had = if name.ends_with("-features") { plain(&line.switch_value(Some(&string(name)))) + "," } else { String::new() };
+                line.append_switch_with_value(Some(&string(name)), Some(&string(had + value)));
+            }
             #[cfg(feature = "rehearse")]
             if let Ok(port) = std::env::var("KCORD_BUG") {
                 line.append_switch_with_value(Some(&string("remote-debugging-port")), Some(&string(port)));
-                // Nobody's real microphone takes part in a rehearsal.
-                line.append_switch(Some(&string("use-fake-device-for-media-stream")));
+                // Nobody's real microphone takes part in a rehearsal, unless it is about just that.
+                if std::env::var_os("KCORD_REAL_MIC").is_none() {
+                    line.append_switch(Some(&string("use-fake-device-for-media-stream")));
+                }
             }
         }
 
@@ -256,6 +291,9 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             look::follow();
+            permit();
+            // It is written down, and the last time may have ended with it on.
+            calm(false);
             // Kcord gives it its place. Until then it is too small to be seen.
             let info = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() }.set_as_child(sys::HWND(self.parent as *mut _), &Rect { x: 0, y: 0, width: 1, height: 1 });
             let rules = BrowserSettings { chrome_status_bubble: State::DISABLED, ..Default::default() };
@@ -347,8 +385,11 @@ wrap_display_handler! {
         }
 
         fn on_console_message(&self, _browser: Option<&mut Browser>, _level: LogSeverity, message: Option<&CefString>, _source: Option<&CefString>, _line: i32) -> i32 {
-            if let Some(words) = message.map(CefString::to_string).as_deref().and_then(heard) {
-                tell(&words.replace(['\n', '\r'], " "));
+            match message.map(CefString::to_string).as_deref().and_then(heard) {
+                Some("calm 1") => calm(true),
+                Some("calm 0") => calm(false),
+                Some(words) => tell(&words.replace(['\n', '\r'], " ")),
+                None => {}
             }
             1
         }
@@ -467,6 +508,16 @@ wrap_load_handler! {
                 tell("away");
             }
         }
+    }
+}
+
+/// Lets Discord's page use the microphone and the camera for good. Asked each time instead, the engine gives it a list
+/// without names and numbers, so it can't open what somebody has picked, and nobody hears them.
+fn permit() {
+    let Some(context) = request_context_get_global_context() else { return };
+    let page = string(discord());
+    for device in [ContentSettingTypes::MEDIASTREAM_MIC, ContentSettingTypes::MEDIASTREAM_CAMERA] {
+        context.set_content_setting(Some(&page), Some(&page), device, ContentSettingValues::ALLOW);
     }
 }
 

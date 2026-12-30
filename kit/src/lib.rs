@@ -25,6 +25,7 @@ pub mod registry;
 pub mod scale;
 pub mod settings;
 pub mod shelf;
+pub mod sight;
 #[cfg(feature = "sound")]
 pub mod policy;
 #[cfg(feature = "sound")]

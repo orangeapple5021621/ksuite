@@ -212,6 +212,10 @@ pub fn renew(bundle: &Bundle) -> Outcome {
     if obstacle().is_some() || !is_installed() {
         return Outcome::Failed;
     }
+    // This one may have waited for its moment while somebody installed a newer one by hand.
+    if registry::string(USER, ENTRY, "DisplayVersion").as_deref().and_then(seal::version).is_some_and(|there| there > seal::own()) {
+        return Outcome::Done;
+    }
     if is_the_browser_open(&home) {
         return Outcome::InTheWay;
     }

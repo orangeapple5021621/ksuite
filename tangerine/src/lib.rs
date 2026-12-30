@@ -15,6 +15,7 @@ mod move_in;
 mod names;
 mod page;
 mod register;
+mod rest;
 mod tabs;
 mod text;
 mod web;
@@ -235,6 +236,7 @@ wrap_browser_process_handler! {
                 look::follow();
                 home::open(&profile);
             }
+            rest::begin();
             let mut client = self.default_client();
             let begin = request_context_get_global_context().map_or(Begin::NewTab, |profile| again::begin(&profile));
             if tabs::starts_private() {

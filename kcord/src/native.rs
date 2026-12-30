@@ -5,12 +5,14 @@ use crate::model::{Presence, Attached, Id};
 use kit::registry::{number, set_number, set_text, text, values, USER};
 use kit::Win;
 use kpick::files::Wish;
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Mutex;
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -258,6 +260,20 @@ pub fn hears_keys() -> bool {
 
 pub fn set_hears_keys(on: bool) {
     set_number(KEY, "Keys", on as u32);
+}
+
+thread_local! {
+    static WATCHER: Cell<Option<(Win, u32)>> = const { Cell::new(None) };
+}
+
+/// Sends the message whenever another window comes to the front, is moved, or goes down to the taskbar.
+pub fn watch_windows(win: Win, message: u32) {
+    unsafe extern "system" fn happened(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+        WATCHER.get().iter().for_each(|(win, message)| win.post(*message, 0, 0));
+    }
+    if WATCHER.replace(Some((win, message))).is_none() {
+        unsafe { SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, None, Some(happened), 0, 0, WINEVENT_OUTOFCONTEXT) };
+    }
 }
 
 /// The same keys that Discord has for it. Windows hands them to this window, whoever else is in front.

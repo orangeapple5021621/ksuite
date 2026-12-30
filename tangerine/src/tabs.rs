@@ -127,6 +127,11 @@ pub fn addresses() -> Vec<String> {
     open.iter().filter(|tab| !is_private(tab)).filter_map(|tab| Some(plain(&tab.main_frame()?.url()))).filter(|address| !address.is_empty() && !address.starts_with("chrome://newtab") && address != crate::home::ADDRESS).collect()
 }
 
+/// The part of every tab that takes orders.
+pub fn hosts() -> Vec<BrowserHost> {
+    TABS.with_borrow(|tabs| tabs.open.iter().filter_map(Browser::host).collect())
+}
+
 pub fn close_all() {
     let open = TABS.with_borrow(|tabs| tabs.open.clone());
     open.iter().filter_map(|tab| tab.host()).for_each(|host| host.close_browser(1));

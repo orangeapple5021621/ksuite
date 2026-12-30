@@ -143,10 +143,17 @@ impl App {
         self.state == State::There && self.is_inside
     }
 
-    /// Nobody looks at the window, or somebody does again.
-    pub fn away(&mut self, is_away: bool) {
-        self.is_away = is_away;
+    /// Nobody sees the window, or somebody does again. Says whether that is new.
+    pub fn away(&mut self, is_away: bool) -> bool {
         self.page.iter().for_each(|page| page.away(is_away));
+        std::mem::replace(&mut self.is_away, is_away) != is_away
+    }
+
+    /// Lets the page throw away what it only keeps to be quicker. Nobody hears that in a call.
+    pub fn tidy(&mut self) {
+        if self.is_away {
+            self.order("tidy");
+        }
     }
 
     /// Gives back what the engine doesn't need right now. A call goes on behind the scenes and needs what it has.
