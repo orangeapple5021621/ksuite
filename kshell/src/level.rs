@@ -1,12 +1,12 @@
 //! The small sign that shows how loud it is while the volume keys are pressed.
 
 use crate::bar::{volume_glyph, Shared};
+use kit::sight::{stage, Stage};
 use kit::window::{pointer, screen_at, trim_memory};
 use kit::{rgb, rgba, theme, Align, Canvas, Event, Rect, Spring, Style, Text, View, Win};
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use windows::core::Result;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const SHOW: u32 = WM_APP + 21;
@@ -83,7 +83,7 @@ impl View for Level {
             Event::User(ATTACH, hub, _) => self.hub = Some(*unsafe { Box::from_raw(hub as *mut Shared) }),
             Event::User(SHOW, ..) => {
                 // A game that has the screen to itself would stumble over it.
-                if unsafe { SHQueryUserNotificationState() } == Ok(QUNS_RUNNING_D3D_FULL_SCREEN) {
+                if stage() == Stage::Exclusive {
                     return;
                 }
                 self.seen.to = 1.0;

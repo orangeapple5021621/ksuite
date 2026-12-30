@@ -19,8 +19,8 @@ Store. It is still a big change, so make a backup or a restore point first.
 
 | Program  | What it is                                                        | Memory of its own |
 |----------|-------------------------------------------------------------------|----------------|
-| `kshell` | the bar on every screen, Start, Alt+Tab, Win+Tab, notifications and the keyboard shortcuts | about 4 MB |
-| `kfiles` | Files, its save and open windows, and the right-click menus       | about 13 MB    |
+| `kshell` | the bar on every screen, Start, Alt+Tab, Win+Tab, notifications and the keyboard shortcuts, and what stands in for Explorer | about 4 MB |
+| `kfiles` | Files, its save and open windows, the right-click menus, and a desktop without Explorer | about 13 MB |
 | `ksettings` | Settings                                                       | about 8 MB     |
 | `ktask`  | Task Manager                                                      | about 8 MB     |
 | `knote`  | Notepad                                                           | about 7 MB     |
@@ -308,7 +308,8 @@ how Discord should be shown, and nothing is sent to Discord before that.
   (`kshell/src/tile.rs`), and icons that only exist in small are not left in the middle of Windows' empty frame.
 - The bar, Start and Alt+Tab share one thread, so nothing slow may run there: the look at the wallpaper that
   picks dark or light ink has a thread of its own, and Windows reports volume changes instead of being asked.
-- `explorer.exe` keeps running: it still draws the desktop and hosts the tray and notifications. When it ends, the
+- Settings > Look > "Leave out Explorer" (`kshell --desktop on|off`) does without `explorer.exe` altogether, see below. Off after installing.
+- Otherwise `explorer.exe` keeps running: it still draws the desktop and hosts the tray and notifications. When it ends, the
   desktop goes black, so the bar starts it again within a second (`kshell/src/explorer.rs`). Windows only does that
   for the Explorer it started at sign-in. After a proper close, as installers do it, the bar waits 20 seconds.
 - Task Manager, Settings and Files minimise into their button in the bar and grow, shrink, open and close as on a Mac; hold
@@ -334,6 +335,22 @@ how Discord should be shown, and nothing is sent to Discord before that.
 - An update of Windows can put fresh files of its Start menu, search and notifications in place. The task "K Suite" bans them
   again at the next sign-in. Task Manager and Notepad are redirected by name, which updates leave alone.
 - The programs are not signed, so Windows' SmartScreen warns about the installer until enough people have used it.
+
+
+## Without Explorer
+
+- `kshell --shell` is the guardian (`kshell/src/host`): 2 MB that stand where Explorer's taskbar stood. It keeps the list of icons
+  that programs put into the tray, hands out the edges of the screens to bars, tells them when a game fills a screen, starts
+  what is meant to start with Windows, and brings the bar and the desktop back when one of them ends. The bar does the same for it.
+- `kfiles --desktop` is the desktop (`kfiles/src/board.rs` for the icons, `ground.rs` for the wallpaper): about 10 MB. Windows
+  takes its window for the desktop, so minimised windows go away properly and moving wallpapers find their place behind the icons.
+  `--learn-desktop` copies size and places of the icons from Explorer before the change; they lie in `desktop.txt`.
+- The sign-in starts the guardian through `Shell` below `HKEY_CURRENT_USER\...\Winlogon`, for this user only. If the program is
+  gone, Windows starts Explorer. If the guardian cannot keep the rest alive, it takes the entry back and starts Explorer itself.
+- `kshell --insert emoji|clips` are the panels for Win+. and Win+V (`kshell/src/insert`). What was copied comes from Windows' own
+  history, which leaves out what password managers mark as secret. The names of the emoji are those of the Unicode standard.
+- What does not work without Explorer: apps from the Store that Windows shows in a frame of its own, such as Calculator, the Store
+  and Windows Security. Their frame needs a right that only programs of Microsoft get. Ordinary programs and newer apps are fine.
 
 ## Licence
 

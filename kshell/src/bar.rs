@@ -38,13 +38,14 @@ enum Part {
     Clock,
     Media,
     Wallpaper,
+    Tray,
     Mullvad,
     Volume,
     Bell,
     Power,
 }
 
-const PARTS: [(&str, Part); 13] = [
+const PARTS: [(&str, Part); 14] = [
     ("home", Part::Home),
     ("search", Part::Search),
     ("browser", Part::Browser),
@@ -54,6 +55,7 @@ const PARTS: [(&str, Part); 13] = [
     ("clock", Part::Clock),
     ("media", Part::Media),
     ("wallpaper", Part::Wallpaper),
+    ("tray", Part::Tray),
     ("mullvad", Part::Mullvad),
     ("volume", Part::Volume),
     ("bell", Part::Bell),
@@ -210,6 +212,7 @@ pub fn create(menu: Win) -> Result<Shared> {
         crate::level::create(&hub)?;
         notices::start(&hub)?;
     }
+    crate::tray::catch_up();
     Ok(hub)
 }
 
@@ -238,7 +241,7 @@ unsafe extern "system" fn add_monitor(monitor: HMONITOR, _: HDC, _: *mut RECT, l
 }
 
 fn game_in_front() -> bool {
-    matches!(unsafe { SHQueryUserNotificationState() }, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN))
+    kit::sight::stage().is_taken()
 }
 
 fn is_behind_a_game(bar: Win) -> bool {
@@ -311,6 +314,7 @@ impl Bar {
                 (None, self.text.fit(&format!("{}{dash}{}", music.title, music.artist), label, 190.0))
             }
             Part::Wallpaper => (icon("\u{E91B}"), String::new()),
+            Part::Tray => (icon("\u{E70D}").filter(|_| status.programs > 0), String::new()),
             Part::Mullvad => match status.tunnel {
                 Tunnel::Unknown => (None, String::new()),
                 Tunnel::Off | Tunnel::Blocked => (icon("\u{E785}"), String::new()),
@@ -472,6 +476,7 @@ impl Bar {
             }
             (Part::Wallpaper, Button::Left) => self.fly(win, Kind::Wallpapers, area),
             (Part::Wallpaper, _) => spawn(&["--wallpaper", "random"]),
+            (Part::Tray, _) => self.fly(win, Kind::Tray, area),
             (Part::Mullvad, Button::Left) => vpn::toggle(),
             (Part::Mullvad, _) => vpn::open_app(),
             (Part::Bell, _) if !notices::are_ours() => spawn(&["--run", "ms-actioncenter:"]),
@@ -537,7 +542,9 @@ impl View for Bar {
                     drop(hub);
                     return crate::restart();
                 }
-                if self.look.hides_taskbar {
+                if keys::is_alone() {
+                    crate::host::revive();
+                } else if self.look.hides_taskbar {
                     crate::taskbar::hide();
                 }
                 hub.refresh();
@@ -557,6 +564,10 @@ impl View for Bar {
                 }
             }
             Event::User(status::MEDIA_CHANGED | vpn::CHANGED | volume::CHANGED, ..) => catch_up(&self.hub),
+            Event::User(message, ..) if message == crate::host::news() => {
+                crate::tray::catch_up();
+                catch_up(&self.hub);
+            }
             Event::User(APPBAR, what, on) if what == ABN_FULLSCREENAPP as usize => {
                 self.in_game = on != 0;
                 // During a game the bar only wakes to keep the other screen's clock right.
@@ -683,6 +694,7 @@ pub fn sample() -> Shared {
         tunnel: Tunnel::On,
         unseen: 2,
         quiet: false,
+        programs: 3,
     };
     let nowhere = Win { hwnd: HWND::default() };
     let hub = Hub { settings: Settings::default(), reader: Reader::default(), status, long_clock: false, bars: Vec::new(), flyout: nowhere, menu: nowhere };

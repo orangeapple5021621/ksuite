@@ -336,7 +336,7 @@ mod tests {
     #[ignore = "only looks: what the optimisation would still change on this PC"]
     fn what_is_left_to_do() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        for change in crate::tune::machine(&crate::ban::own_user().unwrap()).iter().chain(&crate::tune::user()) {
+        for change in crate::tune::machine(&kit::program::own_user().unwrap()).iter().chain(&crate::tune::user()) {
             if change.is_missing() {
                 println!("missing  {}", change.place());
             } else if change.now() != change.wanted() {

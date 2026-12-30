@@ -1,5 +1,6 @@
 //! Reads what an app wrote for a notification: https://learn.microsoft.com/windows/apps/design/shell/tiles-and-notifications/toast-schema
 
+use crate::host::slate::Line;
 use roxmltree::{Document, Node};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,8 @@ pub enum Act {
     /// Tells the app, with the words that it wrote down for this.
     App(String),
     Open(String),
+    /// Tells a program that said it with its icon in the background.
+    Program(Line),
     /// Just closes the card.
     Close,
 }
@@ -45,6 +48,23 @@ const USUAL_SOUND: &str = "Notification.Default";
 const MOST_TEXT: usize = 600;
 
 impl Toast {
+    pub fn empty() -> Self {
+        Self {
+            title: String::new(),
+            text: String::new(),
+            source: String::new(),
+            logo: None,
+            round_logo: false,
+            picture: None,
+            progress: None,
+            click: Act::Close,
+            buttons: Vec::new(),
+            sound: Sound::None,
+            is_long: false,
+            waits: false,
+        }
+    }
+
     /// `data` holds values that the app may change later, and `place` finds the pictures.
     pub fn read(xml: &str, data: &HashMap<String, String>, place: impl Fn(&str) -> Option<PathBuf>) -> Option<Self> {
         let document = Document::parse(xml.trim_start_matches('\u{FEFF}').trim_end_matches('\0')).ok()?;

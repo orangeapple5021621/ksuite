@@ -1,6 +1,7 @@
 //! Notices a lone tap of the Windows key, Win+E, Win+N, Win+Shift+S, Print Screen, Ctrl+Shift+Esc and Alt+Tab,
-//! and leaves every other key alone.
+//! and leaves every other key alone. Without Explorer it also sees to Win+D and Win with an arrow.
 
+use crate::snap::Way;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
@@ -21,6 +22,12 @@ pub const SNIP: u32 = WM_APP + 24;
 pub const OVERVIEW: u32 = WM_APP + 16;
 /// Win+R.
 pub const COMMAND: u32 = WM_APP + 29;
+/// With 0 for emoji and 1 for what was copied before.
+pub const INSERT: u32 = WM_APP + 45;
+/// Win+D.
+pub const DESKTOP: u32 = WM_APP + 43;
+/// Win with an arrow; carries a `Way`, and whether Shift was held.
+pub const MOVE: u32 = WM_APP + 44;
 /// Tells the window switcher what to do; carries a `Turn`.
 pub const SWITCH: u32 = WM_APP + 10;
 
@@ -42,6 +49,8 @@ static SWITCHING: AtomicBool = AtomicBool::new(false);
 static OVERVIEWS: AtomicBool = AtomicBool::new(false);
 static LOOKING: AtomicBool = AtomicBool::new(false);
 static SNIPS: AtomicBool = AtomicBool::new(false);
+/// Whether the keys that Explorer answers are ours as well.
+static ALONE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Snip {
@@ -95,6 +104,10 @@ enum Meaning {
     Screens,
     Film,
     Snip(Snip),
+    Desktop,
+    Move(Way),
+    Emoji,
+    Clips,
 }
 
 #[derive(Default)]
@@ -131,6 +144,13 @@ impl Watcher {
                     VK_S if self.held && !repeat => return Meaning::Snip(Snip::Picture),
                     VK_R if self.held && !repeat => return Meaning::Film,
                     VK_T if self.held && !repeat => return Meaning::Snip(Snip::Text),
+                    VK_D | VK_M if self.held && !repeat => return Meaning::Desktop,
+                    VK_OEM_PERIOD | VK_OEM_1 if self.held && !repeat => return Meaning::Emoji,
+                    VK_V if self.held && !repeat => return Meaning::Clips,
+                    VK_LEFT if self.held => return Meaning::Move(Way::Left),
+                    VK_RIGHT if self.held => return Meaning::Move(Way::Right),
+                    VK_UP if self.held => return Meaning::Move(Way::Up),
+                    VK_DOWN if self.held => return Meaning::Move(Way::Down),
                     _ => {}
                 }
             }
@@ -147,6 +167,7 @@ thread_local! {
 /// Starts listening on a thread of its own, so drawing can never delay a key press.
 pub fn listen(target: HWND, switcher: Option<HWND>, overview: bool) {
     OVERVIEWS.store(overview, Relaxed);
+    ALONE.store(crate::host::is_on(), Relaxed);
     SNIPS.store(kit::sibling(crate::apps::SNIPPING).is_some(), Relaxed);
     TARGET.store(target.0 as isize, Relaxed);
     SWITCHER.store(switcher.map_or(0, |window| window.0 as isize), Relaxed);
@@ -233,6 +254,21 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 send(&TARGET, SNIP, what as usize);
                 return LRESULT(1);
             }
+            Meaning::Desktop if ALONE.load(Relaxed) && !held(VK_CONTROL) && !held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN)) => {
+                press_mask();
+                post(DESKTOP);
+                return LRESULT(1);
+            }
+            Meaning::Emoji | Meaning::Clips if ALONE.load(Relaxed) && ![VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().any(|key| held(key)) && (held(VK_LWIN) || held(VK_RWIN)) => {
+                press_mask();
+                send(&TARGET, INSERT, (meaning == Meaning::Clips) as usize);
+                return LRESULT(1);
+            }
+            Meaning::Move(way) if ALONE.load(Relaxed) && !held(VK_CONTROL) && !held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN)) => {
+                press_mask();
+                let _ = PostMessageW(Some(HWND(TARGET.load(Relaxed) as *mut _)), MOVE, WPARAM(way as usize), LPARAM(held(VK_SHIFT) as isize));
+                return LRESULT(1);
+            }
             _ => {}
         }
     }
@@ -282,6 +318,11 @@ pub fn stop_switching() {
 /// Says whether the overview is open and wants the arrows and the like.
 pub fn look(on: bool) {
     LOOKING.store(on, Relaxed);
+}
+
+/// Whether the bar began without Explorer.
+pub fn is_alone() -> bool {
+    ALONE.load(Relaxed)
 }
 
 pub fn alt_is_held() -> bool {
@@ -337,7 +378,11 @@ mod tests {
     #[test]
     fn shortcuts_do_not_open_it() {
         let d = VK_D.0;
-        assert_eq!(press(&[(WIN, true), (d, true), (d, false), (WIN, false)]), []);
+        assert_eq!(press(&[(WIN, true), (d, true), (d, false), (WIN, false)]), [Meaning::Desktop]);
+        assert_eq!(press(&[(WIN, true), (VK_K.0, true), (VK_K.0, false), (WIN, false)]), []);
+        let left = VK_LEFT.0;
+        assert_eq!(press(&[(WIN, true), (left, true), (left, false), (left, true), (WIN, false)]), [Meaning::Move(Way::Left), Meaning::Move(Way::Left)]);
+        assert_eq!(press(&[(left, true), (left, false)]), []);
         assert_eq!(press(&[(WIN, true), (VK_E.0, true), (VK_E.0, false), (WIN, false)]), [Meaning::Files]);
         assert_eq!(press(&[(WIN, true), (VK_I.0, true), (VK_I.0, false), (WIN, false)]), [Meaning::Settings]);
         assert_eq!(press(&[(WIN, true), (VK_N.0, true), (VK_N.0, true), (VK_N.0, false), (WIN, false)]), [Meaning::Notices]);

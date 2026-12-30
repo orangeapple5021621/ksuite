@@ -10,7 +10,6 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::NetworkManagement::NetManagement::*;
-use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
@@ -43,11 +42,11 @@ pub fn read() -> Vec<Group> {
     let kind = if account.is_admin { "Administrator" } else { "Standard account" };
     let place = account.online.clone().unwrap_or_else(|| "Only on this PC".into());
     let mut picture = Row::button("\u{E77B}", "Picture", "Choose", || {
-        if let (Some(file), Ok(id)) = (picker::ask(picker::PICTURES), own_id()) {
+        if let (Some(file), Ok(id)) = (picker::ask(picker::PICTURES), kit::program::own_user()) {
             admin::ask(&["picture", &id, &file]);
         }
     }).note("Shown where you sign in");
-    if let Ok(id) = own_id() {
+    if let Ok(id) = kit::program::own_user() {
         picture = kit::registry::text(HKEY_LOCAL_MACHINE, &format!(r"{PICTURES}\{id}"), "Image48").map_or(picture.clone(), |file| picture.icon(file));
     }
     let you = vec![
@@ -73,7 +72,7 @@ pub fn read() -> Vec<Group> {
     if let Some(asks) = power::value(NO_GROUP, ASK_WHEN_AWAKE) {
         entry.push(Row::switch("\u{E708}", "Ask who is there after sleep", asks != 0, |on| power::set_value(NO_GROUP, ASK_WHEN_AWAKE, on as u32)));
     }
-    entry.extend(super::hello::rows(&own_id().unwrap_or_default(), account.online.is_some()));
+    entry.extend(super::hello::rows(&kit::program::own_user().unwrap_or_default(), account.online.is_some()));
     vec![
         Group::new("You", you),
         Group::new("Signing in", entry),
@@ -100,20 +99,6 @@ fn who() -> Option<Account> {
             NetApiBufferFree(Some(data.cast()));
         }
         Some(Account { user, full_name, is_admin, online })
-    }
-}
-
-fn own_id() -> Result<String> {
-    unsafe {
-        let mut token = Owned::new(HANDLE::default());
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut *token)?;
-        let (mut buffer, mut size) = ([0u64; 32], 0);
-        GetTokenInformation(*token, TokenUser, Some(buffer.as_mut_ptr().cast()), size_of_val(&buffer) as u32, &mut size)?;
-        let mut text = PWSTR::null();
-        ConvertSidToStringSidW((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut text)?;
-        let id = text.to_string();
-        LocalFree(Some(HLOCAL(text.0.cast())));
-        Ok(id?)
     }
 }
 
@@ -224,7 +209,7 @@ mod tests {
     #[test]
     fn the_account_is_found() {
         let account = who().unwrap();
-        assert!(!account.user.is_empty() && own_id().unwrap().starts_with("S-1-5-"));
+        assert!(!account.user.is_empty() && kit::program::own_user().unwrap().starts_with("S-1-5-"));
         let place = HSTRING::from(std::env::var("COMPUTERNAME").unwrap());
         let nobody = unsafe { NetUserChangePassword(&place, w!("nobody of that name"), w!("a"), w!("b")) };
         assert!(nobody != 0 && !words(nobody).is_empty());

@@ -13,6 +13,16 @@ pub fn screens() -> Option<Row> {
     row("\u{E713}", "Remove Windows' own Settings", "screens").map(|row| row.note("And its Control Panel, consoles and small tools. Whatever opens them comes here"))
 }
 
+/// The suite's own desktop and all that belongs to it, now and after every sign-in.
+pub fn explorer() -> Option<Row> {
+    let program = kit::sibling("kshell.exe")?;
+    let now = kit::registry::string(kit::registry::USER, r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", "Shell").unwrap_or_default();
+    let is_on = now.to_lowercase().contains("kshell.exe");
+    Some(Row::switch("\u{E7F4}", "Leave out Explorer", is_on, move |on| {
+        let _ = std::process::Command::new(&program).args(["--desktop", if on { "on" } else { "off" }]).status();
+    }).note("Your own desktop from sign-in on. Store, Calculator and other apps of their kind need Explorer"))
+}
+
 pub fn lean() -> Option<Row> {
     row("\u{EC4A}", "Keep Windows lean", "tune").map(|row| row.note("No reports to Microsoft, ads or background extras"))
 }

@@ -59,6 +59,11 @@ pub fn of_window(window: HWND) -> Option<Sprite> {
     }
 }
 
+/// An icon that some program holds. The handle works in all of them.
+pub fn of_handle(icon: HICON) -> Option<Sprite> {
+    unsafe { drawn(icon) }
+}
+
 unsafe fn drawn(icon: HICON) -> Option<Sprite> {
     let mut parts = ICONINFO::default();
     GetIconInfo(icon, &mut parts).ok()?;

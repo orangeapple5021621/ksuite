@@ -5,6 +5,7 @@ use crate::edge::{COPILOT, EDGE};
 use crate::machine::{self, Part};
 use crate::{bloat, change, cord, files, icons, notice, packages, pointers, running, screens, seal, tune};
 use kit::registry::{self, forget, set_number, set_text, MACHINE, USER};
+use kit::sight::OWN_DESKTOP;
 use std::io::{Error, Result};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -359,6 +360,7 @@ pub fn remove(say: Say) -> Result<bool> {
     pointers::turn(false);
     say(0.8, "Removing K Suite");
     run(&home, BAR, &["--claim", "off"]);
+    run(&home, BAR, &["--desktop", "off"]);
     run(&home, "kwall.exe", &["--stop"]);
     run(&home, "kcord.exe", &["--forget"]);
     run(&home, "kmusic.exe", &["--undress"]);
@@ -428,7 +430,8 @@ fn stop_the_bar(home: &Path) {
 
 /// Asks for the programs to be closed that lie in `folder` and show a window.
 fn wait_until_closed(folder: &Path, say: &dyn Fn(&str)) {
-    let left = || running::below(folder).into_iter().filter(|program| !QUIET.iter().any(|name| program.path.ends_with(name)));
+    let is_quiet = |program: &running::Program| QUIET.iter().any(|name| program.path.ends_with(name)) || program.is_marked("Program Manager", OWN_DESKTOP);
+    let left = || running::below(folder).into_iter().filter(|program| !is_quiet(program));
     while let Some(program) = left().find(running::Program::has_window) {
         let name = kit::program::description(&program.path.to_string_lossy()).unwrap_or("the open window".into());
         say(&format!("Please close {name} to go on"));

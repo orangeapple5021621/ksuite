@@ -2,13 +2,16 @@
 
 mod ask;
 mod bin;
+mod board;
 mod desk;
 mod entries;
 mod folder;
+mod ground;
 mod host;
 mod icons;
 mod native;
 mod places;
+mod seats;
 mod shell;
 mod unpack;
 mod view;
@@ -38,6 +41,14 @@ fn main() {
         ["--desk", x, y] => {
             start();
             desk::open(POINT { x: x.parse().unwrap_or_default(), y: y.parse().unwrap_or_default() });
+        }
+        ["--desktop"] => {
+            start();
+            board::run();
+        }
+        ["--learn-desktop"] => {
+            start();
+            board::learn();
         }
         ["--desk-shot", out] => {
             start();

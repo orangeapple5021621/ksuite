@@ -1,7 +1,7 @@
 //! The Recycle Bin: what is in it, putting it back and throwing it away.
 
-use crate::folder::Entry;
-use crate::shell::{place_of, run_verb};
+use crate::folder::{Entry, Watch};
+use crate::shell::{self, place_of, run_verb, Drive};
 use kit::Win;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -98,25 +98,22 @@ pub fn empty(win: Win) {
     let _ = unsafe { SHEmptyRecycleBinW(Some(win.hwnd), None, 0) };
 }
 
-/// Posts a message to the window whenever the bin changes.
-pub struct News(u32);
-
-impl News {
-    pub fn new(win: Win, message: u32) -> Option<Self> {
-        unsafe {
-            let bin = SHGetIDListFromObject(&itself().ok()?).ok()?;
-            let watched = SHChangeNotifyEntry { pidl: bin, fRecursive: true.into() };
-            let id = SHChangeNotifyRegister(win.hwnd, SHCNRF_ShellLevel, SHCNE_ALLEVENTS.0 as i32, message, 1, &watched);
-            CoTaskMemFree(Some(bin as *const _));
-            (id != 0).then_some(Self(id))
-        }
-    }
+/// Whether anything is in it, on any disk.
+pub fn is_filled() -> bool {
+    let mut about = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    unsafe { SHQueryRecycleBinW(None, &mut about) }.is_ok() && about.i64NumItems > 0
 }
 
-impl Drop for News {
-    fn drop(&mut self) {
-        let _ = unsafe { SHChangeNotifyDeregister(self.0) };
-    }
+/// Posts a message to the window whenever the bin changes. What Windows itself tells about it comes from Explorer,
+/// which may not be there.
+pub fn watch(win: Win, message: u32) -> Vec<Watch> {
+    let user = kit::program::own_user().unwrap_or_default();
+    let own = |drive: Drive| {
+        let all = drive.path.join("$Recycle.Bin");
+        // It appears with the first file that is thrown away on that disk.
+        Watch::new(&all.join(&user), win, message).or_else(|| Watch::new(&all, win, message))
+    };
+    shell::drives().into_iter().filter_map(own).collect()
 }
 
 #[cfg(test)]

@@ -128,6 +128,12 @@ impl Icons {
         }
     }
 
+    /// Loads everything anew.
+    pub fn forget(&mut self) {
+        self.forget_waiting();
+        self.ready.clear();
+    }
+
     pub fn is_waiting(&self) -> bool {
         self.ready.values().any(Option::is_none)
     }

@@ -2,6 +2,7 @@
 //! program of its own; all it needs from here is asked for from outside.
 
 use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT};
+use crate::folder::By;
 use crate::shell::{self, Picked};
 use kit::popup::{self, Item, Mark, More};
 use kit::{Canvas, Event, Sprite, View, Win};
@@ -40,6 +41,36 @@ const ORDERS: [(u32, &str, GUID, u32, SORTDIRECTION); 4] = [
 
 /// The command that shows and hides the icons, as Windows' own menu sends it.
 const TOGGLE_ICONS: usize = 0x7402;
+/// How Explorer has its desktop, as far as ours can do the same.
+pub struct Arrangement {
+    pub side: i32,
+    pub arranged: bool,
+    pub shown: bool,
+    /// The names of what is there, as paths, and the upper left corner of each icon on the screen.
+    pub places: Vec<(PathBuf, POINT)>,
+}
+
+pub fn arrangement() -> Option<Arrangement> {
+    let desk = Desk::find().ok()?;
+    let window = desk.window();
+    let place = |at| unsafe {
+        let item = desk.icons.Item(at).ok()?;
+        let place = desk.icons.GetItemPosition(item);
+        CoTaskMemFree(Some(item as *const _));
+        let mut place = place.ok()?;
+        let _ = ClientToScreen(window, &mut place);
+        Some((shell::path_of(&desk.icons.GetItem(at).ok()?)?, place))
+    };
+    let count = unsafe { desk.icons.ItemCount(SVGIO_ALLVIEW) }.unwrap_or(0);
+    let side = desk.size();
+    Some(Arrangement {
+        side: SIZES.iter().map(|(.., known)| *known).min_by_key(|known| (known - side).abs())?,
+        arranged: desk.has(FWF_AUTOARRANGE),
+        shown: unsafe { IsWindowVisible(FindWindowExW(Some(window), None, w!("SysListView32"), None).unwrap_or(window)) }.as_bool(),
+        places: (0..count).filter_map(place).collect(),
+    })
+}
+
 const RENAME: u32 = (SVSI_EDIT.0 | SVSI_SELECT.0 | SVSI_FOCUSED.0 | SVSI_DESELECTOTHERS.0) as u32;
 /// How often to look for an icon that has to appear yet.
 const PATIENCE: u32 = 75;
@@ -162,6 +193,11 @@ impl Desk {
         }
     }
 
+    fn looks(&self) -> Looks {
+        let has = |flag| self.has(flag);
+        Looks { side: self.size(), sorted: self.sorted(), arranged: has(FWF_AUTOARRANGE), grid: Some(has(FWF_SNAPTOGRID)), shown: !has(FWF_NOICONS) }
+    }
+
     fn act(&self, id: u32) {
         unsafe {
             match id {
@@ -175,6 +211,51 @@ impl Desk {
             }
         }
     }
+}
+
+/// How a desktop shows its icons, which is what the menu puts its marks at.
+pub struct Looks {
+    pub side: i32,
+    pub sorted: Option<u32>,
+    pub arranged: bool,
+    /// None where icons are always on the grid.
+    pub grid: Option<bool>,
+    pub shown: bool,
+}
+
+/// What was picked and is for the desktop itself to do.
+#[derive(Debug, PartialEq)]
+pub enum Wish {
+    Side(i32),
+    Arrange,
+    Icons,
+    Sort(By),
+    Refresh,
+}
+
+impl Wish {
+    pub fn of(id: u32) -> Option<Self> {
+        Some(match id {
+            1..=3 => Self::Side(SIZES[id as usize - 1].2),
+            ARRANGE => Self::Arrange,
+            ICONS => Self::Icons,
+            10 => Self::Sort(By::Name),
+            11 => Self::Sort(By::Size),
+            12 => Self::Sort(By::Type),
+            13 => Self::Sort(By::Modified),
+            REFRESH => Self::Refresh,
+            _ => return None,
+        })
+    }
+}
+
+/// How the menu of the desktop itself ended.
+pub enum Outcome {
+    Nothing,
+    /// The number of an entry that is about the icons.
+    Act(u32),
+    /// Something new, which still needs its name.
+    Made(PathBuf),
 }
 
 /// Holds the keyboard while the menu is open; nothing of it is seen.
@@ -206,7 +287,11 @@ pub fn open(at: POINT) {
     let folder = shell::desktop();
     let chosen = desk.as_ref().map(Desk::chosen).unwrap_or_default();
     if chosen.is_empty() {
-        background(holder, desk.as_ref(), &folder, at, &give_back);
+        match background(holder, desk.as_ref().map(Desk::looks), &folder, at, &give_back) {
+            Outcome::Act(id) => desk.iter().for_each(|desk| desk.act(id)),
+            Outcome::Made(made) => desk.iter().for_each(|desk| desk.name(&made, at)),
+            Outcome::Nothing => {}
+        }
     } else {
         match shell::menu(holder, &folder, &chosen, at, Vec::new(), &give_back) {
             Picked::Open => chosen.iter().for_each(|path| shell::show_or_open(holder, path)),
@@ -219,28 +304,30 @@ pub fn open(at: POINT) {
     outlast(holder);
 }
 
-fn background(holder: Win, desk: Option<&Desk>, folder: &Path, at: POINT, give_back: &dyn Fn()) {
+pub fn background(holder: Win, looks: Option<Looks>, folder: &Path, at: POINT, give_back: &dyn Fn()) -> Outcome {
     let kept = Kept::load();
     let is_old = kept.as_ref().is_none_or(|(_, age)| *age > FRESH);
     let kept = kept.map(|(kept, _)| kept).or_else(|| real(holder).map(|(_, kept)| kept)).unwrap_or_default();
-    let picked = popup::show(holder, at, entries_of(desk, found(&kept)));
+    let picked = popup::show(holder, at, entries_of(looks, found(&kept)));
     give_back();
-    let name = |made: Option<PathBuf>| desk.iter().zip(made).for_each(|(desk, made)| desk.name(&made, at));
+    let made = |made: Option<PathBuf>| made.map_or(Outcome::Nothing, Outcome::Made);
+    let mut outcome = Outcome::Nothing;
     match picked {
         Some(PASTE) => shell::folder_command(holder, folder, "paste"),
         Some(PASTE_LINK) => shell::folder_command(holder, folder, "pastelink"),
         Some(TERMINAL) => shell::open_terminal(folder),
         Some(DISPLAY) => settings("display"),
         Some(LOOK) => settings("look"),
-        Some(NEW_FOLDER) => name(shell::new_folder(folder).ok()),
-        Some(NEW_TEXT) => name(shell::new_text(folder).ok()),
-        Some(id @ FIRST..=LAST) => return name(shell::made_by(folder, || pick(holder, &kept, (id - FIRST) as usize, at, folder))),
-        Some(id) => desk.iter().for_each(|desk| desk.act(id)),
+        Some(NEW_FOLDER) => outcome = made(shell::new_folder(folder).ok()),
+        Some(NEW_TEXT) => outcome = made(shell::new_text(folder).ok()),
+        Some(id @ FIRST..=LAST) => return made(shell::made_by(folder, || pick(holder, &kept, (id - FIRST) as usize, at, folder))),
+        Some(id) => outcome = Outcome::Act(id),
         None => {}
     }
     if is_old {
         real(holder).iter().for_each(|(_, kept)| Kept::save(kept));
     }
+    outcome
 }
 
 fn settings(page: &str) {
@@ -257,20 +344,14 @@ fn can_paste() -> bool {
     }
 }
 
-fn entries_of(desk: Option<&Desk>, found: Vec<Found>) -> Vec<Item> {
-    let (size, sorted) = (desk.map_or(0, Desk::size), desk.and_then(Desk::sorted));
-    let has = |flag| desk.is_some_and(|desk| desk.has(flag));
-    let mut view: Vec<Item> = SIZES.iter().map(|(id, name, side)| Item::new(*id, *name).mark(Mark::Dot, *side == size)).collect();
-    view.extend([
-        Item::line(),
-        Item::new(ARRANGE, "Auto arrange").mark(Mark::Tick, has(FWF_AUTOARRANGE)),
-        Item::new(GRID, "Align to grid").mark(Mark::Tick, has(FWF_SNAPTOGRID)),
-        Item::line(),
-        Item::new(ICONS, "Show desktop icons").mark(Mark::Tick, !has(FWF_NOICONS)),
-    ]);
-    let sort = ORDERS.iter().map(|(id, name, ..)| Item::new(*id, *name).mark(Mark::Dot, sorted == Some(*id))).collect();
+fn entries_of(looks: Option<Looks>, found: Vec<Found>) -> Vec<Item> {
     let mut all = Vec::new();
-    if desk.is_some() {
+    if let Some(looks) = looks {
+        let mut view: Vec<Item> = SIZES.iter().map(|(id, name, side)| Item::new(*id, *name).mark(Mark::Dot, *side == looks.side)).collect();
+        view.extend([Item::line(), Item::new(ARRANGE, "Auto arrange").mark(Mark::Tick, looks.arranged)]);
+        view.extend(looks.grid.map(|on| Item::new(GRID, "Align to grid").mark(Mark::Tick, on)));
+        view.extend([Item::line(), Item::new(ICONS, "Show desktop icons").mark(Mark::Tick, looks.shown)]);
+        let sort = ORDERS.iter().map(|(id, name, ..)| Item::new(*id, *name).mark(Mark::Dot, looks.sorted == Some(*id))).collect();
         all.extend([
             Item::new(0, "View").glyph("\u{E8A9}").with(view),
             Item::new(0, "Sort by").glyph("\u{E8CB}").with(sort),
@@ -467,7 +548,7 @@ pub fn shot(out: &str) {
     let desk = Desk::find().ok();
     let kept = real(nowhere).map(|(_, kept)| kept).unwrap_or_default();
     let taken = start.elapsed();
-    let items = || entries_of(desk.as_ref(), found(&kept));
+    let items = || entries_of(desk.as_ref().map(Desk::looks), found(&kept));
     for (i, inside) in [None, Some("View"), Some("New")].into_iter().enumerate() {
         let _ = popup::picture(items(), Some("Refresh").filter(|_| inside.is_none()), inside).save(&format!("{out}-{i}.png"));
     }

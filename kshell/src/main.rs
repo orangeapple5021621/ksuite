@@ -11,7 +11,9 @@ mod desk;
 mod dialogs;
 mod explorer;
 mod flyout;
+mod host;
 mod index;
+mod insert;
 mod keys;
 mod level;
 mod lock;
@@ -19,6 +21,7 @@ mod notices;
 mod overview;
 mod running;
 mod screens;
+mod snap;
 mod snips;
 mod start;
 mod status;
@@ -27,6 +30,7 @@ mod system;
 mod taskbar;
 mod thrift;
 mod tile;
+mod tray;
 mod usurp;
 mod volume;
 mod vpn;
@@ -38,6 +42,7 @@ use std::os::windows::process::CommandExt;
 use windows::core::w;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::SystemServices::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -58,6 +63,8 @@ fn main() {
         ["--fill", window] => with_shell(|| dialogs::fill(HWND(window.parse::<isize>().unwrap_or(0) as *mut _))),
         ["--usurp", window] => usurp::usurp(HWND(window.parse::<isize>().unwrap_or(0) as *mut _)),
         ["--command"] => with_shell(command::show),
+        ["--insert", page] => insert::show(if page == "clips" { insert::Page::Clips } else { insert::Page::Emoji }),
+        ["--shot-insert", page, path] => insert::shot(page, path).unwrap(),
         ["--shot-command", path] => command::shot(path).unwrap(),
         ["--run", target] => with_shell(|| apps::execute(target, "open")),
         ["--answer", app, words] => with_shell(|| notices::answer(app, words)),
@@ -68,6 +75,12 @@ fn main() {
         ["--warm"] => warm::browser(),
         ["--thumbnails"] => with_shell(|| _ = wallpaper::build()),
         ["--autostart"] => with_shell(autostart::run),
+        ["--shell"] => host::run(),
+        ["--desktop", "on"] => claims::take_shell(),
+        ["--desktop", _] => {
+            claims::leave_shell();
+            host::give_back();
+        }
         ["--claim", "off"] => claims::withdraw(),
         ["--claim", when] => claims::make(when == "on"),
         ["--lock-picture"] => std::process::exit(lock::dress().is_err() as i32),
@@ -81,7 +94,10 @@ fn main() {
         ["--shot-notices", scene, path] => with_shell(|| notices::shot(scene, path).unwrap()),
         ["--toggle"] => tell_running(keys::TAPPED),
         ["--overview"] => tell_running(keys::OVERVIEW),
-        ["--quit"] => tell_running(QUIT),
+        ["--quit"] => {
+            host::end();
+            tell_running(QUIT);
+        }
         ["--again"] => run(true),
         _ => run(false),
     }
@@ -90,6 +106,10 @@ fn main() {
 /// Runs the bar and the Start menu, once there is no other copy. `again` means this copy
 /// replaces one that is just closing.
 fn run(again: bool) {
+    if claims::has_shell() && !host::is_on() {
+        // It starts the bar as well.
+        return host::revive();
+    }
     let patience = if again { 15_000 } else { 0 };
     let first = unsafe {
         CreateMutexW(None, false, w!("Local\\kshell")).is_ok_and(|turn| WaitForSingleObject(turn, patience) != WAIT_TIMEOUT)
@@ -105,19 +125,22 @@ fn run(again: bool) {
     let settings = kit::settings::Settings::load();
     let switcher = if settings.text("alt tab") == "no" { None } else { switch::create().ok() };
     keys::listen(menu.hwnd, switcher.map(|win| win.hwnd), settings.text("win tab") != "no" && overview::is_possible());
-    if settings.text("hide taskbar") == "no" {
+    let is_alone = host::is_on();
+    if !is_alone && settings.text("hide taskbar") == "no" {
         taskbar::show();
-    } else {
+    } else if !is_alone {
         taskbar::banish();
     }
     let replaces = |what| settings.text(what) != "no";
-    if replaces("replace explorer") {
+    if is_alone || replaces("replace explorer") {
         let _ = unsafe { RegisterShellHookWindow(menu.hwnd) };
     }
     if replaces("replace explorer") || replaces("replace settings") {
         adopt::watch(replaces("replace explorer"), replaces("replace settings"));
     }
-    desk::answer(replaces("desktop menu"));
+    if !is_alone {
+        desk::answer(replaces("desktop menu"));
+    }
     if !again {
         spawn(&["--claim", "again"]);
         spawn(&["--index"]);
@@ -127,7 +150,9 @@ fn run(again: bool) {
         renew(&settings, "start");
     }
     kit::window::announce();
-    explorer::look_after();
+    if !is_alone {
+        explorer::look_after();
+    }
     wallpaper::start_moving();
     kit::window::trim_memory();
     kit::window::run();
@@ -154,6 +179,20 @@ pub fn window_news() -> u32 {
 pub fn desktop_is_back() -> u32 {
     static BACK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *BACK.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+/// A key for sound or music that no program in front wanted. Explorer turns these into deeds otherwise.
+pub fn media_key(command: usize) {
+    const STEP: f32 = 0.02;
+    match APPCOMMAND_ID(command as u32) {
+        APPCOMMAND_VOLUME_MUTE => volume::toggle_mute(),
+        APPCOMMAND_VOLUME_DOWN => volume::set(volume::read().0 - STEP),
+        APPCOMMAND_VOLUME_UP => volume::set(volume::read().0 + STEP),
+        APPCOMMAND_MEDIA_NEXTTRACK => status::media(status::Order::Next),
+        APPCOMMAND_MEDIA_PREVIOUSTRACK => status::media(status::Order::Previous),
+        APPCOMMAND_MEDIA_PLAY_PAUSE => status::media(status::Order::Toggle),
+        _ => {}
+    }
 }
 
 /// Starts over after the screens, the settings or the desktop program change.

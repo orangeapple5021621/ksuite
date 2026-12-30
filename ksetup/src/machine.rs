@@ -1,7 +1,7 @@
 //! What needs an administrator. It runs as a second copy of this program that Windows asks about once.
 
 use crate::change::{self, number, text, Change};
-use crate::{ban, bloat, running, screens, sound, tune};
+use crate::{bloat, running, screens, sound, tune};
 use kit::registry::{subkeys, MACHINE};
 use std::path::{Path, PathBuf};
 use windows::core::*;
@@ -131,7 +131,7 @@ fn replaced(user: &str) -> Vec<Change> {
 /// Starts the copy that has the rights, and waits for it. `granted` is called once the user has agreed. Returns
 /// false if the user declined or it failed.
 pub fn ask(parts: &[Part], on: bool, granted: &dyn Fn()) -> bool {
-    let (Ok(own), Ok(user)) = (std::env::current_exe(), ban::own_user()) else { return false };
+    let (Ok(own), Ok(user)) = (std::env::current_exe(), kit::program::own_user()) else { return false };
     // An installer has nothing beside it, and what it has just installed does.
     let own = Some(own).filter(|own| own.with_file_name(REPLACING[0]).exists()).unwrap_or_else(|| kit::settings::folder().join("ksetup.exe"));
     let own = HSTRING::from(own.as_os_str());
@@ -191,7 +191,7 @@ fn turn(part: Part, on: bool, user: &str) -> std::io::Result<Vec<String>> {
     std::fs::create_dir_all(&folder)?;
     let from = std::env::current_exe()?;
     part.copies().iter().try_for_each(|name| put(&from.with_file_name(name), &folder.join(name)))?;
-    if part == Part::Apps && ban::own_user().is_ok_and(|own| own == user) {
+    if part == Part::Apps && kit::program::own_user().is_ok_and(|own| own == user) {
         bloat::remove_one_drive(&kit::settings::folder());
     }
     let mut left: Vec<String> = change::make(&part.changes(user), &part.record())?.iter().map(|change| format!("{change:?}\n")).collect();

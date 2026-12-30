@@ -97,6 +97,7 @@ pub trait View {
 #[derive(Clone, Copy, PartialEq)]
 enum Make {
     Layered,
+    Backdrop,
     Framed,
     Sheet,
 }
@@ -106,6 +107,8 @@ struct Slot {
     layered: bool,
     /// Lies over screens that may each have a scale of their own, and counts in real pixels.
     sheet: bool,
+    /// Stays behind every other window, also when it is clicked.
+    back: bool,
     scale: Cell<f32>,
     /// Being put somewhere: its new size is already right for the screen there.
     placing: Cell<bool>,
@@ -193,6 +196,15 @@ pub(crate) fn darken_menus(on: bool) {
     }
 }
 
+/// Gives a window one of the places that Windows keeps for Explorer's, with a function that only Explorer uses.
+pub fn appoint(function: PCSTR, window: HWND) -> bool {
+    unsafe {
+        let Some(tell) = GetModuleHandleW(w!("user32.dll")).ok().and_then(|user| GetProcAddress(user, function)) else { return false };
+        let tell: unsafe extern "system" fn(HWND) -> BOOL = std::mem::transmute(tell);
+        tell(window).as_bool()
+    }
+}
+
 /// Whether the user has left the animations of Windows on.
 pub fn may_animate() -> bool {
     let mut wanted = BOOL(1);
@@ -210,6 +222,11 @@ impl Win {
     pub fn overlay(title: &str, extra: WINDOW_EX_STYLE, view: Box<dyn View>) -> Result<Self> {
         let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | extra;
         Self::create(title, style, WS_POPUP, (0, 0, 1, 1), Make::Layered, view)
+    }
+
+    /// The same, but behind every other window at all times.
+    pub fn backdrop(title: &str, view: Box<dyn View>) -> Result<Self> {
+        Self::create(title, WS_EX_LAYERED | WS_EX_TOOLWINDOW, WS_POPUP, (0, 0, 1, 1), Make::Backdrop, view)
     }
 
     /// A solid window without a frame over all of `area`, which may reach over several screens.
@@ -266,7 +283,8 @@ impl Win {
             SLOTS.with_borrow_mut(|slots| {
                 slots.push(Rc::new(Slot {
                     win,
-                    layered: make == Make::Layered,
+                    layered: matches!(make, Make::Layered | Make::Backdrop),
+                    back: make == Make::Backdrop,
                     sheet: make == Make::Sheet,
                     scale: Cell::new(if make == Make::Sheet { 1.0 } else { scale::of_window(hwnd) }),
                     placing: Cell::new(false),
@@ -582,6 +600,17 @@ pub fn monitor_area(monitor: HMONITOR, work: bool) -> Rect {
     let _ = unsafe { GetMonitorInfoW(monitor, &mut info) };
     let r = if work { info.rcWork } else { info.rcMonitor };
     Rect::new(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
+}
+
+/// The area of every screen, in real pixels.
+pub fn screens() -> Vec<RECT> {
+    unsafe extern "system" fn add(_: HMONITOR, _: HDC, area: *mut RECT, all: LPARAM) -> BOOL {
+        (*(all.0 as *mut Vec<RECT>)).push(*area);
+        true.into()
+    }
+    let mut all: Vec<RECT> = Vec::new();
+    let _ = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM(&raw mut all as isize)) };
+    all
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -946,6 +975,16 @@ fn side_button(w: WPARAM) -> Button {
     if (w.0 >> 16) as u16 == 1 { Button::Back } else { Button::Forward }
 }
 
+/// The letter that `unit` ends. Emoji and other rare ones come in two halves, the first of which is kept until then.
+fn letter(half: &Cell<u16>, unit: u16) -> Option<char> {
+    let before = Some(half.take()).filter(|unit| *unit != 0);
+    let letter = char::decode_utf16(before.into_iter().chain([unit])).find_map(|letter| letter.ok());
+    if letter.is_none() {
+        half.set(unit);
+    }
+    letter
+}
+
 unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let Some(slot) = slot(hwnd) else { return DefWindowProcW(hwnd, message, w, l) };
     if message == news() {
@@ -986,14 +1025,8 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
         WM_KEYDOWN => Event::Key(w.0 as u16),
         WM_SYSKEYDOWN if w.0 != VK_F4.0 as usize && w.0 != VK_SPACE.0 as usize => Event::Key(w.0 as u16),
         WM_CHAR => {
-            let units = [slot.half.take(), w.0 as u16];
-            match char::from_u32(w.0 as u32).or_else(|| char::decode_utf16(units).next()?.ok()) {
-                Some(c) => Event::Char(c),
-                None => {
-                    slot.half.set(units[1]);
-                    return LRESULT(0);
-                }
-            }
+            let Some(letter) = letter(&slot.half, w.0 as u16) else { return LRESULT(0) };
+            Event::Char(letter)
         }
         // Windows beeps at letters with Alt that no menu knows.
         WM_SYSCHAR if w.0 != VK_SPACE.0 as usize => return LRESULT(0),
@@ -1006,6 +1039,12 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
         WM_SHOWWINDOW => Event::Shown(w.0 != 0),
         WM_SIZE if !slot.layered => {
             slot.changed(w.0 == SIZE_MINIMIZED as usize);
+            return LRESULT(0);
+        }
+        WM_WINDOWPOSCHANGING if slot.back => {
+            let to = &mut *(l.0 as *mut WINDOWPOS);
+            to.hwndInsertAfter = HWND_BOTTOM;
+            to.flags &= !(SWP_NOZORDER | SWP_NOOWNERZORDER);
             return LRESULT(0);
         }
         WM_WINDOWPOSCHANGING if !slot.layered => {
@@ -1144,6 +1183,18 @@ unsafe fn hit_test(slot: &Slot, x: i32, y: i32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_that_come_in_halves_are_put_together() {
+        let typed = |units: &[u16]| {
+            let half = Cell::new(0);
+            units.iter().filter_map(|unit| letter(&half, *unit)).collect::<String>()
+        };
+        let units: Vec<u16> = "a\u{1F973}b\u{4E2D}\u{1F600}\u{1F600}".encode_utf16().collect();
+        assert_eq!(typed(&units), "a\u{1F973}b\u{4E2D}\u{1F600}\u{1F600}");
+        assert_eq!(typed(&[0xD83E, 'a' as u16, 'b' as u16]), "ab", "a half without the other is left out");
+        assert_eq!(typed(&[0xD83E, 0xD83D, 0xDE00]), "\u{1F600}");
+    }
 
     struct Nested(Rc<RefCell<Vec<u32>>>);
 

@@ -1,7 +1,9 @@
 //! What a program file says about itself.
 
 use windows::core::*;
-use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
+use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Threading::*;
 
@@ -13,6 +15,21 @@ pub fn path_of(id: u32) -> String {
         let read = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut length);
         let _ = CloseHandle(process);
         read.map_or(String::new(), |_| String::from_utf16_lossy(&path[..length as usize]))
+    }
+}
+
+/// The id of the user this program runs for, as Windows writes it.
+pub fn own_user() -> Result<String> {
+    unsafe {
+        let mut token = Owned::new(HANDLE::default());
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut *token)?;
+        let (mut buffer, mut size) = ([0u64; 32], 0);
+        GetTokenInformation(*token, TokenUser, Some(buffer.as_mut_ptr().cast()), size_of_val(&buffer) as u32, &mut size)?;
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut text)?;
+        let id = text.to_string();
+        LocalFree(Some(HLOCAL(text.0.cast())));
+        Ok(id?)
     }
 }
 

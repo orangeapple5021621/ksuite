@@ -34,7 +34,6 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::System::Ole::OleInitialize;
-use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use wishes::Wishes;
 
@@ -118,7 +117,7 @@ fn clear_screen() {
 fn choose(mode: Mode, wishes: Wishes) {
     clear_screen();
     // A window over such a game would throw it off the screen, so all of it is taken at once.
-    if mode != Mode::Film && unsafe { SHQueryUserNotificationState() } == Ok(QUNS_RUNNING_D3D_FULL_SCREEN) {
+    if mode != Mode::Film && kit::sight::stage() == kit::sight::Stage::Exclusive {
         if let Ok(shot) = with_com(|| eye::still(kit::window::monitor_at(kit::window::pointer()))) {
             Kept::new(shot, &wishes).wait();
         }

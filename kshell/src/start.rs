@@ -448,14 +448,24 @@ impl View for Start {
             Event::User(crate::keys::TASKS, ..) => crate::spawn(&["--open", crate::apps::TASK_MANAGER, "open"]),
             Event::User(crate::keys::SETTINGS, ..) => crate::spawn(&["--open", "ms-settings:", "open"]),
             Event::User(crate::keys::COMMAND, ..) => crate::spawn(&["--command"]),
+            Event::User(crate::keys::INSERT, page, _) => crate::spawn(&["--insert", if page == 0 { "emoji" } else { "clips" }]),
             Event::User(crate::keys::SCREENS, ..) => crate::flyout::open_in_the_middle(crate::flyout::Kind::Screens),
             Event::User(crate::keys::NOTICES, ..) => crate::notices::toggle(pointer()),
             Event::User(crate::keys::SNIP, what, _) => crate::apps::snip(what),
+            Event::User(crate::keys::DESKTOP, ..) => crate::snap::show_desktop(),
+            Event::User(crate::keys::MOVE, way, far) => {
+                if let Some(way) = crate::snap::Way::ALL.get(way) {
+                    crate::snap::go(*way, far != 0);
+                }
+            }
             Event::User(crate::keys::FILES, ..) => crate::spawn(&["--open", "Microsoft.Windows.Explorer", "open"]),
             Event::User(message, what, window) if message == crate::window_news() => {
                 let window = HWND(window as *mut _);
                 if what == HSHELL_WINDOWCREATED as usize && crate::adopt::is_explorer(window) {
                     crate::adopt::appeared(window);
+                }
+                if what == HSHELL_APPCOMMAND as usize && crate::host::is_on() {
+                    crate::media_key(window.0 as usize >> 16 & 0xFFF);
                 }
             }
             Event::User(message, _, place) if message == crate::desk::message() => crate::desk::open(place),

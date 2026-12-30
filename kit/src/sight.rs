@@ -1,10 +1,65 @@
 //! What can be seen of a window behind the others.
 
-use windows::core::BOOL;
+use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// What the suite's own desktop has written on its lowest window.
+pub const OWN_DESKTOP: PCWSTR = w!("ksuite desktop");
+
+/// Who has the screen right now.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Stage {
+    Free,
+    /// A game or a film fills a screen.
+    Taken,
+    /// A game has a screen to itself, and anything else on it would disturb it.
+    Exclusive,
+    /// Windows was told that somebody gives a talk.
+    Talk,
+    /// Locked, or nobody signed in.
+    Away,
+}
+
+impl Stage {
+    pub fn is_taken(self) -> bool {
+        matches!(self, Self::Taken | Self::Exclusive)
+    }
+}
+
+pub fn stage() -> Stage {
+    match unsafe { SHQueryUserNotificationState() } {
+        Ok(QUNS_RUNNING_D3D_FULL_SCREEN) => Stage::Exclusive,
+        // Windows takes every desktop but Explorer's for a game.
+        Ok(QUNS_BUSY) if is_desktop_ours() && !fills_a_screen(unsafe { GetForegroundWindow() }) => Stage::Free,
+        Ok(QUNS_BUSY) => Stage::Taken,
+        Ok(QUNS_PRESENTATION_MODE) => Stage::Talk,
+        Ok(QUNS_NOT_PRESENT) | Err(_) => Stage::Away,
+        Ok(_) => Stage::Free,
+    }
+}
+
+/// Whether the desktop is the suite's own instead of Explorer's.
+pub fn is_desktop_ours() -> bool {
+    unsafe { !GetPropW(GetShellWindow(), OWN_DESKTOP).is_invalid() }
+}
+
+/// Whether the window lies over a whole screen, bars included. The desktop doesn't count.
+pub fn fills_a_screen(window: HWND) -> bool {
+    unsafe {
+        let mut area = RECT::default();
+        let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !IsWindowVisible(window).as_bool() || is_desktop_part(window) || GetWindowRect(window, &mut area).is_err() {
+            return false;
+        }
+        let there = GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut screen).as_bool();
+        let whole = screen.rcMonitor;
+        there && area.left <= whole.left && area.top <= whole.top && area.right >= whole.right && area.bottom >= whole.bottom
+    }
+}
 
 /// Whether other windows hide all of this one, like a game over the whole screen does.
 pub fn is_covered(window: HWND) -> bool {
@@ -16,6 +71,18 @@ pub fn is_covered(window: HWND) -> bool {
     };
     let above: Vec<RECT> = windows().into_iter().take_while(|other| *other != window).filter(|other| !is_overlay(other)).filter_map(covered_by).collect();
     share_left(area, &above) == 0.0
+}
+
+/// Which of the screens have a window in front that fills them, bars included.
+pub fn taken(screens: &[RECT]) -> Vec<bool> {
+    let meets = |a: &RECT, b: &RECT| a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    let is_extra = |window: &HWND| {
+        let style = WINDOW_EX_STYLE(unsafe { GetWindowLongW(*window, GWL_EXSTYLE) } as u32);
+        style.contains(WS_EX_NOACTIVATE) || style.contains(WS_EX_TOOLWINDOW)
+    };
+    let seen: Vec<(HWND, RECT)> = windows().into_iter().filter(|window| !is_extra(window)).filter_map(|window| Some((window, covered_by(window)?))).collect();
+    let front = |screen| seen.iter().find(|(_, area)| meets(area, screen));
+    screens.iter().map(|screen| front(screen).is_some_and(|(window, _)| fills_a_screen(*window))).collect()
 }
 
 /// How much of the area the covers leave free, from 0 to 1.
@@ -62,6 +129,17 @@ pub fn covered_by(window: HWND) -> Option<RECT> {
     }
 }
 
+/// Whether the window is the desktop, or belongs to the program that has it.
+pub fn is_desktop_part(window: HWND) -> bool {
+    window.is_invalid() || is_desktop(window) || (is_desktop_ours() && process_of(window) == process_of(unsafe { GetShellWindow() }))
+}
+
+fn process_of(window: HWND) -> u32 {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    process
+}
+
 fn is_desktop(window: HWND) -> bool {
     let mut name = [0u16; 16];
     let length = unsafe { GetClassNameW(window, &mut name) } as usize;
@@ -85,6 +163,12 @@ mod tests {
 
     fn area(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn a_desktop_is_no_game() {
+        assert!(!fills_a_screen(unsafe { GetShellWindow() }));
+        assert!(!fills_a_screen(HWND::default()));
     }
 
     #[test]

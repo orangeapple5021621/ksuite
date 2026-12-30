@@ -109,7 +109,7 @@ impl Rect {
 }
 
 /// A square picture with an optional soft shadow made from its own outline.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Sprite {
     pub size: usize,
     pub px: Vec<u32>,

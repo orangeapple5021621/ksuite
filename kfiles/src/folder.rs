@@ -36,6 +36,7 @@ pub enum By {
     Name,
     Modified,
     Size,
+    Type,
 }
 
 impl Entry {
@@ -102,6 +103,7 @@ pub fn sort(entries: Vec<Entry>, by: By, down: bool) -> Vec<Entry> {
             By::Name => Ordering::Equal,
             By::Modified => a.modified.cmp(&b.modified),
             By::Size => a.size.cmp(&b.size),
+            By::Type => a.ending().cmp(&b.ending()),
         };
         let order = order.then_with(|| unsafe { StrCmpLogicalW(a_name, b_name) }.cmp(&0));
         a.within.is_some().cmp(&b.within.is_some()).then(b.folder.cmp(&a.folder)).then(if down { order.reverse() } else { order })

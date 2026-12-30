@@ -42,6 +42,8 @@ pub struct Status {
     /// Notifications that nobody has looked at, and whether they are kept off the screen.
     pub unseen: u32,
     pub quiet: bool,
+    /// How many programs run in the background with an icon.
+    pub programs: usize,
 }
 
 impl Status {
@@ -52,6 +54,7 @@ impl Status {
         (self.volume, self.muted) = crate::volume::read();
         self.tunnel = crate::vpn::state();
         (self.unseen, self.quiet) = (crate::notices::unseen(), crate::notices::are_ours() && kit::notices::is_quiet());
+        self.programs = crate::tray::count();
     }
 }
 

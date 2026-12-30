@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
+use std::time::Instant;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
@@ -42,6 +43,11 @@ impl Drop for Entry {
 /// Asks the folder that holds `paths` for one of its helpers, such as a menu or a drag.
 fn helper<T: Interface>(win: Win, paths: &[PathBuf]) -> Result<T> {
     let items = paths.iter().map(|path| Entry::new(path)).collect::<Result<Vec<_>>>()?;
+    // The desktop shows two folders as one.
+    if paths.iter().any(|path| path.parent() != paths[0].parent()) {
+        let list: Vec<*const ITEMIDLIST> = items.iter().map(|item| item.0 as *const _).collect();
+        return unsafe { SHCreateShellItemArrayFromIDLists(&list)?.BindToHandler(None, &BHID_SFUIObject) };
+    }
     let mut parent: Option<IShellFolder> = None;
     let mut children = Vec::with_capacity(items.len());
     for item in &items {
@@ -363,6 +369,19 @@ pub struct Drops {
     pub areas: Vec<(kit::Rect, PathBuf)>,
     pub here: PathBuf,
     pub over: Option<PathBuf>,
+    /// Set where files have places of their own: what to post when some of them are moved to others.
+    pub seats: Option<u32>,
+    /// What is being dragged comes from this window.
+    pub own: bool,
+    /// Where something was dropped last on the screen, and when.
+    pub landed: Option<(POINT, Instant)>,
+}
+
+impl Drops {
+    /// The message for files that only get another place in the same window.
+    fn moves(&self) -> Option<u32> {
+        self.seats.filter(|_| self.own && self.over.is_none())
+    }
 }
 
 pub type SharedDrops = Rc<RefCell<Drops>>;
@@ -396,8 +415,16 @@ impl Target {
             self.win.redraw();
             self.win.post(WM_TIMER, 0, 0);
         }
+        let moves = drops.moves().is_some();
         drop(drops);
         let mut current = self.folder.borrow_mut();
+        if moves {
+            if let Some((_, before)) = current.take() {
+                let _ = unsafe { before.DragLeave() };
+            }
+            unsafe { *effect = DROPEFFECT_MOVE };
+            return Ok(());
+        }
         if current.as_ref().is_some_and(|(path, _)| *path == place) {
             return unsafe { current.as_ref().unwrap().1.DragOver(keys, *at, effect) };
         }
@@ -450,6 +477,14 @@ impl IDropTarget_Impl for Target_Impl {
     fn Drop(&self, files: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let _ = self.follow(keys, at, effect);
         let folder = self.folder.take();
+        let mut drops = self.drops.borrow_mut();
+        drops.landed = Some((POINT { x: at.x, y: at.y }, Instant::now()));
+        if let Some(message) = drops.moves() {
+            self.win.post(message, 0, 0);
+            // The files stay where they are, so whoever dragged them must not take them away.
+            unsafe { *effect = DROPEFFECT_NONE };
+        }
+        drop(drops);
         let result = folder.map_or(Ok(()), |(_, folder)| unsafe { folder.Drop(files.as_ref(), keys, *at, effect) });
         self.done();
         result
@@ -515,7 +550,7 @@ pub fn drives() -> Vec<Drive> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const NOWHERE: Win = Win { hwnd: HWND(std::ptr::null_mut()) };
 

@@ -3,7 +3,7 @@
 
 use super::store::{now, Notice, Notices};
 use super::toast::{Act, Sound};
-use super::{NEWS, TOGGLE};
+use super::{NEWS, SAID, TOGGLE};
 use crate::bar::Shared;
 use crate::{spawn, status, REVEAL};
 use kit::notices::{is_quiet, level, set_quiet, Level};
@@ -14,7 +14,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use windows::Win32::Foundation::{FILETIME, POINT, SYSTEMTIME};
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_QUIET_TIME};
 use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNA, WM_APP};
 
 pub const ATTACH: u32 = WM_APP + 18;
@@ -87,6 +86,9 @@ pub struct Desk {
     text: Option<Text>,
     icons: Shelf,
     pictures: Shelf,
+    /// What Windows collected, and what programs said with their icons.
+    theirs: Notices,
+    said: Notices,
     /// The newest first.
     cards: Vec<Card>,
     is_open: bool,
@@ -122,6 +124,8 @@ impl Desk {
             text: None,
             icons: Shelf::new(LOGO as i32),
             pictures: Shelf::new(420),
+            theirs: Vec::new(),
+            said: Vec::new(),
             cards: Vec::new(),
             is_open: false,
             open: Spring::at(0.0),
@@ -339,6 +343,7 @@ fn answer(notice: &Notice, act: &Act) {
     match act {
         Act::App(words) => spawn(&["--answer", &notice.from, words]),
         Act::Open(address) => spawn(&["--run", address]),
+        Act::Program(line) => crate::tray::answer(*line),
         Act::Close => {}
     }
 }
@@ -350,8 +355,7 @@ fn is_same(a: &Notice, b: &Notice) -> bool {
 
 /// Whether something may appear on the screen now: nobody is in a game, a film or a presentation.
 fn is_welcome() -> bool {
-    let state = unsafe { SHQueryUserNotificationState() };
-    state.is_ok_and(|state| [QUNS_ACCEPTS_NOTIFICATIONS, QUNS_QUIET_TIME, QUNS_APP].contains(&state))
+    kit::sight::stage() == kit::sight::Stage::Free
 }
 
 impl Card {
@@ -607,8 +611,11 @@ impl View for Desk {
     fn event(&mut self, win: Win, event: Event) {
         match event {
             Event::User(ATTACH, hub, _) => self.hub = Some(*unsafe { Box::from_raw(hub as *mut Shared) }),
-            Event::User(NEWS, all, _) => {
+            Event::User(what @ (NEWS | SAID), all, _) => {
                 let all = *unsafe { Box::from_raw(all as *mut Notices) };
+                *if what == NEWS { &mut self.theirs } else { &mut self.said } = all;
+                let mut all: Notices = self.theirs.iter().chain(&self.said).cloned().collect();
+                all.sort_by_key(|notice| notice.arrived);
                 if !win.visible() {
                     self.stand_on(POINT::default());
                 }
@@ -714,20 +721,7 @@ impl View for Desk {
 pub fn shot(scene: &str, path: &str) -> std::io::Result<()> {
     let picture = std::env::var_os("SHOT_PICTURE").map(Into::into);
     let app = |name: &str, icon: &str| kit::app::App { name: name.into(), icon: icon.into() };
-    let toast = |title: &str, text: &str| super::toast::Toast {
-        title: title.into(),
-        text: text.into(),
-        source: String::new(),
-        logo: None,
-        round_logo: false,
-        picture: None,
-        progress: None,
-        click: Act::App(String::new()),
-        buttons: Vec::new(),
-        sound: Sound::None,
-        is_long: false,
-        waits: false,
-    };
+    let toast = |title: &str, text: &str| super::toast::Toast { title: title.into(), text: text.into(), ..super::toast::Toast::empty() };
     let minute = 60 * 10_000_000;
     let made = [
         (0, app("Browser", r"C:\Windows\explorer.exe"), super::toast::Toast { source: "example.com".into(), ..toast("Mia", "Are you coming tonight? We start at eight, and there is a seat left next to us if you want it. Bring something to drink, and tell the others that the door is at the back of the house this time, not at the front as usual.") }),

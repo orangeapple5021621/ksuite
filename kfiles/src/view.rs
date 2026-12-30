@@ -80,6 +80,7 @@ impl Taste {
         let by = match words.get(2) {
             Some(&"modified") => By::Modified,
             Some(&"size") => By::Size,
+            Some(&"type") => By::Type,
             _ => By::Name,
         };
         Self {
@@ -97,6 +98,7 @@ impl Taste {
             By::Name => "name",
             By::Modified => "modified",
             By::Size => "size",
+            By::Type => "type",
         };
         let (grid, hidden) = (pick(self.grid, "grid", "list"), pick(self.hidden, "hidden", "visible"));
         format!("{grid} {hidden} {by} {} {} {}", pick(self.down, "down", "up"), self.size.0, self.size.1)
@@ -197,7 +199,7 @@ pub struct Files {
     loading: Option<Receiver<std::io::Result<Vec<Entry>>>>,
     problem: Option<String>,
     watch: Option<Watch>,
-    news: Option<bin::News>,
+    bin: Vec<Watch>,
     listing: Option<Listing>,
     wishes: Wishes,
     search: Search,
@@ -268,7 +270,7 @@ impl Files {
             loading: None,
             problem: None,
             watch: None,
-            news: None,
+            bin: Vec::new(),
             listing: None,
             wishes: Wishes::default(),
             search: Search::default(),
@@ -371,7 +373,7 @@ impl Files {
         self.leaving.clear();
         self.shuffle.forget();
         self.drops.borrow_mut().here = self.here.clone();
-        (self.watch, self.news) = if self.in_bin() { (None, bin::News::new(win, BIN)) } else { (Watch::new(&self.here, win, CHANGED), None) };
+        (self.watch, self.bin) = if self.in_bin() { (None, bin::watch(win, BIN)) } else { (Watch::new(&self.here, win, CHANGED), Vec::new()) };
         if self.ask.is_none() {
             win.title(&name_of(&self.here));
         }
@@ -1646,29 +1648,11 @@ impl Files {
         }
     }
 
-    /// A name on up to two lines; long ones keep their ending readable.
     fn label(&mut self, name: &str) -> [String; 2] {
-        const WIDE: f32 = TILE.0 - 20.0;
         if let Some(lines) = self.labels.get(name) {
             return lines.clone();
         }
-        let text = &mut self.text;
-        let lines = if text.width(name, LABEL) <= WIDE {
-            [name.to_string(), String::new()]
-        } else {
-            let most = text.prefix(name, "", LABEL, WIDE);
-            let nice = name[..most].rfind([' ', '-', '_', '.']).map(|at| at + 1).filter(|at| *at * 2 > most);
-            let (first, rest) = name.split_at(nice.unwrap_or(most));
-            let rest = rest.trim_start();
-            let second = if text.width(rest, LABEL) <= WIDE {
-                rest.to_string()
-            } else {
-                let tail = rest.char_indices().rev().nth(6).map_or(0, |(at, _)| at);
-                let end = format!("\u{2026}{}", &rest[tail..]);
-                format!("{}{end}", &rest[..text.prefix(rest, &end, LABEL, WIDE)])
-            };
-            [first.trim_end().to_string(), second]
-        };
+        let lines = in_two_lines(&mut self.text, name, LABEL, TILE.0 - 20.0);
         self.labels.insert(name.to_string(), lines.clone());
         lines
     }
@@ -1861,7 +1845,26 @@ impl Files {
     }
 }
 
-fn draw_band(c: &mut Canvas, band: Option<Rect>) {
+/// A name on up to two lines; long ones keep their ending readable.
+pub fn in_two_lines(text: &mut Text, name: &str, style: Style, wide: f32) -> [String; 2] {
+    if text.width(name, style) <= wide {
+        return [name.to_string(), String::new()];
+    }
+    let most = text.prefix(name, "", style, wide);
+    let nice = name[..most].rfind([' ', '-', '_', '.']).map(|at| at + 1).filter(|at| *at * 2 > most);
+    let (first, rest) = name.split_at(nice.unwrap_or(most));
+    let rest = rest.trim_start();
+    let second = if text.width(rest, style) <= wide {
+        rest.to_string()
+    } else {
+        let tail = rest.char_indices().rev().nth(6).map_or(0, |(at, _)| at);
+        let end = format!("\u{2026}{}", &rest[tail..]);
+        format!("{}{end}", &rest[..text.prefix(rest, &end, style, wide)])
+    };
+    [first.trim_end().to_string(), second]
+}
+
+pub fn draw_band(c: &mut Canvas, band: Option<Rect>) {
     if let Some(band) = band.filter(|b| b.w > 2.0 && b.h > 2.0) {
         c.fill(band, 4.0, theme::tint(0.12));
         c.stroke(band, 4.0, 1.0, theme::accent().fade(0.7));

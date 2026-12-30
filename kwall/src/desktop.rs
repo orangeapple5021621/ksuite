@@ -4,8 +4,6 @@ use kit::sight::{covered_by, share_left, windows};
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-#[cfg(not(test))]
-use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Asks the desktop for a window of its own behind the icons. It has no official name.
@@ -29,6 +27,10 @@ pub fn behind_icons() -> Option<HWND> {
     unsafe {
         let desktop = FindWindowW(w!("Progman"), None).ok()?;
         SendMessageTimeoutW(desktop, MAKE_ROOM, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
+        // The suite's own desktop has it inside, and so does Windows since 24H2.
+        if let Ok(inside) = FindWindowExW(Some(desktop), None, w!("WorkerW"), None) {
+            return Some(inside);
+        }
         let with_icons = windows().into_iter().find(|window| FindWindowExW(Some(*window), None, w!("SHELLDLL_DefView"), None).is_ok())?;
         FindWindowExW(None, Some(with_icons), w!("WorkerW"), None).ok()
     }
@@ -50,7 +52,7 @@ pub fn screens() -> Vec<Screen> {
 /// True while something fills a whole screen, like a game or a film.
 #[cfg(not(test))]
 pub fn is_busy() -> bool {
-    matches!(unsafe { SHQueryUserNotificationState() }, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN))
+    kit::sight::stage().is_taken()
 }
 
 /// Tests run on a desktop of their own, whatever is going on in front.

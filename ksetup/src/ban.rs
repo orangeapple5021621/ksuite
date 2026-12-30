@@ -25,20 +25,6 @@ unsafe fn id_of(user: &str) -> Result<(PSID, Lent)> {
     Ok((id, Lent(id.0)))
 }
 
-/// The user this program runs for.
-pub fn own_user() -> Result<String> {
-    unsafe {
-        let mut token = Owned::new(HANDLE::default());
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut *token)?;
-        let (mut buffer, mut size) = ([0u64; 32], 0);
-        GetTokenInformation(*token, TokenUser, Some(buffer.as_mut_ptr().cast()), size_of_val(&buffer) as u32, &mut size)?;
-        let mut text = PWSTR::null();
-        ConvertSidToStringSidW((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut text)?;
-        let _lent = Lent(text.0.cast());
-        Ok(text.to_string()?)
-    }
-}
-
 /// Switches on a right that administrators have but do not use by default.
 unsafe fn claim(right: PCWSTR) -> Result<()> {
     let mut token = Owned::new(HANDLE::default());
@@ -120,7 +106,7 @@ mod tests {
     fn a_banned_program_does_not_start() {
         let file = std::env::temp_dir().join(format!("ksetup ban {}.exe", std::process::id()));
         std::fs::copy(r"C:\Windows\System32\hostname.exe", &file).unwrap();
-        let (user, runs) = (own_user().unwrap(), || std::process::Command::new(&file).output().is_ok());
+        let (user, runs) = (kit::program::own_user().unwrap(), || std::process::Command::new(&file).output().is_ok());
         assert!(runs() && !is_set(&file, &user));
         // Without administrator rights the first step fails, so there is nothing more to see.
         if set(&file, &user, true).is_ok() {

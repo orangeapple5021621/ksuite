@@ -10,6 +10,9 @@ const CLASSES: &str = r"Software\Classes";
 /// Folders and drives, which get a verb of their own, so programs that add theirs do not take over.
 const FOLDERS: [&str; 2] = ["Directory", "Drive"];
 const BIN: &str = r"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}";
+/// What Windows starts for this user after signing in, instead of Explorer.
+const SIGN_IN: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
+const SHELL: &str = "Shell";
 /// What Windows runs for Win+E.
 const HOME: &str = r"CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
 /// The classes that programs and the desktop ask for every folder window, and ours that Windows takes
@@ -201,6 +204,37 @@ impl Place {
         }
         let _ = std::fs::remove_file(self.record());
         tell_windows();
+    }
+}
+
+/// `--desktop on`: the suite's own desktop, now and after every sign-in.
+pub fn take_shell() {
+    let Ok(program) = std::env::current_exe() else { return };
+    registry::set_text(SIGN_IN, SHELL, &format!("\"{}\" --shell", program.display()));
+    show_tray();
+    if let (Some(files), false) = (kit::sibling("kfiles.exe"), crate::host::is_on()) {
+        let _ = std::process::Command::new(files).arg("--learn-desktop").status();
+    }
+    crate::spawn(&["--shell"]);
+}
+
+/// Whether the user wants the suite's desktop instead of Explorer's.
+pub fn has_shell() -> bool {
+    registry::string(USER, SIGN_IN, SHELL).is_some_and(|shell| shell.to_lowercase().contains("kshell.exe"))
+}
+
+/// Explorer is what starts at the next sign-in. Leaves alone what somebody else put there.
+pub fn leave_shell() {
+    if has_shell() {
+        registry::forget(SIGN_IN, SHELL);
+    }
+}
+
+/// Settings from before there were icons of programs in the bar get a place for them.
+fn show_tray() {
+    let settings = kit::settings::Settings::load();
+    if ["left", "center", "right"].iter().all(|side| !settings.words(side).contains(&"tray".into())) {
+        kit::settings::change("right", &format!("tray {}", settings.text("right")));
     }
 }
 

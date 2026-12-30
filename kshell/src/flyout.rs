@@ -1,9 +1,12 @@
-//! Small cards that drop down from the bar: calendar, sound, wallpapers, power and screens.
+//! Small cards that drop down from the bar: calendar, sound, wallpapers, power, screens and the programs in
+//! the background.
 
 use crate::bar::Shared;
 use crate::status::{self, Channel, Order, MONTHS};
+use crate::host::slate::Icon;
+use crate::tray::{self, Click};
 use crate::{apps, clocks, screens, spawn, volume, wallpaper};
-use kit::window::trim_memory;
+use kit::window::{pointer, trim_memory};
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Color, Event, Rect, Spring, Sprite, Style, Text, View, Win};
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use windows::core::Result;
@@ -14,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const OPEN: u32 = WM_APP + 7;
 pub const ATTACH: u32 = WM_APP + 8;
+const TRAY: u32 = WM_APP + 41;
 
 /// Space around the card for its shadow.
 const MARGIN: f32 = 28.0;
@@ -28,9 +32,10 @@ pub enum Kind {
     Wallpapers,
     Power,
     Screens,
+    Tray,
 }
 
-const KINDS: [Kind; 5] = [Kind::Calendar, Kind::Sound, Kind::Wallpapers, Kind::Power, Kind::Screens];
+const KINDS: [Kind; 6] = [Kind::Calendar, Kind::Sound, Kind::Wallpapers, Kind::Power, Kind::Screens, Kind::Tray];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hot {
@@ -48,8 +53,8 @@ enum Hot {
     Wallpaper(usize),
     Power(usize),
     Screens(usize),
+    Tray(usize),
 }
-
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
@@ -70,7 +75,14 @@ pub fn open_in_the_middle(kind: Kind) {
     open(kind, POINT { x: area.centre().0 as i32, y: area.y as i32 });
 }
 
+/// The icons of programs in the background have changed.
+pub fn follow_tray() {
+    Win { hwnd: HWND(WINDOW.load(Relaxed) as *mut _) }.post(TRAY, 0, 0);
+}
+
 const POWER_ORDER: [usize; 5] = [3, 2, 4, 1, 0];
+/// So many programs fit below each other.
+const COLUMN: usize = 14;
 
 #[derive(Default)]
 pub struct Flyout {
@@ -89,6 +101,8 @@ pub struct Flyout {
     pictures: Vec<(String, Sprite)>,
     /// The row that waits for a second click, or that is in use already.
     confirming: Option<usize>,
+    programs: Vec<(Icon, String)>,
+    anchor: POINT,
 }
 
 impl Flyout {
@@ -98,6 +112,10 @@ impl Flyout {
             Kind::Sound => (320.0, 150.0 + self.channels.len() as f32 * 44.0),
             Kind::Power => (200.0, 16.0 + POWER_ORDER.len() as f32 * 40.0),
             Kind::Screens => (232.0, 16.0 + screens::WAYS.len() as f32 * 40.0),
+            Kind::Tray => {
+                let count = self.programs.len().max(1);
+                (16.0 + count.div_ceil(COLUMN) as f32 * 244.0, 16.0 + count.min(COLUMN) as f32 * 40.0)
+            }
             Kind::Wallpapers => {
                 let columns = self.pictures.len().clamp(1, 5) as f32;
                 let rows = self.pictures.len().div_ceil(5).max(1) as f32;
@@ -114,6 +132,7 @@ impl Flyout {
             Kind::Sound => self.channels = status::mixer().unwrap_or_default(),
             Kind::Wallpapers => self.pictures = wallpaper::thumbnails(),
             Kind::Screens => self.confirming = screens::now(),
+            Kind::Tray => self.programs = programs(),
             _ => {}
         }
         self.open.to = 1.0;
@@ -124,12 +143,17 @@ impl Flyout {
             return self.close(win);
         }
         self.prepare(kind);
-        let (w, h) = self.size();
+        self.anchor = anchor;
+        self.stand(win);
+        win.post(crate::REVEAL, 0, 0);
+    }
+
+    fn stand(&self, win: Win) {
+        let (anchor, (w, h)) = (self.anchor, self.size());
         let (w, h) = (w + MARGIN * 2.0, h + MARGIN * 2.0);
         let (screen, scale) = kit::window::screen_at(anchor, false);
         let x = (anchor.x as f32 / scale - w / 2.0).clamp(screen.x + 10.0 - MARGIN, screen.right() - w - 10.0 + MARGIN);
         win.lay(Rect::new(x, anchor.y as f32 / scale - MARGIN + 4.0, w, h), scale);
-        win.post(crate::REVEAL, 0, 0);
     }
 
     fn close(&mut self, win: Win) {
@@ -169,6 +193,8 @@ impl Flyout {
                 return self.close(win);
             }
             Hot::Slider(_) => {}
+            // It leaves by itself once the program shows something.
+            Hot::Tray(i) => self.click(i, Click::Left),
             Hot::Wallpaper(i) => {
                 spawn(&["--wallpaper", &self.pictures[i].0]);
                 self.close(win);
@@ -208,6 +234,7 @@ impl Flyout {
             Kind::Wallpapers => self.wallpapers(c, card, seen),
             Kind::Power => self.power(c, &mut text, card, seen),
             Kind::Screens => self.screens(c, &mut text, card, seen),
+            Kind::Tray => self.tray(c, &mut text, card, seen),
         });
         self.text = Some(text);
     }
@@ -342,6 +369,31 @@ impl Flyout {
         }
     }
 
+    fn tray(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
+        if self.programs.is_empty() {
+            text.draw(c, "No programs in the background", Style::ui(12.5, 500), card.centre(), Align::Centre, theme::muted().fade(seen));
+        }
+        for (i, (icon, name)) in self.programs.iter().enumerate() {
+            let at = (card.x + 8.0 + (i / COLUMN) as f32 * 244.0, card.y + 8.0 + (i % COLUMN) as f32 * 40.0);
+            let row = Rect::new(at.0, at.1, 244.0, 40.0);
+            if self.over == Some(Hot::Tray(i)) {
+                c.fill(row, 10.0, theme::hover().fade(seen));
+            }
+            let y = row.centre().1;
+            if let Some(picture) = &icon.picture {
+                c.sprite(picture, Rect::around(row.x + 21.0, y, 18.0, 18.0), seen);
+            }
+            text.draw_fit(c, name, Style::ui(13.0, 550), (row.x + 42.0, y - 0.5), row.w - 54.0, theme::ink().fade(seen));
+            self.hot.push((row, Hot::Tray(i)));
+        }
+    }
+
+    fn click(&self, i: usize, click: Click) {
+        if let Some((icon, _)) = self.programs.get(i) {
+            tray::click(icon.line, click, pointer());
+        }
+    }
+
     /// One of several things to choose from, in a colour of its own if it stands out.
     #[allow(clippy::too_many_arguments)]
     fn row(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, i: usize, (glyph, label): (&str, &str), color: Option<Color>, hot: Hot, seen: f32) {
@@ -358,7 +410,7 @@ impl Flyout {
 
     /// The arrow keys walk through what there is to choose.
     fn walk(&mut self, down: bool) {
-        let all: Vec<Hot> = self.hot.iter().map(|(_, hot)| *hot).filter(|hot| matches!(hot, Hot::Power(_) | Hot::Screens(_))).collect();
+        let all: Vec<Hot> = self.hot.iter().map(|(_, hot)| *hot).filter(|hot| matches!(hot, Hot::Power(_) | Hot::Screens(_) | Hot::Tray(_))).collect();
         let now = all.iter().position(|hot| Some(*hot) == self.over);
         self.over = match now {
             _ if all.is_empty() => return,
@@ -386,6 +438,14 @@ impl View for Flyout {
                 trim_memory();
             }
             _ if self.closing => {}
+            Event::User(TRAY, ..) if self.kind == Kind::Tray && win.visible() => {
+                let before = self.programs.len();
+                self.programs = programs();
+                if self.programs.len() != before {
+                    self.stand(win);
+                }
+                win.redraw();
+            }
             Event::Move(x, y) => {
                 if let Some(Hot::Slider(which)) = self.held {
                     if let Some((area, _)) = self.hot.iter().find(|(_, hot)| *hot == Hot::Slider(which)).copied() {
@@ -399,6 +459,16 @@ impl View for Flyout {
             Event::Leave => {
                 self.over = None;
                 win.redraw();
+            }
+            Event::Double(x, y) if self.kind == Kind::Tray => {
+                if let Some((_, Hot::Tray(i))) = self.at(x, y) {
+                    self.click(i, Click::Double);
+                }
+            }
+            Event::Up(Button::Right, x, y) => {
+                if let Some((_, Hot::Tray(i))) = self.at(x, y) {
+                    self.click(i, Click::Right);
+                }
             }
             Event::Down(Button::Left, x, y) | Event::Double(x, y) => {
                 let Some((area, hot)) = self.at(x, y) else { return };
@@ -459,6 +529,12 @@ impl Flyout {
     }
 }
 
+fn programs() -> Vec<(Icon, String)> {
+    let mut all: Vec<(Icon, String)> = tray::icons().into_iter().map(|icon| (tray::name(&icon), icon)).map(|(name, icon)| (icon, name)).collect();
+    all.sort_by_key(|(_, name)| name.to_lowercase());
+    all
+}
+
 fn first_day_of_week() -> u32 {
     let mut value = [0u16; 4];
     unsafe { GetLocaleInfoEx(None, LOCALE_IFIRSTDAYOFWEEK, Some(&mut value)) };
@@ -488,7 +564,7 @@ pub fn shot(kind: usize, hub: Shared, path: &str) -> std::io::Result<()> {
     let mut flyout = Flyout { hub: Some(hub), ..Default::default() };
     flyout.prepare(KINDS[kind.min(KINDS.len() - 1)]);
     flyout.open = Spring::at(1.0);
-    flyout.over = Some([Hot::Later, Hot::Play, Hot::Wallpaper(1), Hot::Power(1), Hot::Screens(0)][kind.min(KINDS.len() - 1)]);
+    flyout.over = Some([Hot::Later, Hot::Play, Hot::Wallpaper(1), Hot::Power(1), Hot::Screens(0), Hot::Tray(1)][kind.min(KINDS.len() - 1)]);
     let (w, h) = flyout.size();
     let mut canvas = Canvas::new((w + MARGIN * 2.0) as i32, (h + MARGIN * 2.0) as i32);
     flyout.draw(&mut canvas);

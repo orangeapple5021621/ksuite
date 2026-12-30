@@ -6,6 +6,7 @@
 
 use crate::bundle::Bundle;
 use kit::fetch;
+use kit::sight::Stage;
 use crate::install::{self, Outcome};
 use crate::machine;
 use crate::notice;
@@ -25,7 +26,6 @@ use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject, CREATE_NO_WINDOW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-use windows::Win32::UI::Shell::*;
 
 pub const RELEASES: &str = "https://github.com/orangeapple5021621/ksuite/releases";
 const NEWS: &str = "update.txt";
@@ -267,8 +267,7 @@ fn held(path: &Path) -> Result<File> {
 
 /// No game, no film in full screen and nothing being presented.
 fn is_calm() -> bool {
-    let state = unsafe { SHQueryUserNotificationState() };
-    state.is_ok_and(|state| [QUNS_NOT_PRESENT, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_QUIET_TIME, QUNS_APP].contains(&state))
+    matches!(kit::sight::stage(), Stage::Free | Stage::Away)
 }
 
 fn is_away() -> bool {

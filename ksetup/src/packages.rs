@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn apps_of_windows_are_found_on_the_disk() {
         assert!(own_folder("Microsoft.LockApp_cw5n1h2txyewy").is_some() && own_folder("Microsoft.WindowsStore_8wekyb3d8bbwe").is_none());
-        let user = crate::ban::own_user().unwrap();
+        let user = kit::program::own_user().unwrap();
         assert!(full_names(&["Microsoft.LockApp", "No.Such.App"], &user)[0].starts_with("Microsoft.LockApp_"));
     }
 

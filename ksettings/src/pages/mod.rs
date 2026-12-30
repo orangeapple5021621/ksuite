@@ -152,6 +152,7 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Open these Settings instead of Windows'", "ms-settings original", Page::Look),
     ("Lock screen like your wallpaper", "sign in login password picture background", Page::Look),
     ("Remove Windows' own Settings", "control panel original consoles restore", Page::Look),
+    ("Leave out Explorer", "own desktop shell file explorer taskbar tray icons sign-in remove", Page::Look),
     ("Retire Windows' own versions", "remove notepad start task manager search original", Page::Look),
     ("Background", "wallpaper desktop picture", Page::Wallpaper),
     ("Background fills the screen by", "wallpaper fit stretch position", Page::Wallpaper),

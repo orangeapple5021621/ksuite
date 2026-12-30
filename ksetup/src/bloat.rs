@@ -374,6 +374,6 @@ mod tests {
             let used = has_files(&data().join("Packages").join(&app.family));
             println!("{} {}{}", if goes(&app.name, || used, games) { "goes " } else { "stays" }, app.family, if used { ", used" } else { "" });
         }
-        machine(&crate::ban::own_user().unwrap()).iter().chain(&stand_ins(&kit::settings::folder())).for_each(|change| println!("{change:?}"));
+        machine(&kit::program::own_user().unwrap()).iter().chain(&stand_ins(&kit::settings::folder())).for_each(|change| println!("{change:?}"));
     }
 }
