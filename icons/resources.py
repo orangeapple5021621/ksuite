@@ -189,6 +189,7 @@ def save(name, resources):
 write('kshell', 'Bar and Start menu', [glyph(0xE8A9, n) for n in SIZES])
 write('ktask', 'Task Manager', [glyph(0xEEA1, n) for n in SIZES])
 write('knote', 'Notepad', [note(n) for n in SIZES])
+write('kcalc', 'Calculator', [glyph(0xE8EF, n) for n in SIZES])
 write('kterm', 'Terminal', [terminal(n) for n in SIZES])
 write('kcord', 'Kcord', [chat(n) for n in SIZES])
 write('kpaint', 'Paint', [paint(n) for n in SIZES])

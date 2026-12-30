@@ -15,9 +15,10 @@ const HISTORY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMR
 const ORDER: &str = "MRUList";
 const END: &str = "\\1";
 /// What people have always typed here, and our program for it.
-const KNOWN: [(&str, &str); 8] = [
+const KNOWN: [(&str, &str); 9] = [
     ("explorer", "kfiles.exe"), ("mspaint", "kpaint.exe"), ("pbrush", "kpaint.exe"), ("notepad", "knote.exe"),
     ("snippingtool", "ksnip.exe"), ("taskmgr", "ktask.exe"), ("wt", "kterm.exe"), ("write", "knote.exe"),
+    ("calc", "kcalc.exe"),
 ];
 const MOST: usize = 26;
 const ROWS: usize = 5;

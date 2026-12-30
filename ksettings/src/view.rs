@@ -22,6 +22,9 @@ const SIDE: f32 = 208.0;
 const HEADER: f32 = 58.0;
 const EDGE: f32 = 24.0;
 const ROW: f32 = 50.0;
+/// What every further line of a note adds to its row, and how many there may be.
+const LINE: f32 = 16.0;
+const LINES: usize = 6;
 const TITLE: f32 = 34.0;
 const GAP: f32 = 16.0;
 /// The height of an entry in the sidebar, if there is room for it.
@@ -30,11 +33,14 @@ const ITEMS_TOP: f32 = 66.0;
 const CHOICE: f32 = 32.0;
 const SLIDER: f32 = 190.0;
 const FIELD: f32 = 250.0;
+/// Where the words of a row begin.
+const LEFT: f32 = 50.0;
 const SURE: &str = "Sure?";
 
 const STRONG: Style = Style::ui(13.5, 600);
 const PLAIN: Style = Style::ui(13.0, 400);
 const SMALL: Style = Style::ui(11.5, 400);
+const LABEL: Style = Style::ui(12.0, 600);
 
 /// A row by its group and its place in it.
 type At = (usize, usize);
@@ -71,11 +77,12 @@ impl Menu {
 }
 
 /// The room a group takes up. It changes smoothly when rows come and go, and what is below follows.
-#[derive(Clone, Copy)]
 struct Room {
     /// What is left of groups above that are gone.
     lead: Spring,
     height: Spring,
+    /// The note of each row, broken to the room beside its control.
+    notes: Vec<Vec<String>>,
 }
 
 /// The page that was there before, while it makes way.
@@ -137,6 +144,8 @@ pub struct View {
     /// What the button is held on, and how much it gives.
     held: Option<Hot>,
     give: Spring,
+    /// The button went down here and not in a window that has closed since.
+    pressed_here: bool,
     /// The row whose words are being typed.
     typing: Option<(At, Input)>,
     /// The slider that is being dragged.
@@ -180,6 +189,7 @@ impl View {
             glows: Vec::new(),
             held: None,
             give: Spring::default(),
+            pressed_here: false,
             typing: None,
             drag: None,
             asking: None,
@@ -267,17 +277,18 @@ impl View {
         }
         let mut next = 0;
         for group in &self.groups {
-            let height = Spring::at(height_of(group));
+            let notes = notes_of(&mut self.text, group, self.size.0);
+            let height = Spring::at(height_of(group, &notes));
             let found = old[next.min(old.len())..].iter().position(|was| was.title == group.title).map(|at| at + next);
             self.rooms.push(match found {
                 Some(at) => {
                     let gone: f32 = rooms[next..at].iter().map(|room| room.lead.x + room.height.x).sum();
                     next = at + 1;
                     let (lead, now) = (rooms[at].lead, rooms[at].height);
-                    Room { lead: Spring { x: lead.x + gone, to: 0.0, ..lead }, height: Spring { to: height.to, ..now } }
+                    Room { lead: Spring { x: lead.x + gone, to: 0.0, ..lead }, height: Spring { to: height.to, ..now }, notes }
                 }
-                None if old.is_empty() => Room { lead: Spring::default(), height },
-                None => Room { lead: Spring::default(), height: Spring { x: 0.0, ..height } },
+                None if old.is_empty() => Room { lead: Spring::default(), height, notes },
+                None => Room { lead: Spring::default(), height: Spring { x: 0.0, ..height }, notes },
             });
         }
     }
@@ -446,7 +457,12 @@ impl View {
             }
             VK_ESCAPE if self.page.above().is_some() => self.go_up(),
             VK_ESCAPE => self.quit(),
-            VK_RETURN if !self.find.is_empty() && !self.groups.is_empty() => self.click(win, Hot::Row((0, 0))),
+            VK_RETURN if !self.find.is_empty() => {
+                let first = places(&self.groups).next();
+                if let Some(first) = first {
+                    self.click(win, Hot::Row(first));
+                }
+            }
             VK_TAB => {
                 let step = if kit::window::key_down(VK_SHIFT) { PAGES.len() - 1 } else { 1 };
                 self.go(PAGES[(index(self.page) + step) % PAGES.len()].0);
@@ -472,8 +488,12 @@ impl View {
         for ((g, group), room) in self.groups.iter().enumerate().zip(&self.rooms) {
             y += room.lead.x.max(0.0);
             let block = Rect::new(x, y, w, room.height.x.max(0.0));
-            let top = y + title_of(group);
-            rows.extend((0..group.rows.len()).map(|r| ((g, r), Rect::new(x, top + r as f32 * ROW, w, ROW))));
+            let mut top = y + title_of(group);
+            rows.extend(room.notes.iter().enumerate().map(|(r, note)| {
+                let row = Rect::new(x, top, w, row_height(note));
+                top = row.bottom();
+                ((g, r), row)
+            }));
             blocks.push(block);
             y = block.bottom();
         }
@@ -495,8 +515,55 @@ fn title_of(group: &Group) -> f32 {
     if group.title.is_empty() { 0.0 } else { TITLE }
 }
 
-fn height_of(group: &Group) -> f32 {
-    title_of(group) + group.rows.len() as f32 * ROW + GAP
+fn height_of(group: &Group, notes: &[Vec<String>]) -> f32 {
+    title_of(group) + notes.iter().map(|note| row_height(note)).sum::<f32>() + GAP
+}
+
+fn row_height(note: &[String]) -> f32 {
+    ROW + note.len().saturating_sub(1) as f32 * LINE
+}
+
+fn notes_of(text: &mut Text, group: &Group, window: f32) -> Vec<Vec<String>> {
+    group.rows.iter().map(|row| lines_of(text, row, window - SIDE - EDGE * 2.0)).collect()
+}
+
+/// The note of a row of width `w` in as many lines as it needs next to the control.
+fn lines_of(text: &mut Text, row: &Row, w: f32) -> Vec<String> {
+    if row.note.is_empty() {
+        return Vec::new();
+    }
+    let room = (w - LEFT - beside(text, &row.control, w) - 16.0).max(40.0);
+    if text.width(&row.note, SMALL) <= room {
+        return vec![row.note.clone()];
+    }
+    let starts: Vec<usize> = text.rows(&row.note, SMALL, room).into_iter().map(|start| start as usize).collect();
+    let ends = starts.iter().skip(1).copied().chain([row.note.len()]);
+    let mut lines: Vec<String> = starts.iter().zip(ends).map(|(from, to)| row.note[*from..to].trim_end().to_string()).collect();
+    if lines.len() > LINES {
+        lines.truncate(LINES - 1);
+        lines.push(text.fit(&row.note[starts[LINES - 1]..], SMALL, room));
+    }
+    lines
+}
+
+/// How much of the right end of a row its control takes at rest.
+fn beside(text: &mut Text, control: &Control, w: f32) -> f32 {
+    let mut wide = |words: &str, most: f32| text.width(words, PLAIN).min(w * most);
+    18.0 + match control {
+        Control::Value(value) => wide(value, 0.6),
+        Control::Switch(_) => 38.0,
+        Control::Level(..) => SLIDER + 48.0,
+        Control::Pick { options, .. } if is_short(options) => {
+            (options.iter().map(|option| wide(option, 1.0)).fold(0.0, f32::max) + 26.0) * options.len() as f32 + 4.0
+        }
+        Control::Pick { options, chosen } => 18.0 + options.get(*chosen).map_or(0.0, |option| wide(option, 0.55)),
+        Control::Colours { options, .. } => options.len() as f32 * 28.0,
+        // As wide as it is while somebody types in it.
+        Control::Field { .. } => FIELD,
+        Control::Meter(_, value) => 164.0 + wide(value, 1.0),
+        Control::Button(label) | Control::Careful(label) => text.width(label, LABEL) + 28.0,
+        Control::Link | Control::Fold(_) => 12.0,
+    }
 }
 
 fn index(page: Page) -> usize {
@@ -601,19 +668,23 @@ impl kit::View for View {
             Event::Leave => (self.over, self.held) = (None, None),
             Event::Down(Button::Left, x, y) => {
                 self.held = self.at(x, y);
+                self.pressed_here = true;
                 self.give.to = 1.0;
                 let Some(Hot::Slider(at)) = self.held else { return win.redraw() };
                 self.drag = Some(at);
                 win.capture(true);
                 self.slide(x);
             }
+            Event::Up(Button::Left, ..) if !std::mem::take(&mut self.pressed_here) => return,
             Event::Up(Button::Left, x, y) => {
                 win.capture(false);
                 self.give.to = 0.0;
                 if self.drag.take().is_some() {
                     worker::load(self.page);
                 } else if let Some(hot) = self.at(x, y) {
-                    self.click(win, hot);
+                    if self.held == Some(hot) {
+                        self.click(win, hot);
+                    }
                 } else {
                     self.asking = None;
                     let menu = self.menu.take();
@@ -656,8 +727,14 @@ impl kit::View for View {
 
 impl View {
     fn draw(&mut self, c: &mut Canvas, dt: f32) -> bool {
-        self.size = (c.w as f32, c.h as f32);
-        let (w, h) = self.size;
+        let (w, h) = (c.w as f32, c.h as f32);
+        if w != self.size.0 {
+            for (group, room) in self.groups.iter().zip(&mut self.rooms) {
+                room.notes = notes_of(&mut self.text, group, w);
+                room.height = Spring::at(height_of(group, &room.notes));
+            }
+        }
+        self.size = (w, h);
         let area = Rect::new(SIDE, HEADER, w - SIDE, h - HEADER);
         if let Some((down, title)) = self.turning.take() {
             self.leaving = Some(Leaving { picture: c.cut(area), title, down, way: Spring::default(), patience: 0.3 });
@@ -857,12 +934,12 @@ impl View {
         let last = self.groups[at.0].rows.len() - 1;
         let row = self.groups[at.0].rows[at.1].clone();
         if at.1 < last {
-            c.fill(Rect::new(r.x + 50.0, r.bottom() - 1.0, r.w - 51.0, 1.0), 0.0, theme::line().fade(0.7));
+            c.fill(Rect::new(r.x + LEFT, r.bottom() - 1.0, r.w - LEFT - 1.0, 1.0), 0.0, theme::line().fade(0.7));
         }
         let y = r.centre().1;
 
         let opens = match &row.control {
-            Control::Switch(_) | Control::Button(_) | Control::Link => true,
+            Control::Switch(_) | Control::Button(_) | Control::Link | Control::Fold(_) => true,
             Control::Field { .. } => self.typing.as_ref().is_none_or(|(place, _)| *place != at),
             Control::Pick { options, .. } => !is_short(options),
             _ => false,
@@ -885,13 +962,17 @@ impl View {
             Icon::Coming => {}
             Icon::Missing => _ = self.text.draw(c, row.glyph, Style::icon(16.0), spot.centre(), Align::Centre, theme::ink()),
         }
-        let left = r.x + 50.0;
+        let left = r.x + LEFT;
         let right = self.control(c, at, &row.control, r);
         let room = (right - left - 16.0).max(40.0);
-        let lifted = if row.note.is_empty() { -0.5 } else { -9.0 };
-        self.text.draw_fit(c, &row.title, PLAIN, (left, y + lifted), room, theme::ink());
-        if !row.note.is_empty() {
-            self.text.draw_fit(c, &row.note, SMALL, (left, y + 8.5), room, theme::muted());
+        if row.note.is_empty() {
+            self.text.draw_fit(c, &row.title, PLAIN, (left, y - 0.5), room, theme::ink());
+            return;
+        }
+        let first = r.y + ROW / 2.0;
+        self.text.draw_fit(c, &row.title, PLAIN, (left, first - 9.0), room, theme::ink());
+        for (i, line) in self.rooms[at.0].notes[at.1].iter().enumerate() {
+            self.text.draw_fit(c, line, SMALL, (left, first + 8.5 + i as f32 * LINE), room, theme::muted());
         }
     }
 
@@ -989,7 +1070,7 @@ impl View {
                 track.x - 14.0 - self.text.draw(c, value, PLAIN, (track.x - 14.0, y - 0.5), Align::Right, theme::muted())
             }
             Control::Button(label) | Control::Careful(label) => {
-                let style = Style::ui(12.0, 600);
+                let style = LABEL;
                 let asks = self.asked.filter(|(place, _)| *place == at).map_or(0.0, |(_, asks)| asks.x.clamp(0.0, 1.0));
                 let wide = mixed(self.text.width(label, style), self.text.width(SURE, style), asks) + 28.0;
                 let hot = if matches!(control, Control::Careful(_)) { Hot::Part(at, 0) } else { Hot::Row(at) };
@@ -1043,7 +1124,7 @@ impl View {
         let moving = menu.open.step(dt, if is_open { 0.24 } else { 0.16 }, if is_open { 0.84 } else { 1.0 }) | menu.scroll.step(dt, 0.2, 1.0);
 
         let wide = (widest + 62.0).clamp(150.0, 420.0);
-        let y = row.y - self.scroll.x() + ROW - 6.0;
+        let y = row.bottom() - self.scroll.x() - 6.0;
         let above = y + tall > self.size.1 - 10.0;
         let y = if above { (row.y - self.scroll.x() - tall + 6.0).max(10.0) } else { y };
         // It unfolds from the row it belongs to, also upwards.
@@ -1157,12 +1238,14 @@ mod tests {
             Row::pick("", "Few", options(2), 0, |_| {}),
             Row::pick("", "Many", options(20), 4, |_| {}),
             Row::level("", "Level", 0.5, crate::rows::percent, |_| {}),
+            Row::fold("", "Fold", false, || {}),
         ]);
         let row = |i: usize| HEADER + 2.0 + TITLE + ROW * (i as f32 + 0.5);
         let right = WIDTH as f32 - EDGE - 30.0;
         assert_eq!(view.at(right, row(0)), Some(Hot::Row((0, 0))));
         assert_eq!(view.at(right, row(1)), Some(Hot::Part((0, 1), 1)));
         assert_eq!(view.at(right, row(2)), Some(Hot::Row((0, 2))));
+        assert_eq!(view.at(right, row(4)), Some(Hot::Row((0, 4))));
         let track = view.track((0, 3));
         assert_eq!(view.at(track.centre().0, row(3)), Some(Hot::Slider((0, 3))));
 
@@ -1276,6 +1359,56 @@ mod tests {
         let more = (0..3).map(|i| Row::value("\u{E701}", format!("A network {i}"), "Near")).collect();
         view.show(vec![Group::new("Test", vec![Row::switch("\u{E706}", "A switch", true, |_| {})]), Group::new("New", more), Group::new("Below", vec![Row::value("\u{E706}", "It moves", "Down")])]);
         take(&mut view, "change", 8);
+    }
+
+    #[test]
+    fn only_a_whole_click_counts() {
+        let (mut view, _) = view(vec![Row::switch("", "One", false, |_| {}), Row::switch("", "Two", false, |_| {})]);
+        let nowhere = Win { hwnd: Default::default() };
+        let is_on = |view: &View, r: usize| matches!(view.row((0, r)).control, Control::Switch(true));
+        let (one, two) = (view.layout().1[0].1.centre(), view.layout().1[1].1.centre());
+        view.event(nowhere, Event::Up(Button::Left, one.0, one.1));
+        assert!(!is_on(&view, 0), "it began in another window");
+        view.event(nowhere, Event::Down(Button::Left, one.0, one.1));
+        view.event(nowhere, Event::Up(Button::Left, two.0, two.1));
+        assert!(!is_on(&view, 0) && !is_on(&view, 1), "it ended somewhere else");
+        view.event(nowhere, Event::Down(Button::Left, two.0, two.1));
+        view.event(nowhere, Event::Up(Button::Left, two.0, two.1));
+        assert!(is_on(&view, 1));
+    }
+
+    #[test]
+    fn enter_does_nothing_where_nothing_was_found() {
+        let (mut view, _) = view(vec![Row::value("", "Row", "")]);
+        let nowhere = Win { hwnd: Default::default() };
+        view.find = Input::new("no setting is called like this", 0);
+        view.search();
+        assert!(places(&view.groups).next().is_none());
+        view.key(nowhere, VK_RETURN.0);
+    }
+
+    #[test]
+    fn a_long_note_gets_the_lines_it_needs() {
+        let long = "Nobody should miss the end of this. ".repeat(5);
+        let endless = "And on it goes. ".repeat(200);
+        let (mut view, mut canvas) = view(vec![
+            Row::button("", "Short", "Press", || {}).note("One line"),
+            Row::button("", "Long", "Press", || {}).note(long.clone()),
+            Row::value("", "Endless", "").note(endless),
+            Row::switch("", "Last", false, |_| {}),
+        ]);
+        view.draw(&mut canvas, 0.0);
+        let notes = view.rooms[0].notes.clone();
+        assert_eq!(notes[0], ["One line"]);
+        assert!(notes[1].len() > 1 && notes[1].join(" ") == long.trim_end());
+        assert_eq!(notes[2].len(), LINES);
+        assert!(notes[3].is_empty());
+        let rows = view.layout().1;
+        for pair in rows.windows(2) {
+            assert_eq!(pair[0].1.bottom(), pair[1].1.y);
+        }
+        let last = rows[3].1;
+        assert_eq!(view.at(last.right() - 30.0, last.centre().1), Some(Hot::Row((0, 3))));
     }
 
     #[test]

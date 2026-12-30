@@ -1,13 +1,13 @@
 //! Reads pages and carries out changes on a thread of its own, so the window never waits for Windows.
 
-use crate::pages::Page;
+use crate::pages::{tools, Page};
 use crate::rows::{Act, Change, Group};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP, WM_CLOSE};
 
 /// A page was read and waits in `take`.
 pub const LOADED: u32 = WM_APP + 1;
@@ -45,6 +45,10 @@ pub fn go(page: Page) {
     let _ = unsafe { PostMessageW(Some(window()), GO, WPARAM(page as usize), LPARAM(0)) };
 }
 
+pub fn close() {
+    let _ = unsafe { PostMessageW(Some(window()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+}
+
 pub fn prepare() {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
 }
@@ -76,8 +80,15 @@ fn work(jobs: Receiver<Job>, mut show: impl FnMut(Page, Vec<Group>)) {
         for i in 0..waiting.len() {
             match (&waiting[i], waiting.get(i + 1)) {
                 (Job::Change(act, Change::Level(_)), Some(Job::Change(next, Change::Level(_)))) if Arc::ptr_eq(act, next) => {}
-                (Job::Change(act, change), _) => act(change.clone()),
-                (Job::Load(page), _) => wanted = Some(*page),
+                (Job::Change(act, change), _) => {
+                    tools::complain("");
+                    act(change.clone());
+                }
+                (Job::Load(page), _) => {
+                    if wanted.replace(*page) != Some(*page) {
+                        tools::complain("");
+                    }
+                }
             }
         }
         if let Some(page) = wanted.filter(|_| waiting.iter().any(|job| matches!(job, Job::Load(_)))) {

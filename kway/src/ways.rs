@@ -18,20 +18,24 @@ const PAGES: &[(&str, &[&str])] = &[
     ("adapters", &["ncpa.cpl"]),
     ("apps", &["appwiz.cpl", "computerdefaults.exe"]),
     ("certificates", &["certmgr.msc", "certlm.msc"]),
+    ("backups", &["filehistory.exe", "sdclt.exe"]),
     ("controllers", &["joy.cpl"]),
     ("devices", &["bthprops.cpl", "irprops.cpl", "printmanagement.msc", "devicepairingwizard.exe"]),
     ("disks", &["diskmgmt.msc", "dfrgui.exe"]),
     ("display", &["desk.cpl", "colorcpl.exe", "dpiscaling.exe"]),
     ("drivers", &["devmgmt.msc", "hdwwiz.cpl", "hdwwiz.exe"]),
     ("effects", &["systempropertiesperformance.exe"]),
+    ("encryption", &["tpm.msc", "bitlockerwizard.exe", "bitlockerwizardelev.exe"]),
     ("events", &["eventvwr.exe", "eventvwr.msc"]),
     ("features", &["optionalfeatures.exe"]),
     ("mouse", &["main.cpl"]),
     ("network", &["inetcpl.cpl"]),
     ("people", &["lusrmgr.msc", "netplwiz.exe"]),
     ("power", &["powercfg.cpl"]),
+    ("repairs", &["msdt.exe", "mdsched.exe"]),
     ("secrets", &["credwiz.exe"]),
     ("services", &["services.msc"]),
+    ("shares", &["fsmgmt.msc", "shrpubw.exe"]),
     ("sound", &["sndvol.exe"]),
     ("sounds", &["mmsys.cpl"]),
     ("storage", &["cleanmgr.exe"]),
@@ -42,7 +46,7 @@ const PAGES: &[(&str, &[&str])] = &[
 ];
 
 /// Those that need more than a page.
-const OTHERS: [&str; 6] = ["control.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe"];
+const OTHERS: [&str; 7] = ["calc.exe", "control.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe"];
 
 /// Every file of Windows whose work is done by ours.
 pub fn files() -> impl Iterator<Item = &'static str> {
@@ -57,21 +61,27 @@ const PANELS: &[(&str, &[&str])] = &[
     ("adapters", &["netconnections"]),
     ("apps", &["programsandfeatures", "defaultprograms"]),
     ("controllers", &["gamecontrollers"]),
-    ("devices", &["devicesandprinters", "printers", "scannersandcameras", "bluetoothdevices", "autoplay"]),
-    ("disks", &["storagespaces", "bitlockerdriveencryption"]),
+    ("devices", &["devicesandprinters", "printers", "scannersandcameras", "bluetoothdevices"]),
+    ("backups", &["filehistory", "backupandrestorecenter", "backupandrestore"]),
+    ("disks", &["storagespaces"]),
     ("display", &["display", "colormanagement"]),
     ("drivers", &["devicemanager"]),
+    ("encryption", &["bitlockerdriveencryption"]),
+    ("folders", &["folderoptions", "folders"]),
+    ("indexing", &["indexingoptions"]),
     ("look", &["personalization", "desktop", "color", "fonts"]),
     ("mouse", &["mouse", "keyboard"]),
     ("network", &["networkandsharingcenter", "internetoptions"]),
     ("notifications", &["notificationareaicons"]),
     ("people", &["userpasswords2"]),
+    ("plugged", &["autoplay"]),
     ("power", &["poweroptions"]),
+    ("repairs", &["troubleshooting"]),
     ("secrets", &["credentialmanager"]),
     ("sounds", &["sound"]),
     ("tasks", &["schedtasks"]),
     ("time", &["dateandtime", "date/time", "regionandlanguage", "region", "language", "international"]),
-    ("tools", &["administrativetools", "admintools", "troubleshooting"]),
+    ("tools", &["administrativetools", "admintools"]),
     ("updates", &["windowsupdate"]),
 ];
 
@@ -88,6 +98,7 @@ pub fn lead(program: &str, words: &[String]) -> Way {
         "control.exe" => panel(&first, words.get(1)),
         "taskmgr.exe" | "resmon.exe" | "perfmon.exe" | "perfmon.msc" => Way::Program("ktask.exe", Vec::new()),
         "notepad.exe" => Way::Program("knote.exe", words.into()),
+        "calc.exe" => Way::Program("kcalc.exe", Vec::new()),
         name if TALKATIVE.contains(&name) && first.starts_with(['/', '-']) => Way::Original,
         name => page(PAGES, name),
     }
@@ -135,6 +146,7 @@ mod tests {
         assert_eq!(go("control", &["mmsys.cpl,,1"]), Way::Page("sounds"));
         assert_eq!(go("control", &["/name", "Microsoft.PowerOptions"]), Way::Page("power"));
         assert_eq!(go("control", &["Printers"]), Way::Page("devices"));
+        assert_eq!(go("calc", &[]), Way::Program("kcalc.exe", Vec::new()));
         assert_eq!(go("notepad.exe", &[r"C:\a b.txt"]), Way::Program("knote.exe", vec![r"C:\a b.txt".into()]));
     }
 

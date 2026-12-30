@@ -191,6 +191,7 @@ const EXPLORER: &str = "Microsoft.Windows.Explorer";
 pub const TASK_MANAGER: &str = "{F38BF404-1D43-42F2-9305-67DE0B28FC23}\\Taskmgr.exe";
 
 const TERMINAL: &str = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
+const CALCULATOR: &str = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
 pub const NOTEPAD: &str = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
 
 pub const SNIPPING: &str = "ksnip.exe";
@@ -198,13 +199,14 @@ const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
 
 /// The suite's own programs in the order they are first pinned: name, file, and the id of the program they replace.
 /// Those keep that id, so whatever was pinned before opens the new one.
-const SUITE: [(&str, &str, &str); 13] = [
+const SUITE: [(&str, &str, &str); 14] = [
     ("Files", "kfiles.exe", EXPLORER),
     ("Tangerine", "Tangerine\\Tangerine.exe", ""),
     ("Kcord", "kcord.exe", ""),
     ("Kify", "kmusic.exe", SPOTIFY),
     ("Notepad", "knote.exe", NOTEPAD),
     ("Paint", "kpaint.exe", ""),
+    ("Calculator", "kcalc.exe", CALCULATOR),
     ("Snipping Tool", SNIPPING, SNIPPING_TOOL),
     ("Terminal", "kterm.exe", TERMINAL),
     ("Task Manager", "ktask.exe", TASK_MANAGER),

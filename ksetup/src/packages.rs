@@ -18,6 +18,7 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const NOTEPAD: &str = "Microsoft.WindowsNotepad";
 const TERMINAL: &str = "Microsoft.WindowsTerminal";
 const PAINT: &str = "Microsoft.Paint";
+const CALCULATOR: &str = "Microsoft.WindowsCalculator";
 const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch";
 /// How the terminal is set up, in the folder of its data, and how that is called beside the record.
 const TERMINAL_SETTINGS: (&str, &str) = (r"LocalState\settings.json", "Windows Terminal settings.json");
@@ -31,7 +32,7 @@ pub struct App {
 /// apps.
 pub fn replaced() -> Vec<&'static str> {
     let notepad = (!notepad_has_text()).then_some(NOTEPAD);
-    notepad.into_iter().chain([PAINT, TERMINAL, SNIPPING_TOOL]).collect()
+    notepad.into_iter().chain([PAINT, CALCULATOR, TERMINAL, SNIPPING_TOOL]).collect()
 }
 
 /// What this user has, without what other apps are built on.

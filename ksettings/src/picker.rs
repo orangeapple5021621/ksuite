@@ -15,24 +15,33 @@ pub const FONTS: (PCWSTR, PCWSTR) = (w!("Fonts"), w!("*.ttf;*.otf;*.ttc"));
 
 /// The window of the dialog needs a thread of its own kind, so it gets one.
 pub fn ask((name, pattern): (PCWSTR, PCWSTR)) -> Option<String> {
-    begin(Some([name.0 as usize, pattern.0 as usize]))
+    begin(Some([name.0 as usize, pattern.0 as usize]), None)
+}
+
+/// Any file, beginning in this folder.
+pub fn file_in(folder: &str) -> Option<String> {
+    let (name, pattern) = (w!("Files"), w!("*.*"));
+    begin(Some([name.0 as usize, pattern.0 as usize]), Some(HSTRING::from(folder)))
 }
 
 pub fn folder() -> Option<String> {
-    begin(None)
+    begin(None, None)
 }
 
-fn begin(kind: Option<[usize; 2]>) -> Option<String> {
+fn begin(kind: Option<[usize; 2]>, start: Option<HSTRING>) -> Option<String> {
     std::thread::spawn(move || unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
-        let answer = show(kind.map(|[name, pattern]| COMDLG_FILTERSPEC { pszName: PCWSTR(name as *const u16), pszSpec: PCWSTR(pattern as *const u16) }));
+        let answer = show(kind.map(|[name, pattern]| COMDLG_FILTERSPEC { pszName: PCWSTR(name as *const u16), pszSpec: PCWSTR(pattern as *const u16) }), start);
         CoUninitialize();
         answer.ok()
     }).join().ok()?
 }
 
-unsafe fn show(kind: Option<COMDLG_FILTERSPEC>) -> Result<String> {
+unsafe fn show(kind: Option<COMDLG_FILTERSPEC>, start: Option<HSTRING>) -> Result<String> {
     let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+    if let Some(start) = start {
+        dialog.SetFolder(&SHCreateItemFromParsingName::<_, _, IShellItem>(&start, None)?)?;
+    }
     let wanted = match kind {
         Some(kind) => {
             dialog.SetFileTypes(&[kind])?;

@@ -4,7 +4,8 @@
 use crate::pages::{account, network, notifications, time, tools, updates};
 use kit::registry::MACHINE;
 use windows::core::*;
-use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, HLOCAL, WAIT_OBJECT_0};
+use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
 use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, REG_DWORD, REG_SZ};
 use windows::Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, SetComputerNameExW};
 use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
@@ -65,6 +66,27 @@ pub fn ask(arguments: &[&str]) -> bool {
     }
 }
 
+/// Makes a secret unreadable for everybody but this person, because a command line can be read by every program.
+pub fn seal(secret: &str) -> String {
+    let mut plain = secret.as_bytes().to_vec();
+    let sealed = turned(&mut plain, |from, to| unsafe { CryptProtectData(from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, to) });
+    plain.fill(0);
+    sealed.unwrap_or_default().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn unseal(sealed: &str) -> Option<String> {
+    let mut bytes = (0..sealed.len()).step_by(2).map(|at| u8::from_str_radix(sealed.get(at..at + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(turned(&mut bytes, |from, to| unsafe { CryptUnprotectData(from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, to) })?).ok()
+}
+
+fn turned(bytes: &mut [u8], how: impl Fn(&CRYPT_INTEGER_BLOB, &mut CRYPT_INTEGER_BLOB) -> Result<()>) -> Option<Vec<u8>> {
+    let from = CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_mut_ptr() };
+    let mut to = CRYPT_INTEGER_BLOB::default();
+    how(&from, &mut to).ok()?;
+    let _memory = unsafe { Owned::new(HLOCAL(to.pbData.cast())) };
+    Some(unsafe { std::slice::from_raw_parts(to.pbData, to.cbData as usize) }.to_vec())
+}
+
 /// What the copy with administrator rights does. Returns whether it worked.
 pub fn run(arguments: &[&str]) -> bool {
     match arguments {
@@ -123,6 +145,14 @@ mod tests {
     fn only_listed_changes_are_made() {
         assert!(!run(&["number", "something else", "1"]) && !run(&["number", "long paths", "x"]) && !run(&["format"]) && !run(&[]));
         assert!(!ask(&["number", "a\" --more \"b", "1"]), "nothing can be smuggled in");
+    }
+
+    #[test]
+    fn secrets_only_come_back_whole() {
+        let sealed = seal("correct horse \u{FC}");
+        assert!(!sealed.contains("horse") && sealed.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(unseal(&sealed).as_deref(), Some("correct horse \u{FC}"));
+        assert!(unseal(&sealed[2..]).is_none() && unseal("zz").is_none() && unseal("").is_none());
     }
 
     #[test]

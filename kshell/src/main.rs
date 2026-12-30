@@ -181,7 +181,7 @@ pub fn desktop_is_back() -> u32 {
     *BACK.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
 }
 
-/// A key for sound or music that no program in front wanted. Explorer turns these into deeds otherwise.
+/// A key for sound, music or a program that no program in front wanted. Explorer turns these into deeds otherwise.
 pub fn media_key(command: usize) {
     const STEP: f32 = 0.02;
     match APPCOMMAND_ID(command as u32) {
@@ -191,6 +191,9 @@ pub fn media_key(command: usize) {
         APPCOMMAND_MEDIA_NEXTTRACK => status::media(status::Order::Next),
         APPCOMMAND_MEDIA_PREVIOUSTRACK => status::media(status::Order::Previous),
         APPCOMMAND_MEDIA_PLAY_PAUSE => status::media(status::Order::Toggle),
+        // The key with the calculator on it.
+        APPCOMMAND_LAUNCH_APP2 => _ = kit::sibling("kcalc.exe").map(|program| std::process::Command::new(program).spawn()),
+        APPCOMMAND_LAUNCH_APP1 => spawn(&["--open", "Microsoft.Windows.Explorer", "open"]),
         _ => {}
     }
 }

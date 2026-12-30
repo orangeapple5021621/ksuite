@@ -21,6 +21,7 @@ pub fn rows() -> Vec<Row> {
         follow();
     }
     let status = std::fs::read_to_string(kit::settings::folder().join(r"update\status.txt")).unwrap_or_default();
+    let remover = program.clone();
     vec![
         now(&status, is_busy, comes_by_itself, move |when| {
             // It reads the settings itself, and ends when it is done.
@@ -31,6 +32,13 @@ pub fn rows() -> Vec<Row> {
         Row::switch("\u{E895}", "Keep K Suite up to date", comes_by_itself, |on| kit::settings::change("updates", if on { "yes" } else { "no" }))
             .note("Asks GitHub every few hours, and says nothing about you"),
         Row::link("\u{E8A1}", "What is new", NEWS),
+        Row::button("\u{E74D}", "Remove K Suite", "Uninstall", move || {
+            // It waits until every window of the suite is closed, and this is one of them.
+            if Command::new(&remover).arg("--uninstall").spawn().is_ok() {
+                worker::close();
+            }
+        })
+        .note("Shows what Windows gets back, and asks before it begins"),
     ]
 }
 
@@ -50,10 +58,15 @@ fn now(status: &str, is_busy: bool, comes_by_itself: bool, renew: impl Fn(&'stat
         "waits" => button("Update now", "now").note(format!("Version {version} is there")),
         "open" => button("Update now", "now").note(format!("Close Tangerine, and version {version} can come")),
         "newest" => button("Look again", "look").note("This is the newest version"),
-        "done" if version != OWN => button("Look again", "look").note(format!("Version {version} is installed. Open Settings again to see it")),
+        "done" if parts(version) > parts(OWN) => button("Look again", "look").note(format!("Version {version} is installed. Open Settings again to see it")),
         "failed" => button("Try again", "look").note(version),
         _ => button("Look for updates", "look"),
     }
+}
+
+/// The numbers of a version, which compare as versions do.
+fn parts(version: &str) -> Vec<u32> {
+    version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
 }
 
 fn is_busy() -> bool {
@@ -102,5 +115,7 @@ mod tests {
         assert_eq!(shown("waits|2.0.0", false), ("Update now".into(), "Version 2.0.0 comes by itself while you are away".into()));
         assert_eq!(shown("failed|No line.", false), ("Try again".into(), "No line.".into()));
         assert_eq!(shown(&format!("done|{OWN}"), false), ("Look for updates".into(), String::new()));
+        assert_eq!(shown("done|1.6.0", false).1, "");
+        assert_eq!(shown("done|99.10.0", false).1, "Version 99.10.0 is installed. Open Settings again to see it");
     }
 }

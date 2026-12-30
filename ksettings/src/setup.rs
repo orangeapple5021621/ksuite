@@ -20,7 +20,7 @@ pub fn explorer() -> Option<Row> {
     let is_on = now.to_lowercase().contains("kshell.exe");
     Some(Row::switch("\u{E7F4}", "Leave out Explorer", is_on, move |on| {
         let _ = std::process::Command::new(&program).args(["--desktop", if on { "on" } else { "off" }]).status();
-    }).note("Your own desktop from sign-in on. Store, Calculator and other apps of their kind need Explorer"))
+    }).note("Your own desktop from sign-in on. The Store and other apps of its kind need Explorer"))
 }
 
 pub fn lean() -> Option<Row> {

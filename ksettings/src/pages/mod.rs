@@ -66,6 +66,13 @@ pub enum Page {
     Effects,
     Secrets,
     Certificates,
+    Encryption,
+    Shares,
+    Plugged,
+    Folders,
+    Indexing,
+    Repairs,
+    Backups,
 }
 
 pub const PAGES: [(Page, &str, &str); 19] = [
@@ -91,7 +98,7 @@ pub const PAGES: [(Page, &str, &str); 19] = [
 ];
 
 /// The pages behind "Tools": what they are called and for, and with which others they stand.
-pub const TOOLS: [(Page, &str, &str, &str, &str); 17] = [
+pub const TOOLS: [(Page, &str, &str, &str, &str); 24] = [
     (Page::Drivers, "Devices and drivers", "\u{E950}", "Every part of this PC, and what makes it work", "The PC"),
     (Page::Disks, "Disks", "\u{EDA2}", "Drives, their letters and sizes, checking and formatting", "The PC"),
     (Page::Adapters, "Network adapters and VPN", "\u{E839}", "Cables, Wi-Fi, fixed addresses and VPN connections", "The PC"),
@@ -99,13 +106,20 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 17] = [
     (Page::Controllers, "Game controllers", "\u{E7FC}", "What sticks and buttons say, and whether they shake", "The PC"),
     (Page::Pointers, "Mouse pointers", "\u{E8B0}", "Sets of pointers, single ones, and their size", "The PC"),
     (Page::Plan, "Power plan in detail", "\u{E945}", "Every setting of the plan, also those that Windows hides", "The PC"),
+    (Page::Plugged, "When something is plugged in", "\u{E88E}", "What happens with sticks, cards, discs and phones", "The PC"),
+    (Page::Shares, "Shared folders", "\u{E8F7}", "What other PCs in the network can open", "The PC"),
     (Page::People, "People", "\u{E716}", "Who may use this PC, and what they may do", "The PC"),
+    (Page::Backups, "Backups", "\u{E777}", "Copies of your files on another drive, again and again", "Safety"),
+    (Page::Encryption, "Encryption", "\u{E72E}", "Whether a stolen drive can be read", "Safety"),
     (Page::Secrets, "Saved passwords", "\u{E8D7}", "What Windows and programs sign in with by themselves", "Safety"),
     (Page::Certificates, "Certificates", "\u{EB95}", "Whom this PC believes, and what was added to that", "Safety"),
+    (Page::Repairs, "Repairs", "\u{E90F}", "No internet, no sound, failing updates or a damaged Windows", "Windows"),
     (Page::System, "System", "\u{E770}", "Page file, crashes, permission, remote desktop and points to go back to", "Windows"),
     (Page::Services, "Services", "\u{E912}", "Programs that Windows runs in the background", "Windows"),
     (Page::Tasks, "Scheduled tasks", "\u{E823}", "What starts by itself, and when", "Windows"),
     (Page::Features, "Windows features", "\u{E9F5}", "Parts of Windows to switch on and off", "Windows"),
+    (Page::Folders, "Files and folders", "\u{E8B7}", "Hidden files, endings of names, and what is remembered", "Windows"),
+    (Page::Indexing, "Search index", "\u{E721}", "What Windows reads beforehand to find it faster", "Windows"),
     (Page::Variables, "Variables", "\u{E943}", "Names and folders that every program can read", "Windows"),
     (Page::Effects, "Visual effects", "\u{E771}", "Shadows and movements of Windows and older programs", "Windows"),
     (Page::Events, "Events", "\u{E7BA}", "Errors and warnings that were written down", "Windows"),
@@ -219,6 +233,7 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Keep Windows lean", "optimise debloat telemetry registry tune faster ads", Page::Privacy),
     ("K Suite", "version new update suite", Page::Updates),
     ("Keep K Suite up to date", "automatic updates suite version", Page::Updates),
+    ("Remove K Suite", "uninstall delete suite back to windows", Page::Updates),
     ("Windows Update", "updates patches", Page::Updates),
     ("Pause updates", "stop windows update", Page::Updates),
     ("Drivers too", "windows update drivers", Page::Updates),
@@ -252,6 +267,22 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Power plan in detail", "powercfg.cpl advanced processor usb pci sleep core parking", Page::Plan),
     ("Saved passwords", "credential manager credentials network server sign in", Page::Secrets),
     ("Certificates", "certmgr.msc root trusted authority pfx cer", Page::Certificates),
+    ("Encryption", "bitlocker device encryption encrypt drive recovery key password lock tpm.msc", Page::Encryption),
+    ("A chip that keeps keys", "tpm trusted platform module security processor", Page::Encryption),
+    ("Starts only what is signed", "secure boot uefi bios", Page::Encryption),
+    ("Shared folders", "fsmgmt.msc share network smb file sharing nas lan", Page::Shares),
+    ("When something is plugged in", "autoplay usb stick sd card cd dvd phone camera", Page::Plugged),
+    ("Files and folders", "folder options explorer options hidden files file extensions", Page::Folders),
+    ("Show hidden files", "invisible hidden appdata dot", Page::Folders),
+    ("Show the endings of names", "file extensions ending type exe txt", Page::Folders),
+    ("Search index", "indexing options windows search wsearch", Page::Indexing),
+    ("Repairs", "troubleshoot troubleshooter fix problem broken msdt", Page::Repairs),
+    ("The internet does not work", "no internet network reset dns ip renew offline wifi", Page::Repairs),
+    ("There is no sound", "audio broken silent speakers fix", Page::Repairs),
+    ("Updates fail again and again", "windows update error stuck download", Page::Repairs),
+    ("Windows itself is damaged", "sfc scannow dism restorehealth corrupt system files", Page::Repairs),
+    ("The PC crashes for no reason", "memory diagnostic mdsched ram test blue screen bsod", Page::Repairs),
+    ("Backups", "file history backup copies restore versions old", Page::Backups),
     ("Visual effects", "performance options animations shadows smooth fonts", Page::Effects),
     ("More clocks", "time zone world additional other", Page::Time),
     ("People", "netplwiz users accounts lusrmgr administrator family add remove", Page::People),
@@ -282,7 +313,11 @@ impl Page {
 
     /// Thousandths of a second until its values are old. None where they stay as they are.
     pub fn rests(self) -> Option<u32> {
-        (self == Self::Controllers).then_some(50)
+        match self {
+            Self::Controllers => Some(50),
+            Self::Encryption | Self::Indexing => Some(1500),
+            _ => None,
+        }
     }
 
     /// What it is called, and its sign.

@@ -24,6 +24,7 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `ksettings` | Settings                                                       | about 8 MB     |
 | `ktask`  | Task Manager                                                      | about 8 MB     |
 | `knote`  | Notepad                                                           | about 7 MB     |
+| `kcalc`  | Calculator: standard, scientific, programmer, graphs, units and currencies, dates | about 7 MB |
 | `kpaint` | Paint: layers, 19 tools, 75 effects and adjustments               | about 16 MB    |
 | `kprint` | Print: a preview and everything there is to choose, for pictures and text, on paper or as a PDF | nothing, unless it is in use |
 | `kway` | Stands where screens of Windows stood, such as the Control Panel, and opens the page of Settings for them | nothing |
@@ -99,7 +100,7 @@ open. If the new bar does not come up, the version before is back right away. Th
   An app that has saved something stays;
 - OneDrive, if nobody has signed in to it.
 
-The Store, Photos, Calculator, Camera, Media Player, Quick Assist, parental control, virus protection and the
+The Store, Photos, Camera, Media Player, Quick Assist, parental control, virus protection and the
 apps of the PC's maker stay. An app that is open goes at the next sign-in. What has gone once and is installed again is left
 alone. Apps come back from the Store, and Edge once the switch in Settings > Apps is off: that lets its updater fetch it again,
 and microsoft.com/edge works then too.
@@ -349,7 +350,7 @@ how Discord should be shown, and nothing is sent to Discord before that.
   gone, Windows starts Explorer. If the guardian cannot keep the rest alive, it takes the entry back and starts Explorer itself.
 - `kshell --insert emoji|clips` are the panels for Win+. and Win+V (`kshell/src/insert`). What was copied comes from Windows' own
   history, which leaves out what password managers mark as secret. The names of the emoji are those of the Unicode standard.
-- What does not work without Explorer: apps from the Store that Windows shows in a frame of its own, such as Calculator, the Store
+- What does not work without Explorer: apps from the Store that Windows shows in a frame of its own, such as the Store
   and Windows Security. Their frame needs a right that only programs of Microsoft get. Ordinary programs and newer apps are fine.
 
 ## Licence

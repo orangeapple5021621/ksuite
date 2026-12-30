@@ -1,17 +1,24 @@
 //! What lies under the hood of Windows. Each of these has a page of its own, reached from the page "Tools".
 
 mod adapters;
+mod backups;
 mod certificates;
 mod controllers;
 pub mod devices;
 pub mod disks;
 mod effects;
+mod encryption;
 pub mod events;
 pub mod features;
+mod folders;
+mod indexing;
 pub mod people;
 mod plan;
+mod plugged;
+mod repairs;
 mod secrets;
 pub mod services;
+mod shares;
 pub mod sounds;
 pub mod system;
 pub mod tasks;
@@ -23,7 +30,7 @@ use crate::admin;
 use crate::rows::{Group, Row};
 use std::sync::Mutex;
 
-/// Why the last change did not work, until the page is read again.
+/// Why the last change did not work, until the next one or another page.
 static TROUBLE: Mutex<&str> = Mutex::new("");
 
 pub fn read() -> Vec<Group> {
@@ -41,13 +48,17 @@ pub fn read() -> Vec<Group> {
 /// Has a change made with administrator rights and remembers if it did not work.
 pub fn ask(arguments: &[&str]) {
     if !admin::ask(arguments) {
-        *TROUBLE.lock().unwrap() = "That did not work, or it was not allowed";
+        complain("That did not work, or it was not allowed");
     }
 }
 
-/// Puts what went wrong above a page, once.
+pub fn complain(why: &'static str) {
+    *TROUBLE.lock().unwrap() = why;
+}
+
+/// Puts what went wrong above a page.
 pub fn with_trouble(mut groups: Vec<Group>) -> Vec<Group> {
-    let trouble = std::mem::take(&mut *TROUBLE.lock().unwrap());
+    let trouble = *TROUBLE.lock().unwrap();
     if !trouble.is_empty() {
         groups.insert(0, Group::new("", vec![Row::value("\u{E7BA}", trouble, "")]));
     }
@@ -122,6 +133,10 @@ pub fn run(arguments: &[&str]) -> bool {
         ["remove certificate", from, print] => certificates::remove_for_all(from, print),
         ["add certificate", to, file] => certificates::add_for_all(to, file),
         ["printer", name, place] => super::printers::install(name, place).is_ok(),
+        ["share", how, name, folder] => shares::set(how, name, folder).is_ok(),
+        ["index again"] => indexing::start_again().is_ok(),
+        ["encryption", letter, what, folder, secret] => encryption::set(letter, what, folder, secret).is_ok(),
+        ["repair", what] => repairs::run(what),
         ["look for devices"] => admin::quietly("pnputil.exe", &["/scan-devices"]),
         _ => false,
     }
@@ -146,6 +161,13 @@ pub fn read_one(page: Page) -> Vec<Group> {
         Page::Effects => effects::read(),
         Page::Secrets => secrets::read(),
         Page::Certificates => certificates::read(),
+        Page::Encryption => encryption::read(),
+        Page::Shares => shares::read(),
+        Page::Plugged => plugged::read(),
+        Page::Folders => folders::read(),
+        Page::Indexing => indexing::read(),
+        Page::Repairs => repairs::read(),
+        Page::Backups => backups::read(),
         _ => Vec::new(),
     })
 }

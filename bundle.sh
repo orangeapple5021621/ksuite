@@ -8,9 +8,9 @@ files="$root/dist/files"
 rm -rf "$files"
 mkdir -p "$files"
 
-sh "$root/release.sh" kshell ktask ksettings kfiles knote kterm kcord kmusic kpaint kprint kway ksnip ksound kwall ksetup kdesk kpick kmic kcord-example kcord-template
+sh "$root/release.sh" kshell ktask ksettings kfiles knote kcalc kterm kcord kmusic kpaint kprint kway ksnip ksound kwall ksetup kdesk kpick kmic kcord-example kcord-template
 built="$root/target/ship/release"
-for name in kshell ktask ksettings kfiles knote kterm kcord kmusic kpaint kprint kway ksnip ksound kwall ksetup; do cp "$built/$name.exe" "$files/"; done
+for name in kshell ktask ksettings kfiles knote kcalc kterm kcord kmusic kpaint kprint kway ksnip ksound kwall ksetup; do cp "$built/$name.exe" "$files/"; done
 for name in kdesk kpick kmic kpanel; do cp "$built/$name.dll" "$files/"; done
 cp "$root/kway/kway.msc" "$files/"
 mkdir -p "$files/Kcord plugins"

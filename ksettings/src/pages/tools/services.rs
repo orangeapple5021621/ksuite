@@ -116,6 +116,28 @@ fn about(name: &str) -> Result<String> {
     }
 }
 
+pub fn is_running(name: &str) -> bool {
+    let state = || unsafe {
+        let manager = Owned::new(OpenSCManagerW(None, None, SC_MANAGER_CONNECT)?);
+        let service = Owned::new(OpenServiceW(*manager, &HSTRING::from(name), SERVICE_QUERY_STATUS)?);
+        let mut status = SERVICE_STATUS::default();
+        QueryServiceStatus(*service, &mut status)?;
+        Result::Ok(status.dwCurrentState)
+    };
+    state().is_ok_and(|state| state == SERVICE_RUNNING)
+}
+
+/// Whether Windows may not even start it when it is needed.
+pub fn is_off(name: &str) -> bool {
+    start_of(name) == 3
+}
+
+/// Starts it, also if it runs already. This runs with administrator rights.
+pub fn restart(name: &str) -> bool {
+    set(name, "stop");
+    set(name, "start") || is_running(name)
+}
+
 /// This runs with administrator rights.
 pub fn set(name: &str, what: &str) -> bool {
     !is_needed(name) && unsafe { change(name, what) }.is_ok()
@@ -127,6 +149,14 @@ unsafe fn change(name: &str, what: &str) -> Result<()> {
     let rights = SERVICE_QUERY_STATUS | SERVICE_START | SERVICE_STOP | SERVICE_ENUMERATE_DEPENDENTS;
     match what {
         "start" => StartServiceW(*Owned::new(OpenServiceW(*manager, &name, SERVICE_START)?), None),
+        "on" => {
+            change(name.to_string_lossy().as_ref(), "auto")?;
+            StartServiceW(*Owned::new(OpenServiceW(*manager, &name, SERVICE_START)?), None)
+        }
+        "off" => {
+            change(name.to_string_lossy().as_ref(), "never")?;
+            stop(*manager, *Owned::new(OpenServiceW(*manager, &name, rights)?))
+        }
         "stop" => stop(*manager, *Owned::new(OpenServiceW(*manager, &name, rights)?)),
         "again" => {
             let service = Owned::new(OpenServiceW(*manager, &name, rights)?);

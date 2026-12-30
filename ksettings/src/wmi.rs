@@ -3,7 +3,7 @@
 use windows::core::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
-use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::System::Variant::{VariantGetElementCount, VariantGetStringElem, VARIANT};
 use windows::Win32::System::Wmi::*;
 
 const PATIENCE: i32 = 15_000;
@@ -80,10 +80,19 @@ impl Thing {
         BSTR::try_from(&self.value(name)).map(|text| text.to_string()).unwrap_or_default()
     }
 
-    /// Large numbers come as text.
+    /// A list of texts.
+    pub fn texts(&self, name: &str) -> Vec<String> {
+        let list = self.value(name);
+        (0..unsafe { VariantGetElementCount(&list) }).filter_map(|at| unsafe {
+            let text = VariantGetStringElem(&list, at).ok()?;
+            let words = text.to_string().ok();
+            CoTaskMemFree(Some(text.0.cast()));
+            words
+        }).collect()
+    }
+
     pub fn number(&self, name: &str) -> u64 {
-        let value = self.value(name);
-        u64::try_from(&value).ok().or_else(|| BSTR::try_from(&value).ok()?.to_string().parse().ok()).unwrap_or(0)
+        whole(&self.value(name)).unwrap_or(0)
     }
 
     pub fn is(&self, name: &str) -> bool {
@@ -101,6 +110,13 @@ pub fn large(number: u64) -> VARIANT {
     VARIANT::from(number.to_string().as_str())
 }
 
+/// Large numbers come as text, and those of 32 bits with a sign that they do not mean, such as the codes of errors.
+fn whole(value: &VARIANT) -> Option<u64> {
+    let signed = || i32::try_from(value).ok().map(|number| number as u32 as u64);
+    let text = || BSTR::try_from(value).ok()?.to_string().parse().ok();
+    u64::try_from(value).ok().or_else(signed).or_else(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +127,13 @@ mod tests {
         let system = Directory::open(r"root\cimv2").unwrap().find("SELECT * FROM Win32_OperatingSystem").unwrap();
         assert!(system[0].text("Caption").contains("Windows") && system[0].number("TotalVisibleMemorySize") > 1_000_000 && system[0].is("Primary"));
         assert!(system[0].text("no such thing").is_empty() && system[0].number("no such thing") == 0);
+    }
+
+    #[test]
+    fn an_error_is_never_taken_for_nothing() {
+        assert_eq!(whole(&VARIANT::from(0x8031_0027_u32 as i32)), Some(0x8031_0027));
+        assert_eq!(whole(&VARIANT::from(0i32)), Some(0));
+        assert_eq!(whole(&large(5_000_000_000)), Some(5_000_000_000));
+        assert_eq!(whole(&VARIANT::from("words")), None);
     }
 }
