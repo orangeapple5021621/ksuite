@@ -24,7 +24,11 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments[..] {
-        ["--detach"] => _ = hook::detach(),
+        // The installer asks for this.
+        ["--detach"] => {
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            hook::detach();
+        }
         ["--guard", soundboard] => hush::guard(soundboard.parse().unwrap_or(0)),
         ["--shot", page, path] => view::shot(page, path),
         [page] => run(Page::named(page)),

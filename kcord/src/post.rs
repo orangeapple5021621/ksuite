@@ -14,6 +14,8 @@ pub const NEWS: u32 = WM_APP + 1;
 
 pub enum Told {
     Door(Step),
+    /// What Discord's own app has to say, if it stands in the window.
+    App(crate::page::Said),
     /// Whether Discord can be reached right now.
     Online(bool),
     /// Discord doesn't take the key on the line. Elsewhere it may still be good.
@@ -61,6 +63,10 @@ impl Post {
         if letters.len() == 1 {
             Win { hwnd: HWND(self.window as _) }.post(NEWS, 0, 0);
         }
+    }
+
+    pub fn tell_some(&self, told: Option<Told>) {
+        told.into_iter().for_each(|told| self.tell(told));
     }
 
     pub fn empty(&self) -> Vec<Told> {

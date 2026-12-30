@@ -4,6 +4,10 @@ version.workspace = true
 edition = "2021"
 
 [features]
+# Fetching files from the internet.
+fetch = ["windows/Win32_Networking_WinHttp"]
+# Also from this PC, for rehearsals.
+rehearse = []
 # Playing and hearing, for the few programs that do.
 sound = [
   "windows/Win32_Devices_FunctionDiscovery",

@@ -205,7 +205,7 @@ fn load(program: &str, window: HWND) -> Option<Sprite> {
         return own();
     }
     if program.contains(":\\") {
-        let icon = kit::icon::of_program(program, 256);
+        let icon = kit::icon::of_program(&crate::apps::own_version(program).unwrap_or(program.into()), 256);
         return icon.map(|icon| kit::icon::normalise(&icon, ICON).with_shadow()).or_else(own);
     }
     let library = Library::load();

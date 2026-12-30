@@ -14,12 +14,17 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 pub const SWITCH: &str = "--admin";
 
 /// Numbers in the registry of the PC: what they are called here, their key and their name.
-pub const NUMBERS: [(&str, &str, &str); 5] = [
+pub const NUMBERS: [(&str, &str, &str); 10] = [
     ("gpu scheduling", r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode"),
     ("fast startup", r"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled"),
     ("developer mode", r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock", "AllowDevelopmentWithoutDevLicense"),
     ("long paths", r"SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled"),
     ("no drivers", r"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate", "ExcludeWUDriversInQualityUpdate"),
+    ("no start sound", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI\BootAnimation", "DisableStartupSound"),
+    ("processor share", r"SYSTEM\CurrentControlSet\Control\PriorityControl", "Win32PrioritySeparation"),
+    ("restart after crash", r"SYSTEM\CurrentControlSet\Control\CrashControl", "AutoReboot"),
+    ("crash dump", r"SYSTEM\CurrentControlSet\Control\CrashControl", "CrashDumpEnabled"),
+    ("remote help", r"SYSTEM\CurrentControlSet\Control\Remote Assistance", "fAllowToGetHelp"),
 ];
 
 pub fn number(name: &str) -> Option<u32> {

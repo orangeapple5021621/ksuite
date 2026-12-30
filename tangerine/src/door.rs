@@ -7,7 +7,7 @@ use crate::{home, home_folder, tidy};
 use cef::*;
 use std::io::Write;
 
-const ASKED: &str = "--sign-in=";
+pub const ASKED: &str = "--sign-in=";
 /// A key is longer than this; anything shorter is no key.
 const SHORTEST: usize = 20;
 /// Says so once something can be typed.
@@ -15,22 +15,22 @@ const LOOK: &str = "(() => { const look = setInterval(() => { if (document.query
 const LOOKED: &str = "something can be typed";
 
 /// The window that asked for the page.
-pub fn asked() -> Option<isize> {
-    std::env::args().nth(1)?.strip_prefix(ASKED)?.parse().ok()
+pub fn asked(how: &str) -> Option<isize> {
+    std::env::args().nth(1)?.strip_prefix(how)?.parse().ok()
 }
 
 #[cfg(feature = "rehearse")]
-fn discord() -> String {
+pub fn discord() -> String {
     std::env::var("KCORD_STAGE").map_or("https://discord.com/".into(), |stage| format!("http://{stage}/"))
 }
 
 #[cfg(not(feature = "rehearse"))]
-fn discord() -> String {
+pub fn discord() -> String {
     "https://discord.com/".into()
 }
 
 /// Kcord hears it through a pipe that nobody else holds. Without Kcord there is nothing left to do.
-fn tell(what: &str) {
+pub fn tell(what: &str) {
     let mut out = std::io::stdout();
     if writeln!(out, "{what}").and_then(|()| out.flush()).is_err() {
         quit_message_loop();
@@ -55,6 +55,8 @@ wrap_app! {
     impl App {
         fn on_before_command_line_processing(&self, _process: Option<&CefString>, line: Option<&mut CommandLine>) {
             if let Some(line) = line {
+                #[cfg(not(feature = "rehearse"))]
+                crate::disarm(line);
                 tidy(line);
                 // Until it is there, the page waits outside of what can be seen.
                 line.append_switch(Some(&string("disable-backgrounding-occluded-windows")));

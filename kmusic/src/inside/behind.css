@@ -1,0 +1,17 @@
+/* Something lies behind the panels, so they let it through. */
+#ksuite-back { position: fixed; inset: calc(var(--k-blur) * -2); z-index: -1; overflow: hidden; pointer-events: none; filter: blur(var(--k-blur)) brightness(var(--k-bright)) saturate(var(--k-full)); }
+#ksuite-back > * { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .9s ease; }
+#ksuite-back > .is-there { opacity: 1; }
+#ksuite-back.drifts > * { animation: ksuite-drift 70s ease-in-out infinite alternate; }
+@keyframes ksuite-drift { from { transform: scale(1.08) translate(-2.5%, -2%); } to { transform: scale(1.22) translate(2.5%, 2%) rotate(1.4deg); } }
+html { background: var(--k-ground, #000) !important; }
+/* Everything that is only there to be a ground lets go of its colour. Menus and windows on top keep theirs. */
+body { position: relative; isolation: isolate; background: transparent !important; --k-page: transparent; }
+#Desktop_LeftSidebar_Id, #main-view, #Desktop_PanelContainer_Id, [data-testid="now-playing-bar"], #global-nav-bar { --k-card: transparent; --background-base: transparent !important; }
+#Desktop_LeftSidebar_Id, #main-view, #Desktop_PanelContainer_Id, #global-nav-bar {
+  background: color-mix(in srgb, var(--k-panel, #121212) var(--k-solid), transparent) !important;
+  backdrop-filter: blur(var(--k-frost)) saturate(1.25);
+  border-radius: var(--k-round) !important;
+}
+#global-nav-bar { background: color-mix(in srgb, var(--k-panel, #121212) max(var(--k-solid), 40%), transparent) !important; }
+#main-view [data-testid="topbar"] > :empty { background: color-mix(in srgb, var(--k-panel, #121212) 78%, transparent) !important; backdrop-filter: blur(24px); }

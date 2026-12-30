@@ -45,6 +45,8 @@ pub enum Door {
     Page { line: &'static str, is_there: bool },
     /// The key is there, and Discord is asked for everything else.
     Entering,
+    /// Discord ended the session and doesn't want this program.
+    Refused,
 }
 
 /// What picking an emoji is for.
@@ -225,10 +227,14 @@ pub fn door(b: &mut Brush, door: &Door, w: f32, h: f32) {
         Door::Seen(name) => (format!("Hello {name}"), "Now confirm on your phone."),
         Door::Entering => ("Signing in".into(), "Getting your conversations."),
         Door::Failed(_) => ("That didn't work".into(), ""),
+        Door::Refused => ("Discord ended the session".into(), "It took back the key that Kcord had, most likely because Kcord isn't its own app."),
         _ => ("Sign in with your phone".into(), "Open Discord on your phone, tap your picture, then Scan QR Code."),
     };
     b.middle(&title, Style::ui(24.0, 700), (x, y), theme::ink());
     b.middle(if let Door::Failed(why) = door { why } else { line }, Style::ui(13.5, 400), (x, y + 30.0), theme::muted());
+    if let Door::Refused = door {
+        return refused(b, x, y + 30.0);
+    }
     let card = Rect::around(x, y + 170.0, 224.0, 224.0);
     b.c.shadow(card, 22.0, 24.0, theme::shadow(26));
     b.c.fill(card, 22.0, rgb(0xFFFFFF));
@@ -244,20 +250,44 @@ pub fn door(b: &mut Brush, door: &Door, w: f32, h: f32) {
         _ => waves(b, card.centre()),
     }
     if !matches!(door, Door::Seen(_) | Door::Entering) {
-        let (words, style) = ("Use email and password", Style::ui(13.5, 600));
-        let button = Rect::around(x, card.bottom() + 40.0, b.text.width(words, style) + 36.0, 36.0);
-        let is_over = b.is_over(&Hot::Page);
-        b.c.fill(button, 12.0, if is_over { theme::press() } else { theme::hover() });
-        b.middle(words, style, (button.centre().0, button.centre().1 - 0.5), theme::ink());
-        b.hot.push((button, Hot::Page));
+        let words = [("Use email and password", Hot::Page), ("Use Discord's own app here", Hot::App)];
+        let style = Style::ui(13.5, 600);
+        let wide = words.each_ref().map(|(words, _)| b.text.width(words, style) + 36.0);
+        let mut left = x - (wide[0] + wide[1] + 10.0) / 2.0;
+        for ((words, hot), wide) in words.into_iter().zip(wide) {
+            choice(b, Rect::new(left, card.bottom() + 22.0, wide, 36.0), words, false, hot);
+            left += wide + 10.0;
+        }
     }
     let style = Style::ui(12.5, 400);
-    b.middle("This is not Discord's own app, and Discord doesn't like others.", style, (x, card.bottom() + 88.0), theme::muted());
-    b.middle("Use a second account until you trust it.", style, (x, card.bottom() + 107.0), theme::muted());
+    b.middle("This view is not Discord's own app. Discord may end it at any time, or even close the account.", style, (x, card.bottom() + 88.0), theme::muted());
+    b.middle("Use Discord's own app for an account that matters to you.", style, (x, card.bottom() + 107.0), theme::muted());
+}
+
+/// Two ways to go on after Discord didn't want this program.
+fn refused(b: &mut Brush, x: f32, y: f32) {
+    let style = Style::ui(13.5, 400);
+    b.middle("That doesn't mean your password is wrong. Signing in here again and again can cost you the account.", style, (x, y + 20.0), theme::muted());
+    choice(b, Rect::around(x, y + 86.0, 264.0, 44.0), "Use Discord's own app here", true, Hot::App);
+    b.middle("The same window, and you stay signed in. It needs more memory.", Style::ui(12.5, 400), (x, y + 124.0), theme::muted());
+    choice(b, Rect::around(x, y + 178.0, 264.0, 40.0), "Try Kcord's own view again", false, Hot::Door);
+    b.middle("Only with an account that you can do without.", Style::ui(12.5, 400), (x, y + 214.0), theme::muted());
+}
+
+fn choice(b: &mut Brush, area: Rect, words: &str, is_first: bool, hot: Hot) {
+    let (is_over, (x, y)) = (b.is_over(&hot), area.centre());
+    let (back, ink) = match is_first {
+        true => (theme::accent().fade(if is_over { 0.86 } else { 1.0 }), theme::WHITE),
+        false => (if is_over { theme::press() } else { theme::hover() }, theme::ink()),
+    };
+    let give = b.give(&hot);
+    b.c.fill(Rect::around(x, y, area.w * give, area.h * give), 12.0, back);
+    b.middle(words, Style::ui(13.5, 600), (x, y - 0.5), ink);
+    b.hot.push((area, hot));
 }
 
 /// Three dots that jump while something is on its way.
-fn waves(b: &mut Brush, (x, y): (f32, f32)) {
+pub fn waves(b: &mut Brush, (x, y): (f32, f32)) {
     let turn = (crate::model::now() % 1000) as f32 / 1000.0;
     for i in 0..3 {
         let wave = ((turn - i as f32 * 0.16) * std::f32::consts::TAU).sin().max(0.0);

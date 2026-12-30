@@ -61,7 +61,7 @@ fn mover(arguments: &[&str]) -> Option<Command> {
 
 /// Starts the moving wallpaper. It closes by itself if none is chosen or it already runs.
 pub fn start_moving() {
-    let _ = mover(&[]).map(|mut command| command.spawn());
+    let _ = mover(&["--run"]).map(|mut command| command.spawn());
 }
 
 /// `--thumbnails`: refreshes the thumbnail file.

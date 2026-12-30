@@ -54,7 +54,17 @@ pub fn default_id(microphone: bool) -> Option<String> {
     unsafe { id(&devices().ok()?.GetDefaultAudioEndpoint(flow, eConsole).ok()?).ok() }
 }
 
-unsafe fn id(device: &IMMDevice) -> Result<String> {
+/// The microphone that Windows gives to programs, and the one for calls if that is another.
+pub fn microphones_in_use() -> Vec<String> {
+    let default = |role| unsafe { id(&devices()?.GetDefaultAudioEndpoint(eCapture, role)?) };
+    let mut all: Vec<String> = [eConsole, eCommunications].into_iter().filter_map(|role| default(role).ok()).collect();
+    all.dedup();
+    all
+}
+
+/// # Safety
+/// The device has to be one that Windows gave.
+pub unsafe fn id(device: &IMMDevice) -> Result<String> {
     Ok(owned(device.GetId()?))
 }
 
@@ -156,8 +166,17 @@ pub struct Listener {
 
 impl Listener {
     pub fn open(process: u32) -> Result<Self> {
+        Self::programs(process, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE)
+    }
+
+    /// Hears all other programs at once.
+    pub fn others() -> Result<Self> {
+        Self::programs(std::process::id(), PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)
+    }
+
+    fn programs(process: u32, which: PROCESS_LOOPBACK_MODE) -> Result<Self> {
         unsafe {
-            let stream = Stream::start(activate(process)?, AUDCLNT_STREAMFLAGS_LOOPBACK)?;
+            let stream = Stream::start(activate(process, which)?, AUDCLNT_STREAMFLAGS_LOOPBACK)?;
             let listener = Self { buffer: stream.client.GetService()?, stream };
             listener.stream.client.Start()?;
             Ok(listener)
@@ -165,9 +184,17 @@ impl Listener {
     }
 
     pub fn microphone(id: &str) -> Result<Self> {
+        Self::microphone_for(id, false)
+    }
+
+    /// Windows may clean up the sound of a microphone for a call.
+    pub fn microphone_for(id: &str, is_call: bool) -> Result<Self> {
         unsafe {
-            let device = devices()?.GetDevice(&HSTRING::from(id))?;
-            let stream = Stream::start(device.Activate(CLSCTX_ALL, None)?, 0)?;
+            let client: IAudioClient2 = devices()?.GetDevice(&HSTRING::from(id))?.Activate(CLSCTX_ALL, None)?;
+            if is_call {
+                client.SetClientProperties(&AudioClientProperties { cbSize: size_of::<AudioClientProperties>() as u32, eCategory: AudioCategory_Communications, ..Default::default() })?;
+            }
+            let stream = Stream::start(client.into(), 0)?;
             let listener = Self { buffer: stream.client.GetService()?, stream };
             listener.stream.client.Start()?;
             Ok(listener)
@@ -201,14 +228,14 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
     }
 }
 
-/// Asks Windows for a recording of just one program.
-fn activate(process: u32) -> Result<IAudioClient> {
+/// Asks Windows for a recording of just one program, or of all but that one.
+fn activate(process: u32, which: PROCESS_LOOPBACK_MODE) -> Result<IAudioClient> {
     let mut wanted = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
                 TargetProcessId: process,
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                ProcessLoopbackMode: which,
             },
         },
     };

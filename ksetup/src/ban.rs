@@ -50,6 +50,11 @@ unsafe fn claim(right: PCWSTR) -> Result<()> {
     GetLastError().ok()
 }
 
+/// Lets administrators change what belongs to Windows, without taking it over.
+pub fn claim_backup_rights() -> Result<()> {
+    unsafe { claim(SE_RESTORE_NAME).and_then(|()| claim(SE_BACKUP_NAME)) }
+}
+
 /// The rules of a file, and the memory they live in.
 unsafe fn rules(file: &Path) -> Result<(*mut ACL, Lent)> {
     let (mut rules, mut all) = (std::ptr::null_mut(), PSECURITY_DESCRIPTOR::default());
@@ -80,9 +85,7 @@ pub fn is_set(file: &Path, user: &str) -> bool {
 
 pub fn set(file: &Path, user: &str, on: bool) -> Result<()> {
     unsafe {
-        // Lets administrators change the rules of files that belong to Windows, without taking them over.
-        claim(SE_RESTORE_NAME)?;
-        claim(SE_BACKUP_NAME)?;
+        claim_backup_rights()?;
         let (id, _id) = id_of(user)?;
         let (old, _old) = rules(file)?;
         bans(old, id).iter().rev().for_each(|at| _ = DeleteAce(old, *at));

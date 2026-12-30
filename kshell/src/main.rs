@@ -4,6 +4,8 @@ mod adopt;
 mod apps;
 mod bar;
 mod claims;
+mod clocks;
+mod command;
 mod desk;
 mod dialogs;
 mod explorer;
@@ -16,11 +18,13 @@ mod notices;
 mod overview;
 mod running;
 mod screens;
+mod snips;
 mod start;
 mod status;
 mod switch;
 mod system;
 mod taskbar;
+mod thrift;
 mod tile;
 mod usurp;
 mod volume;
@@ -52,6 +56,8 @@ fn main() {
         ["--adopt", window] => with_shell(|| adopt::adopt(HWND(window.parse::<isize>().unwrap_or(0) as *mut _))),
         ["--fill", window] => with_shell(|| dialogs::fill(HWND(window.parse::<isize>().unwrap_or(0) as *mut _))),
         ["--usurp", window] => usurp::usurp(HWND(window.parse::<isize>().unwrap_or(0) as *mut _)),
+        ["--command"] => with_shell(command::show),
+        ["--shot-command", path] => command::shot(path).unwrap(),
         ["--run", target] => with_shell(|| apps::execute(target, "open")),
         ["--answer", app, words] => with_shell(|| notices::answer(app, words)),
         ["--forget", ref apps @ ..] => with_shell(|| notices::forget(apps)),

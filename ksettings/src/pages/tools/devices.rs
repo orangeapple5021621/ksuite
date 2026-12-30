@@ -118,8 +118,20 @@ fn glyph(class: &str) -> &'static str {
     }
 }
 
+/// Whether somebody has turned off a device whose address begins like this.
+pub fn is_off(address: &str) -> bool {
+    devices().is_ok_and(|all| all.iter().any(|device| device.problem == CM_PROB_DISABLED.0 && device.id.to_ascii_uppercase().starts_with(address)))
+}
+
 fn before_the_end(units: &[u16]) -> String {
     String::from_utf16_lossy(units.split(|unit| *unit == 0).next().unwrap_or_default())
+}
+
+/// 0 if there is none. Windows also has a property for this, but leaves it empty for some that are switched off.
+fn problem_of(node: u32) -> u32 {
+    let (mut status, mut problem) = (CM_DEVNODE_STATUS_FLAGS::default(), CM_PROB::default());
+    let asked = unsafe { CM_Get_DevNode_Status(&mut status, &mut problem, node, 0) };
+    if asked == CR_SUCCESS && status.contains(DN_HAS_PROBLEM) { problem.0 } else { 0 }
 }
 
 fn devices() -> Result<Vec<Device>> {
@@ -141,7 +153,6 @@ fn devices() -> Result<Vec<Device>> {
                 let units: Vec<u16> = raw(key).chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
                 before_the_end(&units)
             };
-            let number = |key: &DEVPROPKEY| raw(key).try_into().map_or(0, u32::from_le_bytes);
             let time = raw(&DEVPKEY_Device_DriverDate).try_into().map_or(0, u64::from_le_bytes);
             let name = [&DEVPKEY_Device_FriendlyName, &DEVPKEY_Device_DeviceDesc].into_iter().map(words).find(|name| !name.is_empty());
             let class = words(&DEVPKEY_Device_Class);
@@ -152,7 +163,7 @@ fn devices() -> Result<Vec<Device>> {
                 name: name.unwrap_or_else(|| "Unknown device".into()),
                 kind: kind.unwrap_or_else(|| if class.is_empty() { "Others".into() } else { class.clone() }),
                 class,
-                problem: number(&DEVPKEY_Device_ProblemCode),
+                problem: problem_of(entry.DevInst),
                 maker: words(&DEVPKEY_Device_Manufacturer),
                 version: words(&DEVPKEY_Device_DriverVersion),
                 date: if time == 0 { String::new() } else { format!("From {}", dates::date(&dates::parts(time), None)) },
@@ -184,6 +195,26 @@ pub fn take_from(folder: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn problems_are_the_ones_that_windows_counts() {
+        let all = devices().unwrap();
+        let mut whole = 0;
+        for device in &all {
+            let mut node = 0;
+            let id = HSTRING::from(device.id.as_str());
+            let (mut status, mut problem) = (CM_DEVNODE_STATUS_FLAGS::default(), CM_PROB::default());
+            unsafe {
+                if CM_Locate_DevNodeW(&mut node, &id, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS && CM_Get_DevNode_Status(&mut status, &mut problem, node, 0) == CR_SUCCESS {
+                    let wanted = if status.contains(DN_HAS_PROBLEM) { problem.0 } else { 0 };
+                    assert_eq!(device.problem, wanted, "{}", device.id);
+                    whole += 1;
+                }
+            }
+        }
+        assert!(whole * 10 > all.len() * 9, "{whole} of {}", all.len());
+        assert!(!is_off(r"ROOT\NOBODY"));
+    }
 
     #[test]
     fn devices_are_found_with_their_drivers() {

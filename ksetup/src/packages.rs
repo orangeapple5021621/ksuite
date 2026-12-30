@@ -18,6 +18,7 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const NOTEPAD: &str = "Microsoft.WindowsNotepad";
 const TERMINAL: &str = "Microsoft.WindowsTerminal";
 const PAINT: &str = "Microsoft.Paint";
+const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch";
 /// How the terminal is set up, in the folder of its data, and how that is called beside the record.
 const TERMINAL_SETTINGS: (&str, &str) = (r"LocalState\settings.json", "Windows Terminal settings.json");
 
@@ -30,7 +31,7 @@ pub struct App {
 /// apps.
 pub fn replaced() -> Vec<&'static str> {
     let notepad = (!notepad_has_text()).then_some(NOTEPAD);
-    notepad.into_iter().chain([PAINT, TERMINAL]).collect()
+    notepad.into_iter().chain([PAINT, TERMINAL, SNIPPING_TOOL]).collect()
 }
 
 /// What this user has, without what other apps are built on.
@@ -148,7 +149,8 @@ fn data_of(family: &str) -> PathBuf {
 /// What describes an app that is part of Windows. Those stay on the disk, whether anyone has them or not.
 fn own_folder(family: &str) -> Option<HSTRING> {
     let windows = PathBuf::from(std::env::var_os("SystemRoot")?);
-    let manifest = windows.join("SystemApps").join(family).join("AppxManifest.xml");
+    let folder = if family.starts_with(crate::screens::SETTINGS) { windows.join("ImmersiveControlPanel") } else { windows.join("SystemApps").join(family) };
+    let manifest = folder.join("AppxManifest.xml");
     manifest.exists().then(|| HSTRING::from(manifest.as_os_str()))
 }
 

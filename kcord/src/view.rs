@@ -1,5 +1,6 @@
 //! The window.
 
+use crate::app::{App, Then as Leaves, Wish as Asks};
 use crate::ask::{Hand, Letter};
 use crate::beside;
 use crate::book::{Book, Deed, Page, Then};
@@ -42,6 +43,8 @@ const WAVES: usize = 1;
 const CALM: usize = 2;
 /// Moves what is in the air behind everything.
 const AIR: usize = 3;
+/// Lets the engine of Discord's app give back what it doesn't need.
+const REST: usize = 4;
 /// How often others are told that something is being written here.
 const TYPING: u64 = 8_000;
 /// New codes for signing in that are asked for without a click.
@@ -88,6 +91,8 @@ pub struct Chat {
     is_selecting: bool,
     maximised: bool,
     is_active: bool,
+    /// Somebody is in a call.
+    is_busy: bool,
     pub size: (i32, i32),
     post: Option<Post>,
     hand: Option<Hand>,
@@ -96,6 +101,8 @@ pub struct Chat {
     /// Nothing once somebody is signed in.
     door: Option<Door>,
     page: Option<page::Page>,
+    /// Discord's own app, if it stands in the window instead of everything else.
+    app: Option<App>,
     knock: Arc<AtomicBool>,
     codes: u32,
     drafts: HashMap<Id, String>,
@@ -146,6 +153,7 @@ impl Chat {
             is_selecting: false,
             maximised: false,
             is_active: true,
+            is_busy: false,
             size: (1240, 760),
             post: None,
             hand: None,
@@ -153,6 +161,7 @@ impl Chat {
             key: None,
             door: Some(Door::Waiting),
             page: None,
+            app: None,
             knock: Default::default(),
             codes: 0,
             drafts: HashMap::new(),
@@ -174,8 +183,51 @@ impl Chat {
         self.stir(win);
         crate::page::clean();
         match Key::load() {
+            _ if native::uses_app() => self.open_app(win),
             Some(key) => self.enter(key),
+            None if native::was_refused() => self.door = Some(Door::Refused),
             None => self.ask_in(win),
+        }
+    }
+
+    /// Discord's own app takes the window.
+    fn open_app(&mut self, win: Win) {
+        self.page = None;
+        self.knock.store(true, Relaxed);
+        self.door = Some(Door::Waiting);
+        native::set_uses_app(true);
+        let Some(post) = self.post.clone() else { return };
+        match &mut self.app {
+            Some(app) => app.load(win, post),
+            None => self.app = Some(App::open(win, post)),
+        }
+        win.timer(WAVES, 33, 0);
+    }
+
+    /// Back to Kcord's own view.
+    fn leave_app(&mut self, win: Win, forgets: bool) {
+        if let Some(app) = self.app.take().filter(|_| forgets) {
+            app.forget();
+        }
+        native::set_uses_app(false);
+        self.codes = 0;
+        if native::was_refused() { self.door = Some(Door::Refused) } else { self.ask_in(win) }
+    }
+
+    fn app_menu(&mut self, win: Win) {
+        match self.app.as_mut().and_then(|app| app.menu(win)) {
+            Some(Asks::Native) => self.leave_app(win, false),
+            Some(Asks::Forget) => self.leave_app(win, true),
+            Some(Asks::Quit) => self.close(),
+            None => {}
+        }
+    }
+
+    fn app_told(&mut self, win: Win, said: page::Said) {
+        match self.app.as_mut().map(|app| app.told(win, said)) {
+            Some(Leaves::Saved(path)) => self.has_saved(win, path),
+            Some(Leaves::Close) => win.post(WM_CLOSE, 0, 0),
+            _ => {}
         }
     }
 
@@ -189,7 +241,7 @@ impl Chat {
         self.knock.store(true, Relaxed);
         self.door = Some(Door::Page { line, is_there: false });
         win.timer(WAVES, 33, 0);
-        self.page = self.post.clone().map(|post| page::Page::open(win, Self::page_area(win), post));
+        self.page = self.post.clone().map(|post| page::Page::open(win, Self::page_area(win), post, page::What::SignIn));
     }
 
     /// Asks for a code to sign in with.
@@ -393,7 +445,7 @@ impl Chat {
 
     /// Lets the air move as long as somebody can see it.
     fn stir(&self, win: Win) {
-        if self.scene.moves() {
+        if self.scene.moves() && self.app.is_none() {
             win.timer(AIR, BEAT, 10);
         }
     }
@@ -668,8 +720,10 @@ impl Chat {
                 self.side.was_online |= on;
             }
             Told::Out { is_key_good } => {
+                native::set_refused(true);
                 self.sign_out(win, is_key_good);
-                self.say(win, if is_key_good { "Discord doesn't let this program stay connected." } else { "Discord ended this sign-in." });
+                self.knock.store(true, Relaxed);
+                self.door = Some(Door::Refused);
             }
             Told::News(news) => self.news(win, news),
             Told::History { channel, before, messages } => {
@@ -736,14 +790,24 @@ impl Chat {
                     pictures.put(want, picture);
                 }
             }
-            Told::Saved(path) => {
-                self.say(win, format!("{} is in your downloads.", path.file_name().unwrap_or_default().to_string_lossy()));
-                self.saved = Some(path);
-            }
+            Told::Saved(path) => self.has_saved(win, path),
+            Told::App(said) => self.app_told(win, said),
         }
     }
 
+    fn has_saved(&mut self, win: Win, path: PathBuf) {
+        self.say(win, format!("{} is in your downloads.", path.file_name().unwrap_or_default().to_string_lossy()));
+        self.saved = Some(path);
+    }
+
     fn step(&mut self, win: Win, step: Step) {
+        if let Some(app) = &mut self.app {
+            return match step {
+                Step::Shown => app.shown(),
+                Step::Failed(_) => app.lost(),
+                _ => {}
+            };
+        }
         self.door = Some(match step {
             Step::Code(code) => Door::Code(code),
             Step::Seen(name) => Door::Seen(name),
@@ -1250,8 +1314,11 @@ impl Chat {
             Hot::Word => self.saved.iter().for_each(|path| native::show_in_files(path)),
             Hot::Door => {
                 self.codes = 0;
+                native::set_refused(false);
                 self.ask_in(win);
             }
+            Hot::App => self.open_app(win),
+            Hot::AppMenu => self.app_menu(win),
             Hot::Page => self.open_page(win, "This page is Discord's own. Kcord never sees your password."),
         }
     }
@@ -1299,6 +1366,11 @@ impl Chat {
         if !win.visible() {
             win.show(SW_SHOWNORMAL);
         }
+        // Before the window is in front, which makes what is waiting old.
+        if let Some(app) = &mut self.app {
+            app.away(false);
+            app.follow_latest();
+        }
         kit::window::switch_to(win.hwnd);
         self.is_active = true;
         if let Some(channel) = self.called.take().filter(|id| self.world.unread_calls(*id) > 0) {
@@ -1314,7 +1386,8 @@ impl Chat {
     /// Stays in the background, or ends.
     fn leave_window(&mut self, win: Win) {
         native::keep_size(self.size);
-        if self.door.is_some() || !native::stays() {
+        let may_stay = self.app.as_ref().map_or(self.door.is_none(), App::may_stay);
+        if !may_stay || !native::stays() {
             return self.close();
         }
         self.is_active = false;
@@ -1329,7 +1402,7 @@ impl Chat {
             live.end();
         }
         self.knock.store(true, Relaxed);
-        self.page = None;
+        (self.page, self.app) = (None, None);
         // The window goes with a movement of its own.
         kit::window::quit();
     }
@@ -1443,6 +1516,13 @@ impl Chat {
         let mut b = Brush { c, text: &mut self.text, pictures: &mut pictures, scene: &self.scene, hot: &mut hot, over: self.under.clone(), held: (self.held.0.clone(), self.held.1.x), dt, moving };
         let (mut wants_older, mut turned) = (false, false);
         b.moving |= self.arrival.step(b.dt, 0.5, 1.0);
+        if let Some(app) = &self.app {
+            b.moving |= self.word.1.step(b.dt, 0.3, 0.85);
+            app.draw(&mut b, (&self.word.0, self.word.1.x), self.maximised, w, h);
+            let moving = b.moving;
+            (self.hot, self.pictures) = (hot, Some(pictures));
+            return moving;
+        }
         if let Some(door) = &self.door {
             cover::door(&mut b, door, w, h);
         } else {
@@ -1594,6 +1674,7 @@ impl Chat {
     fn is_waving(&self) -> bool {
         let is_typing = self.world.talks.get(&self.talk.channel).is_some_and(|talk| talk.typing.iter().any(|(_, until)| *until > now()));
         match &self.door {
+            Some(_) if self.app.is_some() => self.app.as_ref().is_some_and(App::is_coming),
             Some(door) => matches!(door, Door::Waiting | Door::Entering | Door::Page { is_there: false, .. }),
             None => is_typing,
         }
@@ -1636,6 +1717,10 @@ impl kit::View for Chat {
                     self.told(win, told);
                 }
                 self.tell_plugins();
+                let is_busy = self.phone.is_calling() || self.app.as_ref().is_some_and(App::is_calling);
+                if is_busy != std::mem::replace(&mut self.is_busy, is_busy) {
+                    native::mark_busy(win, is_busy);
+                }
                 if !is_seen {
                     return;
                 }
@@ -1644,6 +1729,7 @@ impl kit::View for Chat {
                 }
             }
             Event::User(START, ..) => self.begin(win),
+            Event::User(END, ..) => return self.close(),
             Event::User(WM_COPYDATA, _, l) => match kit::window::handed(l) {
                 Some(files) => self.wake(win, &files),
                 None => return,
@@ -1746,6 +1832,11 @@ impl kit::View for Chat {
             }
             Event::Active(on) => {
                 self.is_active = on;
+                if let Some(app) = self.app.as_mut().filter(|_| on) {
+                    app.away(false);
+                    app.forget_latest();
+                    app.focus();
+                }
                 if on {
                     native::clear_notices();
                     self.stir(win);
@@ -1756,6 +1847,9 @@ impl kit::View for Chat {
                 if let (Some(page), Some(post)) = (&self.page, &self.post) {
                     page.look(post);
                 }
+                if let (Some(app), Some(post)) = (&self.app, &self.post) {
+                    app.look(post);
+                }
                 if !self.is_waving() {
                     win.stop_timer(WAVES);
                 }
@@ -1764,9 +1858,13 @@ impl kit::View for Chat {
                 }
             }
             Event::Timer(AIR) => {
-                if !self.scene.moves() || !self.is_active || win.minimised() || !win.visible() {
+                if !self.scene.moves() || self.app.is_some() || !self.is_active || win.minimised() || !win.visible() {
                     return win.stop_timer(AIR);
                 }
+            }
+            Event::Timer(REST) => {
+                win.stop_timer(REST);
+                return self.app.iter().for_each(App::rest);
             }
             Event::Timer(CALM) => {
                 win.stop_timer(CALM);
@@ -1779,12 +1877,22 @@ impl kit::View for Chat {
                 }
             }
             Event::Resized => {
-                if !win.maximised() && !win.minimised() {
+                let is_minimised = win.minimised();
+                if !win.maximised() && !is_minimised && !self.app.as_ref().is_some_and(App::is_full) {
                     self.size = win.outer_size();
+                }
+                if let Some(app) = self.app.as_mut().filter(|_| !is_minimised) {
+                    app.away(false);
+                    app.lay(win);
                 }
                 self.page.iter().for_each(|page| page.lay(Self::page_area(win)));
             }
             Event::Shown(false) => {
+                if let Some(app) = &mut self.app {
+                    app.away(true);
+                    // The engine tidies up by itself first.
+                    win.timer(REST, 20_000, 2000);
+                }
                 if let Some(pictures) = &mut self.pictures {
                     pictures.forget();
                 }
@@ -1822,10 +1930,16 @@ impl kit::View for Chat {
     fn least(&self) -> (i32, i32) {
         (720, 460)
     }
+
+    fn rows(&self) -> i32 {
+        if self.app.as_ref().is_some_and(App::covers) { TOP as i32 } else { i32::MAX }
+    }
 }
 
 /// Tells the window that it can begin.
 pub const START: u32 = WM_APP + 2;
+/// `--quit`: ends the program, whatever is open.
+pub const END: u32 = WM_APP + 3;
 
 /// `--shot LAYOUT W H OUT`: draws the window with people who don't exist into a picture.
 pub fn shot(layout: &str, w: &str, h: &str, out: &str) {
@@ -1838,6 +1952,7 @@ pub fn shot(layout: &str, w: &str, h: &str, out: &str) {
     chat.beside = Spring::at(1.0);
     chat.open(if layout == "chat" { crate::demo::CHAT } else { crate::demo::TALK });
     match layout {
+        "refused" => chat.door = Some(Door::Refused),
         "door" => chat.door = Some(Door::Code("https://discord.com/ra/a-code-that-leads-nowhere-1234567890abc".into())),
         "find" => chat.over.show(Cover::Find { input: Input::new("", 0), chosen: 0 }),
         "emoji" => chat.over.show(Cover::Emoji { whose: For::Text, x: 1000.0, y: 600.0, own: Vec::new() }),

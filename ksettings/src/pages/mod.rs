@@ -7,12 +7,17 @@ mod apps;
 mod devices;
 pub mod display;
 mod gaming;
+mod hello;
+mod hotspot;
 mod look;
 mod mouse;
 pub mod network;
 pub mod notifications;
+mod pointers;
 mod power;
+pub mod printers;
 mod privacy;
+mod snips;
 mod sound;
 mod storage;
 mod suite;
@@ -45,8 +50,22 @@ pub enum Page {
     Tools,
     About,
     Drivers,
+    Disks,
+    Adapters,
+    Sounds,
+    System,
     Services,
     Tasks,
+    Events,
+    Features,
+    Variables,
+    People,
+    Pointers,
+    Controllers,
+    Plan,
+    Effects,
+    Secrets,
+    Certificates,
 }
 
 pub const PAGES: [(Page, &str, &str); 19] = [
@@ -72,10 +91,24 @@ pub const PAGES: [(Page, &str, &str); 19] = [
 ];
 
 /// The pages behind "Tools": what they are called and for, and with which others they stand.
-pub const TOOLS: [(Page, &str, &str, &str, &str); 3] = [
+pub const TOOLS: [(Page, &str, &str, &str, &str); 17] = [
     (Page::Drivers, "Devices and drivers", "\u{E950}", "Every part of this PC, and what makes it work", "The PC"),
-    (Page::Services, "Services", "\u{E912}", "Programs that Windows runs in the background", "What runs"),
-    (Page::Tasks, "Scheduled tasks", "\u{E823}", "What starts by itself, and when", "What runs"),
+    (Page::Disks, "Disks", "\u{EDA2}", "Drives, their letters and sizes, checking and formatting", "The PC"),
+    (Page::Adapters, "Network adapters and VPN", "\u{E839}", "Cables, Wi-Fi, fixed addresses and VPN connections", "The PC"),
+    (Page::Sounds, "Sound devices", "\u{E7F5}", "Quality, effects and names of speakers and microphones", "The PC"),
+    (Page::Controllers, "Game controllers", "\u{E7FC}", "What sticks and buttons say, and whether they shake", "The PC"),
+    (Page::Pointers, "Mouse pointers", "\u{E8B0}", "Sets of pointers, single ones, and their size", "The PC"),
+    (Page::Plan, "Power plan in detail", "\u{E945}", "Every setting of the plan, also those that Windows hides", "The PC"),
+    (Page::People, "People", "\u{E716}", "Who may use this PC, and what they may do", "The PC"),
+    (Page::Secrets, "Saved passwords", "\u{E8D7}", "What Windows and programs sign in with by themselves", "Safety"),
+    (Page::Certificates, "Certificates", "\u{EB95}", "Whom this PC believes, and what was added to that", "Safety"),
+    (Page::System, "System", "\u{E770}", "Page file, crashes, permission, remote desktop and points to go back to", "Windows"),
+    (Page::Services, "Services", "\u{E912}", "Programs that Windows runs in the background", "Windows"),
+    (Page::Tasks, "Scheduled tasks", "\u{E823}", "What starts by itself, and when", "Windows"),
+    (Page::Features, "Windows features", "\u{E9F5}", "Parts of Windows to switch on and off", "Windows"),
+    (Page::Variables, "Variables", "\u{E943}", "Names and folders that every program can read", "Windows"),
+    (Page::Effects, "Visual effects", "\u{E771}", "Shadows and movements of Windows and older programs", "Windows"),
+    (Page::Events, "Events", "\u{E7BA}", "Errors and warnings that were written down", "Windows"),
 ];
 
 /// Single settings for the search: the row's title, other words for it, and its page.
@@ -118,6 +151,7 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Turn Explorer windows into Files", "folders explorer", Page::Look),
     ("Open these Settings instead of Windows'", "ms-settings original", Page::Look),
     ("Lock screen like your wallpaper", "sign in login password picture background", Page::Look),
+    ("Remove Windows' own Settings", "control panel original consoles restore", Page::Look),
     ("Retire Windows' own versions", "remove notepad start task manager search original", Page::Look),
     ("Background", "wallpaper desktop picture", Page::Wallpaper),
     ("Background fills the screen by", "wallpaper fit stretch position", Page::Wallpaper),
@@ -191,6 +225,35 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Take drivers from a folder", "install driver inf device manager", Page::Drivers),
     ("Services", "services.msc background", Page::Services),
     ("Scheduled tasks", "task scheduler taskschd", Page::Tasks),
+    ("Disks", "disk management diskmgmt format partition letter size volume drive usb stick", Page::Disks),
+    ("Network adapters and VPN", "ncpa.cpl network connections adapter ethernet fixed ip address", Page::Adapters),
+    ("A new VPN connection", "vpn l2tp ikev2 sstp company tunnel", Page::Adapters),
+    ("Sound devices", "mmsys.cpl playback recording quality format enhancements exclusive boost balance listen microphone", Page::Sounds),
+    ("Your screens show", "duplicate extend second screen only projector win+p displayswitch", Page::Display),
+    ("Turned", "rotate orientation portrait landscape", Page::Display),
+    ("Colour profile", "icc icm color management colorcpl", Page::Display),
+    ("Edges of letters", "cleartype font smoothing text tuner", Page::Display),
+    ("The processor works for", "performance options foreground background priority system properties sysdm", Page::System),
+    ("Memory on the drive", "page file virtual memory swap paging", Page::System),
+    ("Start again by itself", "crash blue screen bsod restart", Page::System),
+    ("Keep for finding out why", "crash dump minidump", Page::System),
+    ("Ask before Windows is changed", "uac user account control permission administrator", Page::System),
+    ("Use this PC from another one", "remote desktop rdp", Page::System),
+    ("Let somebody help you", "remote assistance", Page::System),
+    ("Keep them", "system restore point protection rstrui", Page::System),
+    ("Start safely", "safe mode msconfig boot", Page::System),
+    ("Sounds", "sound scheme windows beep start", Page::Sounds),
+    ("Events", "event viewer eventvwr errors warnings log crash", Page::Events),
+    ("Windows features", "optional features turn on off hyper-v telnet net framework", Page::Features),
+    ("Variables", "environment variables path system properties", Page::Variables),
+    ("Game controllers", "joy.cpl joystick gamepad xbox wheel test rumble", Page::Controllers),
+    ("Mouse pointers", "cursor main.cpl scheme trail size", Page::Pointers),
+    ("Power plan in detail", "powercfg.cpl advanced processor usb pci sleep core parking", Page::Plan),
+    ("Saved passwords", "credential manager credentials network server sign in", Page::Secrets),
+    ("Certificates", "certmgr.msc root trusted authority pfx cer", Page::Certificates),
+    ("Visual effects", "performance options animations shadows smooth fonts", Page::Effects),
+    ("More clocks", "time zone world additional other", Page::Time),
+    ("People", "netplwiz users accounts lusrmgr administrator family add remove", Page::People),
     ("Name", "computer rename", Page::About),
     ("Version", "windows build 11", Page::About),
     ("Graphics", "gpu card", Page::About),
@@ -201,8 +264,9 @@ pub const INDEX: &[(&str, &str, Page)] = &[
 ];
 
 impl Page {
-    /// A page by its name, as on the command line.
+    /// A page by its name or by the address of Windows' own, as on the command line.
     pub fn named(name: &str) -> Option<Self> {
+        let name = kit::pages::own(name).unwrap_or(name);
         Self::all().find(|page| format!("{page:?}").eq_ignore_ascii_case(name))
     }
 
@@ -210,8 +274,14 @@ impl Page {
         PAGES.iter().map(|(page, ..)| *page).chain(TOOLS.iter().map(|(page, ..)| *page))
     }
 
-    pub fn is_tool(self) -> bool {
-        TOOLS.iter().any(|(page, ..)| *page == self)
+    /// The page that this one is behind.
+    pub fn above(self) -> Option<Self> {
+        TOOLS.iter().any(|(page, ..)| *page == self).then_some(Self::Tools)
+    }
+
+    /// Thousandths of a second until its values are old. None where they stay as they are.
+    pub fn rests(self) -> Option<u32> {
+        (self == Self::Controllers).then_some(50)
     }
 
     /// What it is called, and its sign.
@@ -260,6 +330,10 @@ mod tests {
         for page in &kit::pages::PAGES {
             assert!(page.own.is_empty() || Page::named(page.own).is_some(), "{} leads to nothing", page.name);
         }
+        for (own, _) in kit::pages::OTHERS {
+            assert!(Page::named(own).is_some(), "{own}");
+        }
+        assert_eq!(Page::named("ms-settings:signinoptions"), Some(Page::Account));
         assert_eq!(Page::named("about"), Some(Page::About));
         assert_eq!(Page::named("nothing"), None);
     }

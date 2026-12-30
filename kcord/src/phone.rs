@@ -117,6 +117,10 @@ impl Phone {
     }
 
     /// The program ends, or somebody else signs in.
+    pub fn is_calling(&self) -> bool {
+        self.at.is_some()
+    }
+
     pub fn put_down(&mut self) {
         (self.at, self.bell) = (None, None);
         self.drop_call();

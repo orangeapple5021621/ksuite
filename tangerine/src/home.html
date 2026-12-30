@@ -25,6 +25,7 @@
     nav span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     nav i { position: absolute; right: 14px; top: 4px; width: 18px; height: 18px; border-radius: 9px; background: var(--quiet); color: var(--back); font: 11px/17px "Segoe UI", sans-serif; opacity: 0; transition: opacity .12s; }
     nav a:hover i { opacity: 1; }
+    footer a { display: block; width: fit-content; margin: 0 auto 10px; padding: 7px 16px; border-radius: 16px; background: var(--card); box-shadow: var(--lift); color: var(--accent); text-decoration: none; cursor: default; }
     footer { position: fixed; bottom: 24px; left: 0; right: 0; text-align: center; color: var(--quiet); font-size: 13px; }
 </style>
 <main>
@@ -111,4 +112,5 @@
 
     const kept = Number('{count}');
     if (kept) { footer.textContent = `${kept.toLocaleString()} ads and trackers kept away`; }
+    if ({bring}) { footer.prepend(Object.assign(document.createElement('a'), { href: 'tangerine://home/bring', textContent: 'Bring your things from another browser' })); }
 </script>

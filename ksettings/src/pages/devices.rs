@@ -10,7 +10,6 @@ use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, Bl
 use windows::Devices::Enumeration::*;
 use windows::Devices::Radios::RadioKind;
 use windows::Foundation::TypedEventHandler;
-use windows::Win32::Graphics::Printing::*;
 
 const GLYPH: &str = "\u{E702}";
 
@@ -37,7 +36,7 @@ pub fn read() -> Vec<Group> {
             groups
         }
     };
-    groups.push(Group::new("Printers", printers()));
+    groups.extend(super::printers::read());
     groups
 }
 
@@ -153,56 +152,4 @@ fn named(which: &HSTRING, status: Option<impl Fn(&HSTRING) -> Result<BluetoothCo
         Ok(Device { id: id.to_string(), name: info.Name()?.to_string(), connected })
     };
     DeviceInformation::FindAllAsyncAqsFilter(which)?.join()?.into_iter().map(device).collect()
-}
-
-fn printers() -> Vec<Row> {
-    let Some(names) = printer_names() else {
-        return vec![Row::value("\u{E749}", "Printers", "Printing is switched off in Windows")];
-    };
-    let mut rows = Vec::new();
-    let mut standard = ([0u16; 512], 512);
-    if unsafe { GetDefaultPrinterW(Some(PWSTR(standard.0.as_mut_ptr())), &mut standard.1) }.as_bool() {
-        let standard = String::from_utf16_lossy(standard.0.split(|unit| *unit == 0).next().unwrap_or_default());
-        if let Some(chosen) = names.iter().position(|name| *name == standard) {
-            let all = names.clone();
-            rows.push(Row::pick("\u{E749}", "Print with", names.clone(), chosen, move |i| _ = unsafe { SetDefaultPrinterW(&HSTRING::from(all[i].as_str())) }));
-        }
-    }
-    rows.extend(names.into_iter().map(|name| {
-        let printer = name.clone();
-        Row::careful("\u{E749}", name, "Remove", move || remove_printer(&printer))
-    }));
-    rows.push(Row::button("\u{E710}", "Add a printer", "Look for one", || crate::open("rundll32.exe", "printui.dll,PrintUIEntry /il")));
-    rows
-}
-
-/// None if the service for printing does not run.
-fn printer_names() -> Option<Vec<String>> {
-    let which = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
-    let (mut size, mut count) = (0, 0);
-    unsafe {
-        if EnumPrintersW(which, None, 4, None, &mut size, &mut count).is_ok() {
-            return Some(Vec::new());
-        }
-        if size == 0 {
-            return None;
-        }
-        // The list holds pointers, so it needs their alignment.
-        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
-        let bytes = std::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast::<u8>(), size as usize);
-        EnumPrintersW(which, None, 4, Some(bytes), &mut size, &mut count).ok()?;
-        let all = std::slice::from_raw_parts(buffer.as_ptr().cast::<PRINTER_INFO_4W>(), count as usize);
-        Some(all.iter().map(|printer| printer.pPrinterName.to_string().unwrap_or_default()).collect())
-    }
-}
-
-fn remove_printer(name: &str) {
-    let (mut printer, all) = (PRINTER_HANDLE::default(), PRINTER_ACCESS_RIGHTS(0x000F_000C));
-    let rights = PRINTER_DEFAULTSW { DesiredAccess: all, ..Default::default() };
-    unsafe {
-        if OpenPrinterW(&HSTRING::from(name), &mut printer, Some(&rights)).is_ok() {
-            let _ = DeletePrinter(printer);
-            let _ = ClosePrinter(printer);
-        }
-    }
 }

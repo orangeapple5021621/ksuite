@@ -3,7 +3,7 @@
 use crate::admin::{self, quietly};
 use crate::dates;
 use crate::rows::{Group, Row};
-use kit::registry::{lines, subkeys, text, values, MACHINE, USER};
+use kit::registry::{lines, number, set_number, set_text, subkeys, text, values, MACHINE, USER};
 use windows::core::*;
 use windows::Win32::Foundation::{LPARAM, SYSTEMTIME};
 use windows::Win32::Globalization::*;
@@ -20,6 +20,7 @@ const DATES: [&str; 8] = ["dd/MM/yyyy", "d/M/yyyy", "M/d/yyyy", "MM/dd/yyyy", "d
 /// What stands before the fraction and between the thousands.
 const NUMBERS: [(&str, &str); 4] = [(".", ","), (",", "."), (",", "\u{A0}"), (".", "'")];
 const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const CLOCKS: &str = r"Control Panel\TimeDate\AdditionalClocks";
 const LAYOUT_NAME: &str = "Layout Text";
 
 pub fn read() -> Vec<Group> {
@@ -70,8 +71,40 @@ pub fn read() -> Vec<Group> {
             }),
             country(),
         ]),
+        Group::new("More clocks", clocks()),
         Group::new("Keyboards", keyboards()),
     ]
+}
+
+/// Two other places, shown under the calendar in the bar.
+fn clocks() -> Vec<Row> {
+    let zones = zones();
+    let mut names = vec!["None".to_string()];
+    names.extend(zones.iter().map(|zone| zone.1.clone()));
+    let mut rows = Vec::new();
+    for (which, title) in [("1", "A second clock"), ("2", "A third clock")] {
+        let key = format!(r"{CLOCKS}\{which}");
+        let now = (number(USER, &key, "Enable") == Some(1)).then(|| text(USER, &key, "TzRegKeyName")).flatten();
+        let chosen = now.as_ref().and_then(|now| zones.iter().position(|zone| zone.2 == *now)).map_or(0, |at| at + 1);
+        let (keys, own): (Vec<String>, String) = (zones.iter().map(|zone| zone.2.clone()).collect(), key.clone());
+        rows.push(Row::pick("\u{E823}", title, names.clone(), chosen, move |i| {
+            set_number(&own, "Enable", (i > 0) as u32);
+            if i > 0 {
+                set_text(&own, "TzRegKeyName", &keys[i - 1]);
+                set_text(&own, "DisplayName", &place_of(&keys[i - 1]));
+            }
+        }));
+        if now.is_some() {
+            let name = text(USER, &key, "DisplayName").unwrap_or_default();
+            rows.push(Row::field("", "Its name", name, "Such as a friend's town", move |name| set_text(&key, "DisplayName", name.trim())));
+        }
+    }
+    rows
+}
+
+/// `Tokyo Standard Time` is only `Tokyo` for most people.
+fn place_of(zone: &str) -> String {
+    zone.trim_end_matches(" Standard Time").into()
 }
 
 fn string_or(text: &str, other: &str) -> String {
@@ -84,7 +117,8 @@ fn set(what: u32, value: &str) {
     crate::announce(w!("intl"));
 }
 
-fn zone() -> Row {
+/// How far each is from the middle, what it is called, and its name in Windows.
+fn zones() -> Vec<(i32, String, String)> {
     let read = |i| {
         let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
         (unsafe { EnumDynamicTimeZoneInformation(i, &mut zone) } == 0).then_some(zone)
@@ -95,6 +129,11 @@ fn zone() -> Row {
         (-zone.Bias, shown, key)
     }).collect();
     zones.sort();
+    zones
+}
+
+fn zone() -> Row {
+    let zones = zones();
     let mut now = DYNAMIC_TIME_ZONE_INFORMATION::default();
     unsafe { GetDynamicTimeZoneInformation(&mut now) };
     let key = words(&now.TimeZoneKeyName);

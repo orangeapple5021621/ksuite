@@ -73,11 +73,11 @@ pub fn read() -> Vec<Group> {
     if let Some(asks) = power::value(NO_GROUP, ASK_WHEN_AWAKE) {
         entry.push(Row::switch("\u{E708}", "Ask who is there after sleep", asks != 0, |on| power::set_value(NO_GROUP, ASK_WHEN_AWAKE, on as u32)));
     }
-    entry.push(Row::link("\u{E928}", "PIN, fingerprint and face", "ms-settings:signinoptions").note("Windows lets no other program change these"));
+    entry.extend(super::hello::rows(&own_id().unwrap_or_default(), account.online.is_some()));
     vec![
         Group::new("You", you),
         Group::new("Signing in", entry),
-        Group::new("Others", vec![Row::button("\u{E716}", "Other people on this PC", "Open", || crate::open("netplwiz.exe", ""))]),
+        Group::new("Others", vec![Row::inside("\u{E716}", "Other people on this PC", super::Page::People)]),
     ]
 }
 

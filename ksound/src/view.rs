@@ -20,6 +20,8 @@ pub const HEIGHT: i32 = 540;
 const TICK: usize = 1;
 pub const SECOND: usize = 2;
 const SAVE: usize = 3;
+/// Looks whether what was in the way of going live is solved.
+const HELP: usize = 4;
 const NEWS: u32 = WM_APP + 1;
 
 const HEADER: f32 = 60.0;
@@ -140,6 +142,8 @@ pub struct Window {
     find: String,
     note: Option<(String, Instant)>,
     problem: Option<Problem>,
+    /// Solves it, which can take as long as the user needs.
+    helping: Option<(Problem, std::thread::JoinHandle<Result<(), Problem>>)>,
     curve: Vec<f32>,
     playing: Vec<(u64, f32)>,
     levels: [f32; 4],
@@ -180,6 +184,7 @@ impl Window {
             find: String::new(),
             note: None,
             problem: None,
+            helping: None,
             curve: Vec::new(),
             playing: Vec::new(),
             levels: [0.0; 4],
@@ -204,8 +209,8 @@ impl Window {
         self.listen(win);
         self.name_speaker();
         if self.board.live {
-            self.problem = hook::attach().err();
-            self.board.live = self.problem.is_none();
+            self.board.live = false;
+            self.go_live(win);
         }
         self.apply();
         win.timer(SECOND, 1000, 300);
@@ -512,9 +517,14 @@ impl Window {
 
     fn go_live(&mut self, win: Win) {
         if !self.board.live {
+            if self.helping.is_some() {
+                return;
+            }
             self.problem = hook::attach().err();
-            if self.problem.is_some() {
-                return self.go(Page::Mix);
+            match self.problem {
+                Some(Problem::NotOnYet) => return self.help(win, Problem::NotOnYet),
+                Some(_) => return self.go(Page::Mix),
+                None => {}
             }
         }
         self.board.live = !self.board.live;
@@ -650,7 +660,7 @@ impl Window {
         match hot {
             Hot::Close => self.quit(),
             Hot::Minimise => win.command(SC_MINIMIZE),
-            Hot::Status => _ = self.remedy().map(|remedy| native::open(&remedy)),
+            Hot::Status => self.solvable().into_iter().for_each(|problem| self.help(win, problem)),
             Hot::Page(i) => self.go(PAGES[i].0),
             Hot::Live => self.go_live(win),
             Hot::StopAll => self.stop(None),
@@ -746,6 +756,7 @@ impl View for Window {
                 self.look();
                 self.tick(win);
             }
+            Event::Timer(HELP) => self.follow_help(win),
             Event::Timer(SECOND) => {
                 let before = (self.hearing, self.mic_in_use, self.note.is_some());
                 self.check();
@@ -848,15 +859,34 @@ impl Window {
         moving
     }
 
-    /// What a click on the header's words opens.
-    fn remedy(&self) -> Option<PathBuf> {
-        let told = self.page == Page::Mix && self.note.is_none() && self.asking.is_none();
-        self.problem.filter(|_| told)?.remedy()
+    /// What a click on the header's words can solve.
+    fn solvable(&self) -> Option<Problem> {
+        let told = self.page == Page::Mix && self.note.is_none() && self.asking.is_none() && self.helping.is_none();
+        self.problem.filter(|problem| told && problem.has_remedy())
+    }
+
+    /// Goes live as soon as what was in the way is gone.
+    fn follow_help(&mut self, win: Win) {
+        let Some((_, help)) = self.helping.take_if(|(_, help)| help.is_finished()) else { return };
+        win.stop_timer(HELP);
+        self.problem = help.join().unwrap_or(Err(Problem::NoAccess)).err();
+        match self.problem {
+            None => self.go_live(win),
+            Some(_) => self.go(Page::Mix),
+        }
+    }
+
+    fn help(&mut self, win: Win, problem: Problem) {
+        win.timer(HELP, 100, 50);
+        self.helping = Some((problem, std::thread::spawn(move || problem.solve())));
     }
 
     fn status(&self) -> String {
         if let Some((note, _)) = &self.note {
             return note.clone();
+        }
+        if let Some((problem, _)) = &self.helping {
+            return problem.words_meanwhile().into();
         }
         match self.page {
             _ if self.asking == Some(Ask::StopAll) => "Press a key for Stop all, or Backspace for none".into(),
@@ -868,9 +898,7 @@ impl Window {
                 count => format!("{count} sounds"),
             },
             Page::Mix => match (self.problem, self.board.live, self.mic_in_use) {
-                (Some(Problem::NotInstalled), ..) => "This needs Equalizer APO, which is free",
-                (Some(Problem::NotOnMicrophone), ..) => "Turn on Equalizer APO for this mic in its Device Selector",
-                (Some(Problem::NoAccess), ..) => "Equalizer APO's folder could not be changed",
+                (Some(problem), ..) => problem.words(),
                 (_, false, _) => "Only you hear this until you go live",
                 (_, true, true) => "Live in your mic",
                 (_, true, false) => "Live as soon as an app uses your mic",
@@ -903,11 +931,11 @@ impl Window {
             let ink = match self.over {
                 _ if searching => theme::ink(),
                 Some(Hot::Status) => theme::accent().fade(0.75),
-                _ if self.remedy().is_some() => theme::accent(),
+                _ if self.solvable().is_some() => theme::accent(),
                 _ => theme::muted(),
             };
             let long = self.text.draw_fit(c, &status, PLAIN, (x + wide + 28.0, y), w - x - wide - 130.0, ink);
-            if self.remedy().is_some() {
+            if self.solvable().is_some() {
                 self.hot.push((Rect::new(x + wide + 24.0, y - 14.0, long + 8.0, 28.0), Hot::Status));
             }
         }

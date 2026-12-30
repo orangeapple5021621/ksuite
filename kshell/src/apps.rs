@@ -7,7 +7,7 @@ use std::os::windows::fs::FileExt;
 use std::path::PathBuf;
 use windows::core::HSTRING;
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, SW_SHOWNORMAL};
 
 pub const MAGIC: &[u8; 4] = b"KSI1";
 /// Stored icon size; big enough for a fully magnified icon.
@@ -158,7 +158,7 @@ fn score(query: &str, app: &App) -> Option<i32> {
         600
     } else if query.len() > 1 && initials.starts_with(query) {
         500
-    } else if query.len() > 2 && name.contains(query) {
+    } else if query.len() > 2 && (name.contains(query) || program(&app.path).starts_with(query)) {
         300
     } else {
         return None;
@@ -170,6 +170,12 @@ fn score(query: &str, app: &App) -> Option<i32> {
     let habit = (app.runs.min(200) as f32).sqrt() as i32 * 12;
     let page = if app.path.starts_with("ms-settings:") { 120 } else { 0 };
     Some(quality + habit - page - name.len() as i32)
+}
+
+/// The name of a program's file, which some people know better than the name it goes by.
+fn program(path: &str) -> String {
+    let file = path.rsplit_once('\\').map_or("", |(_, file)| file);
+    file.to_lowercase().strip_suffix(".exe").unwrap_or_default().into()
 }
 
 /// What the shell needs to show or open an entry.
@@ -187,35 +193,85 @@ pub const TASK_MANAGER: &str = "{F38BF404-1D43-42F2-9305-67DE0B28FC23}\\Taskmgr.
 const TERMINAL: &str = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
 pub const NOTEPAD: &str = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
 
-/// The suite's own programs in the order they are first pinned: name, file, and the id of the one of Windows'
-/// programs they replace. Those keep that id, so whatever was pinned before opens the new one.
-const SUITE: [(&str, &str, &str); 10] = [
+pub const SNIPPING: &str = "ksnip.exe";
+const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
+
+/// The suite's own programs in the order they are first pinned: name, file, and the id of the program they replace.
+/// Those keep that id, so whatever was pinned before opens the new one.
+const SUITE: [(&str, &str, &str); 13] = [
     ("Files", "kfiles.exe", EXPLORER),
     ("Tangerine", "Tangerine\\Tangerine.exe", ""),
     ("Kcord", "kcord.exe", ""),
+    ("Kify", "kmusic.exe", SPOTIFY),
     ("Notepad", "knote.exe", NOTEPAD),
     ("Paint", "kpaint.exe", ""),
+    ("Snipping Tool", SNIPPING, SNIPPING_TOOL),
     ("Terminal", "kterm.exe", TERMINAL),
     ("Task Manager", "ktask.exe", TASK_MANAGER),
     ("Settings", "ksettings.exe", SETTINGS),
     ("Soundboard", "ksound.exe", ""),
     ("Cursor Blur", "kblur.exe", ""),
+    ("Live Wallpaper", "kwall.exe", ""),
 ];
+
+/// Stands for where Spotify is, which differs from one account to the next.
+const SPOTIFY: &str = "Spotify";
+
+/// Starts the snipping tool; `what` is a `Snip`.
+pub fn snip(what: usize) {
+    let words: &[&str] = match what {
+        what if what == crate::keys::Snip::Film as usize => &["--film"],
+        what if what == crate::keys::Snip::Text as usize => &["--text"],
+        _ => &[],
+    };
+    let Some(program) = kit::sibling(SNIPPING) else { return };
+    if let Ok(child) = std::process::Command::new(program).args(words).spawn() {
+        let _ = unsafe { AllowSetForegroundWindow(child.id()) };
+    }
+}
+
+/// Has Kify bring the music to the front (`--play`), or its window for the looks (`--looks`).
+pub fn open_kify(what: &str) {
+    let _ = kit::sibling("kmusic.exe").map(|program| std::process::Command::new(program).arg(what).spawn());
+}
+
+/// The id behind a name in the table. Spotify only becomes Kify while it wears one of its looks.
+fn replaced(id: &str) -> Option<String> {
+    match id {
+        "" => None,
+        SPOTIFY => dressed_spotify(),
+        _ => Some(id.into()),
+    }
+}
+
+/// Spotify's program, if Kify has dressed it.
+pub fn dressed_spotify() -> Option<String> {
+    let program = PathBuf::from(std::env::var_os("APPDATA")?).join(r"Spotify\Spotify.exe");
+    (file(r"music\version.txt").exists() && program.exists()).then(|| program.to_string_lossy().into_owned())
+}
 
 /// The suite's programs that are installed, each with its file.
 pub fn suite(file: impl Fn(&str) -> Option<String>) -> Vec<(App, String)> {
     let installed = SUITE.iter().filter_map(|(name, own, instead_of)| {
         let file = file(own)?;
-        let path = if instead_of.is_empty() { file.clone() } else { instead_of.to_string() };
+        let path = replaced(instead_of).unwrap_or_else(|| file.clone());
         Some((App { name: name.to_string(), path, runs: 0 }, file))
     });
     installed.collect()
 }
 
-/// The suite's own version of one of Windows' programs.
+/// The suite's own version of a program.
 pub fn own_version(path: &str) -> Option<String> {
-    let (_, own, _) = SUITE.iter().find(|(.., instead_of)| *instead_of == path)?;
+    let (_, own, _) = SUITE.iter().find(|(.., instead_of)| replaced(instead_of).is_some_and(|id| id.eq_ignore_ascii_case(path)))?;
     kit::sibling(own)
+}
+
+/// What a program of the suite, or one that it stands for, is called.
+pub fn suite_name(path: &str) -> Option<&'static str> {
+    let file = path.rsplit('\\').next()?;
+    SUITE.iter().find(|(_, own, instead_of)| {
+        own.rsplit('\\').next().is_some_and(|own| own.eq_ignore_ascii_case(file)) || replaced(instead_of).is_some_and(|id| id.eq_ignore_ascii_case(path))
+    }).map(|(name, ..)| *name)
 }
 
 /// Pins what the suite brings along, once each: what someone unpins stays unpinned.
@@ -246,7 +302,7 @@ fn with_new_pins(mut pins: Pins, mut offered: String, suite: &[(App, String)]) -
     ((pins.len() > before).then_some(pins), offered)
 }
 
-/// Opens an entry. Runs in a child process, so nothing it loads stays with the shell.
+/// Opens an entry, or with `windows:` a page of Windows' own Settings that ours cannot stand in for. Runs in a child process, so nothing it loads stays with the shell.
 pub fn open(path: &str, verb: &str) {
     count_run(path);
     if let Some(action) = path.strip_prefix("power:") {
@@ -256,7 +312,11 @@ pub fn open(path: &str, verb: &str) {
     if let (Some(page), Some(own)) = (kit::pages::own(address), kit::sibling("ksettings.exe")) {
         return execute_with(&own, page, verb);
     }
-    crate::usurp::lead_in(path);
+    if let Some(theirs) = path.strip_prefix("windows:") {
+        let address = format!("ms-settings:{theirs}");
+        crate::usurp::lead_in(&address);
+        return execute(&address, verb);
+    }
     execute(&own_version(path).unwrap_or_else(|| shell_path(path)), verb);
 }
 
@@ -286,13 +346,19 @@ mod tests {
     }
 
     #[test]
+    fn the_suite_knows_its_own_names() {
+        assert_eq!(suite_name("C:\\x\\KSOUND.exe"), Some("Soundboard"));
+        assert!(suite_name("C:\\x\\Tangerine.exe") == Some("Tangerine") && suite_name("C:\\x\\game.exe").is_none() && suite_name("").is_none());
+    }
+
+    #[test]
     fn the_suite_is_pinned_once() {
         let here = suite(|file| (file != "kblur.exe").then(|| format!(r"C:\k\{file}")));
         assert_eq!(here.len(), SUITE.len() - 1);
         let (pins, offered) = with_new_pins(vec![(EXPLORER.into(), "File Explorer".into())], String::new(), &here);
         let pins = pins.unwrap();
         assert_eq!(pins.len(), here.len(), "what is pinned already stays where it is");
-        assert_eq!(pins.last().unwrap(), &(r"C:\k\ksound.exe".into(), "Soundboard".into()));
+        assert_eq!(pins.last().unwrap(), &(r"C:\k\kwall.exe".into(), "Live Wallpaper".into()));
         assert_eq!(with_new_pins(Vec::new(), offered.clone(), &here), (None, offered.clone()), "unpinned is unpinned");
         let all = suite(|file| Some(format!(r"C:\k\{file}")));
         assert_eq!(with_new_pins(Vec::new(), offered, &all).0.unwrap(), [(r"C:\k\kblur.exe".into(), "Cursor Blur".into())]);

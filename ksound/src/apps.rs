@@ -11,9 +11,6 @@ use windows::Win32::System::Threading::*;
 
 pub const SPOTIFY: &str = "spotify.exe";
 
-/// The suite's own window around Spotify's web player counts as Spotify too.
-const SPOTIFY_LIGHT: &str = "kmusic.exe";
-
 /// Windows' web engine plays for the program that opened it.
 const WEB_ENGINE: &str = "msedgewebview2.exe";
 
@@ -117,7 +114,6 @@ pub fn with_sound() -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for id in with_connection().into_iter().filter(|id| *id != 0 && *id != std::process::id()) {
         let name = all.get(&root(&all, id)).map_or("", |process| &process.file);
-        let name = if name == SPOTIFY_LIGHT { SPOTIFY } else { name };
         if !name.is_empty() && !names.iter().any(|known| known == name) {
             names.push(name.into());
         }
@@ -128,10 +124,7 @@ pub fn with_sound() -> Vec<String> {
 /// The process to listen to for program `file`: the one that is playing if several are open.
 pub fn find(file: &str) -> Option<u32> {
     let all = processes();
-    let wanted = |id: &u32| {
-        let name = all.get(id).map_or("", |process| &process.file);
-        name == file || file == SPOTIFY && name == SPOTIFY_LIGHT
-    };
+    let wanted = |id: &u32| all.get(id).is_some_and(|process| process.file == file);
     let heard = with_connection().into_iter().map(|id| root(&all, id)).find(|id| wanted(id));
     heard.or_else(|| all.keys().copied().filter(|id| wanted(id)).map(|id| root(&all, id)).min())
 }
@@ -168,7 +161,7 @@ mod tests {
 
     #[test]
     fn finds_the_program_behind_a_helper_process() {
-        let list = [(10, 1, "explorer.exe"), (20, 10, "spotify.exe"), (21, 20, "spotify.exe"), (30, 10, "kmusic.exe"), (31, 30, WEB_ENGINE), (32, 31, WEB_ENGINE)];
+        let list = [(10, 1, "explorer.exe"), (20, 10, "spotify.exe"), (21, 20, "spotify.exe"), (30, 10, "ms-teams.exe"), (31, 30, WEB_ENGINE), (32, 31, WEB_ENGINE)];
         let all: Processes = list.iter().map(|(id, parent, file)| (*id, Process { parent: *parent, file: file.to_string() })).collect();
         assert_eq!([21, 20, 32, 10, 99].map(|id| root(&all, id)), [20, 20, 30, 10, 99]);
         assert_eq!(title("chrome.exe"), "Chrome");

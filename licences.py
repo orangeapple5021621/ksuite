@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).parent
-SHIPPED = {'kshell', 'ktask', 'ksettings', 'kfiles', 'knote', 'kterm', 'kcord', 'kdesk', 'kpaint', 'kpick', 'ksetup', 'kmic', 'ksound', 'kwall', 'tangerine'}
+SHIPPED = {'kshell', 'ktask', 'ksettings', 'kfiles', 'knote', 'kterm', 'kcord', 'kdesk', 'kmusic', 'kpaint', 'kpick', 'kprint', 'kway', 'ksnip', 'ksetup', 'kmic', 'ksound', 'kwall', 'tangerine'}
 NAMES = re.compile(r'^(licen[cs]e|copying|notice|copyright|unlicense)', re.I)
 
 metadata = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--filter-platform', 'x86_64-pc-windows-msvc'], cwd=ROOT, stdout=subprocess.PIPE, check=True)

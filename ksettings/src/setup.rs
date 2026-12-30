@@ -8,6 +8,11 @@ pub fn retired() -> Option<Row> {
     row("\u{E7B8}", "Retire Windows' own versions", "replace").map(|row| row.note("Its Start, search, notifications, Notepad, Paint and more"))
 }
 
+/// Windows' own Settings, Control Panel and consoles.
+pub fn screens() -> Option<Row> {
+    row("\u{E713}", "Remove Windows' own Settings", "screens").map(|row| row.note("And its Control Panel, consoles and small tools. Whatever opens them comes here"))
+}
+
 pub fn lean() -> Option<Row> {
     row("\u{EC4A}", "Keep Windows lean", "tune").map(|row| row.note("No reports to Microsoft, ads or background extras"))
 }
@@ -28,6 +33,11 @@ pub fn pointers() -> Option<Row> {
 
 pub fn bare() -> Option<Row> {
     row("\u{E72E}", "Clear lock and sign-in screens", "signin").map(|row| row.note("No address, network button, notifications or widgets there"))
+}
+
+/// The effect that lets the Soundboard into the microphone.
+pub fn soundboard() -> Option<Row> {
+    row("\u{E720}", "Your mic can hear the Soundboard", "sound").map(|row| row.note("Without another program. Your voice stays as it is until you go live"))
 }
 
 fn row(glyph: &'static str, title: &str, part: &'static str) -> Option<Row> {

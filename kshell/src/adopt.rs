@@ -2,7 +2,7 @@
 //! (see `kfiles/src/host.rs`), so this is for the few that come another way, such as from administrators.
 
 use kpick::place::{path_of, Place};
-use crate::{dialogs, usurp};
+use crate::{dialogs, snips, usurp};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
@@ -59,6 +59,8 @@ pub fn watch(folders: bool, settings: bool) {
             dialogs::made(window);
         } else if SETTINGS.load(Relaxed) && usurp::is_frame(window) {
             usurp::made(window);
+        } else if let Some(program) = snips::host(window) {
+            snips::instead_of(program, window);
         }
     }
     FOLDERS.store(folders, Relaxed);

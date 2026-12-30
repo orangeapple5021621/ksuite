@@ -25,16 +25,19 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `ktask`  | Task Manager                                                      | about 8 MB     |
 | `knote`  | Notepad                                                           | about 7 MB     |
 | `kpaint` | Paint: layers, 19 tools, 75 effects and adjustments               | about 16 MB    |
+| `kprint` | Print: a preview and everything there is to choose, for pictures and text, on paper or as a PDF | nothing, unless it is in use |
+| `kway` | Stands where screens of Windows stood, such as the Control Panel, and opens the page of Settings for them | nothing |
+| `ksnip`  | Snipping Tool: areas, windows, free shapes, text and colours off the screen, films, and drawing on all of it | nothing, unless it is in use |
 | `kterm`  | Terminal: tabs, splits, looks, pictures and GIFs behind the text  | about 13 MB    |
 | `kcord`  | Kcord: a program of our own for Discord, with calls, looks and plugins | about 14 MB |
 | `tangerine` | the browser, on Chromium's engine, with a blocker built in     | about 70 MB, and what its pages take |
 | `ksound` | Soundboard: plays sounds and Spotify into the microphone          | about 9 MB     |
 | `kwall`  | the moving wallpaper behind the desktop's icons                   | see below      |
-| `kmusic` | Spotify's web player in a window of its own; not in the installer | see below      |
+| `kmusic` | Kify: looks for the Spotify that is installed, with pictures, GIFs and films behind it | about 11 MB, only while its window is open |
 | `ksetup` | the installer, and what turns Windows' own versions off and on    |                |
 | `kpick`  | puts Files in place of other programs' save and open windows      |                |
 | `kdesk`  | hands the desktop's right-click to Files                          |                |
-| `kmic`   | the plugin that lets Equalizer APO add sounds to the microphone   |                |
+| `kmic`   | the sound effect that adds the Soundboard to the microphone       |                |
 | `kit`    | the shared drawing, text, motion and window code                  |                |
 
 ## The installer
@@ -51,9 +54,15 @@ cursor blur, whose source it looks for in `kblur` here and then in the folder of
 - Its window has no background. The text is dark or light depending on what lies behind it (`ksetup/src/behind.rs`), and clicks
   beside it go to what is there. `ksetup --play` shows it with all its animations and changes nothing.
 - Settings > Apps > "K Suite" removes it: Windows gets everything back. Notes, sounds, settings and the browser's data stay. If
-  Windows is busy with its own updates, Notepad, Paint and Terminal follow later by themselves (`packages::finish`).
-- `ksetup --replace on|off`, `--tune on|off`, `--apps on|off` and `--signin on|off` do one part; Settings has a switch for
-  each, and updates keep to it.
+  Windows is busy with its own updates, Notepad, Paint, Terminal and Snipping Tool follow later by themselves (`packages::finish`).
+- `ksetup --replace on|off`, `--tune on|off`, `--apps on|off`, `--signin on|off` and `--screens on|off` do one part; Settings has
+  a switch for each, and updates keep to it. All but the last are on after installing.
+- Settings > Look > "Remove Windows' own Settings" (`--screens`) takes away the Settings app, the Control Panel, its consoles and
+  small tools, about 390 files. They move to `C:\Program Files\K Suite\Removed` with everything about them as it was
+  (`ksetup/src/depart.rs`), `kway` stands under their names and opens our page, and off brings them back. Windows keeps another
+  copy of its own, so `sfc /scannow` can always repair them. Nothing that runs on the sign-in screen is on the list, because there a
+  program in Windows' place would be a way in without a password (`kway/src/ways.rs` has a test for it). A PIN for an account
+  without Microsoft can only be set in Windows' own Settings: bring them back for that, it keeps working afterwards.
 - Icons of your own: `kcord.ico` in `%LOCALAPPDATA%\ksuite\icons` takes the place of Kcord's icon at the next update, and so on
   for the other programs.
 - `release.sh PROGRAM...` builds single programs for others, without the names of folders or people in them. `licences.py`
@@ -89,10 +98,21 @@ open. If the new bar does not come up, the version before is back right away. Th
   An app that has saved something stays;
 - OneDrive, if nobody has signed in to it.
 
-The Store, Photos, Calculator, Camera, Media Player, Snipping Tool, Quick Assist, parental control, virus protection and the
+The Store, Photos, Calculator, Camera, Media Player, Quick Assist, parental control, virus protection and the
 apps of the PC's maker stay. An app that is open goes at the next sign-in. What has gone once and is installed again is left
 alone. Apps come back from the Store, and Edge once the switch in Settings > Apps is off: that lets its updater fetch it again,
 and microsoft.com/edge works then too.
+
+## What it turns off
+
+`ksetup/src/tune.rs` has the lists, `ksetup --tune on|off` and a switch in Settings > Privacy do it and take it back:
+
+- reports to Microsoft and the services and tasks behind them, suggestions and ads in Windows, the advertising ID, Recall and Copilot;
+- services that nobody misses: the search index (unless Outlook needs it), problem reports, diagnostics, offline maps and the like;
+- what is recorded while Windows starts, and Store apps that run unseen, except alarms and messengers;
+- a program of its own for every service: they share them, as they did before Windows 10.
+
+Updates, the firewall, virus protection, protection against faked pages and memory isolation are left as they are.
 
 ## Mouse pointers
 
@@ -115,6 +135,10 @@ follows straight away. The file is `%LOCALAPPDATA%\ksuite\settings.txt`; every l
 | Win                           | Start menu                            |
 | Win+E, Win+I                  | Files, Settings                       |
 | Win+N, Win+P                  | notifications, screens                |
+| Win+R                         | opens a program, folder or address by its name; Ctrl+Shift+Enter as administrator |
+| Win+Shift+S, Print Screen     | takes a part of the screen: drag, or click a window |
+| Win+Shift+R                   | films a part of the screen; the same keys end the film |
+| Win+Shift+T                   | copies the text in a part of the screen |
 | Alt+Tab, Alt+Shift+Tab        | next or previous window; also with the arrows or the mouse |
 | In Alt+Tab: Esc, Delete       | stay where you are, close the chosen window |
 | Win+Tab                       | every open window at once             |
@@ -145,6 +169,9 @@ without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen
 - **The shield** (`guard.rs`, `shield`) keeps advertising, trackers and harmful sites away, and shortens links that follow people around.
 - **Pages are locked in twice** (`lock.rs`): in the engine's own sandbox, and in one of Windows' that has no network and no files. The
   second one is only used if the program's files can be read from inside, because pages would not start otherwise.
+- **Moving in** brings bookmarks, history and open tabs from Brave, Opera, Chrome, Edge, Firefox, Vivaldi and others (`bring`), and offers
+  their extensions from the store. Passwords and sign-ins stay out: browsers lock them so that no other program can take them.
+- **Tabs come back** when it opens again, unless "On startup" in its settings says something else. Those of private windows never do.
 - **Off:** reports, field trials, Google's assistants and sign-in, other sites' cookies, motion sensors, and telling sites when somebody is away.
 - **Start options** that steer a browser from outside or take its protection away are ignored (`HARMFUL` in `lib.rs`).
 - Hidden tabs are cleaned up after 15 to 30 seconds, rest when more than five are open, and give their memory back after two hours.
@@ -154,10 +181,16 @@ without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen
 
 **Kcord is not Discord's app, and Discord neither made nor allows it.** Discord's terms forbid other apps. It can sign an account out or
 close it for using one, so use Kcord at your own risk, and best with a second account. Kcord says so too before it is used for the first time.
+In our first real try, Discord ended the session after nine seconds and took the key back.
 
+- **Discord's own app in the window** (`app.rs`, `page.rs`, Tangerine's `web.rs`) is the way for an account that matters. It is Discord's
+  page, unchanged, in Tangerine's engine, and it says honestly that it is a browser. Kcord adds notifications, downloads, links that open
+  in your browser, screen sharing, and rest while nobody looks; reports on what people do are not let out. It needs far more memory than
+  Kcord's own view: about 330 MB before anything is loaded and about 700 MB with Discord's page. Films in MP4 don't play in it. Its sign-in
+  lies in `%LOCALAPPDATA%\ksuite\discord app`, and "Forget this sign-in" in its menu deletes it. Everything below is about Kcord's own view.
 - It says who it is (`Kcord/1.0`) and does nothing a person wouldn't do by hand. If Discord wants to see that somebody is
   human, that person answers on Discord's own page.
-- There is no browser engine in it. Signing in works with a code that Discord's app on the phone reads (`door.rs`), or with email and
+- There is no browser engine in this view. Signing in works with a code that Discord's app on the phone reads (`door.rs`), or with email and
   password on Discord's own page, which Tangerine shows inside the window for that moment and forgets afterwards (`page.rs`). No password
   passes through this program. The key that comes back is kept by Windows (Credential Manager, "Kcord") and only ever goes to discord.com.
   Signing out deletes it.
@@ -186,12 +219,28 @@ close it for using one, so use Kcord at your own risk, and best with a second ac
 
 ## Worth knowing
 
-- `kmusic` shows Spotify's official web player in the WebView2 engine that comes with Windows, and only
-  changes how it looks. That engine takes 7 processes and about 430 MB while open, and about
-  160 MB once it has been minimised for a while. Its sign-in is kept in `%LOCALAPPDATA%\ksuite\spotify`.
-- The Soundboard needs Equalizer APO on the microphone. Going live the first time adds one line,
+- `kmusic` (Kify) gives the Spotify that is installed another look, the way Spicetify does, but written from scratch: colours, glass,
+  letters, motion, and a picture, GIF or film (MP4, WebM) behind everything. Spotify reads its pages from a package or a folder, so Kify
+  unpacks the package, turns the fixed colours in its styles into changeable ones (`relight.rs`) and adds one style sheet and one script
+  (`inside`). Nothing runs beside Spotify, and changes show at once. The package is kept in `%LOCALAPPDATA%\ksuite\music`; "Take it out"
+  puts everything back as it was, Spicetify's look included. After an update of Spotify, opening it through Kify (`kmusic --play`) puts the
+  look on again.
+- Kify hides buttons and banners that sell Premium. Songs, signing in and the spoken adverts of free accounts are Spotify's business and stay.
+- A look is one small file in `%LOCALAPPDATA%\ksuite\music\looks`. Drop one from somebody else on Kify's window to wear it.
+- Plugins in Kify are those of [Spicetify](https://github.com/spicetify/cli) and its [Marketplace](https://github.com/spicetify/marketplace).
+  They are not in this source or in the installer: Kify fetches their official releases once, checks their SHA-256 and lets Spicetify
+  work on a copy of Spotify's pages (`plugins.rs`). They are programs by other people that can see everything in Spotify, and each has a
+  switch. Spotify takes a change over when it starts anew.
+- Kify and Spotify are one entry in Start and Alt+Tab. The looks open from the brush in the bar's music card.
+- While Spotify is not in front, the bar has Windows take back the memory it doesn't need (`kshell/src/thrift.rs`): 673 MB became 93 MB here.
+- The Soundboard needs no driver from anyone else. `kmic` is a sound effect (an APO) that Windows' own sound engine loads. The installer
+  copies it to `C:\Program Files\K Suite`, tells Windows about it and allows effects that Microsoft has not signed
+  (`DisableProtectedAudioDG`, the same as Equalizer APO). Going live the first time puts it behind the effects that the microphone has,
+  which takes no administrator. What was there is kept in `%LOCALAPPDATA%\ksuite\microphones before.txt`.
+- Where Equalizer APO already looks after the microphone, the Soundboard goes through that instead: it adds one line,
   `Include: ksound.txt`, to the end of its `config.txt` and keeps a copy of the file from before in
-  `%LOCALAPPDATA%\ksuite\equalizer config before.txt`. `ksound --detach` takes the line and the plugin out.
+  `%LOCALAPPDATA%\ksuite\equalizer config before.txt`.
+- `ksound --detach` puts every microphone back as it was, either way.
 - While the Soundboard is open, Spotify is heard through it: Spotify's own volume in Windows goes down to
   nothing and the changed version plays instead. "Hear it with your changes" in the menu under Spotify
   turns that off. The volume comes back on closing, and a small second `ksound --guard` process gives it
@@ -199,8 +248,8 @@ close it for using one, so use Kcord at your own risk, and best with a second ac
 - The plugin passes the microphone through bit for bit while the Soundboard is closed or not live, and
   goes back to that five seconds after the app is gone, even if it crashed.
 - `cargo test -p ksound real_microphone -- --ignored` plays a tone into the real microphone and listens for it.
-- If Spotify redesigns its page, colours can go wrong until `kmusic\src\page.css` follows. Setting
-  `spotify theme = original` shows the page as Spotify made it.
+- If Spotify redesigns its pages, a look can go wrong in places until `kmusic\src\inside` follows. "As Spotify made it" under Colours
+  leaves the colours alone.
 - Settings > Wallpaper lists the moving wallpapers that Steam has put on the PC for Wallpaper Engine and that `kwall` can show
   (`kwall --list`). `kwall --use FOLDER` takes one out of there (`steamapps\workshop\content\431960\NUMBER`),
   keeps its own copy in `%LOCALAPPDATA%\ksuite\wallpapers` and starts it; Wallpaper Engine is not needed any more.
@@ -218,9 +267,11 @@ close it for using one, so use Kcord at your own risk, and best with a second ac
 - The lock in the bar is Mullvad: closed while connected, faint and open while not, red while Mullvad blocks
   the internet. A click connects or disconnects, a right-click opens Mullvad's window. It only asks Mullvad
   when the network changes. Remove the word `mullvad` from `settings.txt` to hide it.
-- Settings covers what people change most and links to Windows' own page for the rest. When another program opens Windows'
-  Settings, the bar hides that window and shows ours at the same page (`kshell/src/usurp.rs`). The address
-  `ms-settings:` itself stays Windows': redirecting it is how malware becomes administrator, so virus scanners step in. A new resolution or refresh rate goes back by itself after
+- Settings covers what people change most, with a page "Tools" for what used to be in the Control Panel and its consoles: devices and
+  drivers, disks, services, tasks, events, accounts, variables, Windows' features, restore points, network cards, VPN, power plans,
+  visual effects, mouse pointers, saved passwords, certificates and controllers. Printers are under Devices, the hotspot under
+  Network, PIN, fingerprint and face under Account. When another program opens Windows' Settings, the bar hides that window
+  and shows ours at the same page (`kshell/src/usurp.rs`). A new resolution or refresh rate goes back by itself after
   12 seconds without a "Keep".
 - `cargo test -p ksettings set_again -- --ignored` gives Windows the values it already has. The bar starts
   afresh during it, as it does whenever a screen changes.
@@ -252,6 +303,10 @@ close it for using one, so use Kcord at your own risk, and best with a second ac
 - The lock and sign-in screens belong to Windows, and replacing them would mean handling passwords. The bar only gives
   them a picture: the wallpaper, softened and darkened until white letters can be read on it (`kshell/src/lock.rs`,
   again whenever the wallpaper changes, `lock screen = no` stops it). `ksetup --signin on` takes the clutter off.
+- `ksnip` runs only while it is in use. Pictures go to `Pictures\Screenshots`, films to `Videos\Screen Recordings`, and both to the
+  clipboard; Settings > Mouse & keys changes that. A film can be shortened or made into a GIF in its card. Hiding something in a picture
+  replaces it with coarse squares that are shifted at random, so it can't be worked out again, and shortening a film leaves nothing of the
+  cut parts in the file.
 - Windows' processor time counters are far off on some PCs; everything here counts processor cycles.
 - An update of Windows can put fresh files of its Start menu, search and notifications in place. The task "K Suite" bans them
   again at the next sign-in. Task Manager and Notepad are redirected by name, which updates leave alone.

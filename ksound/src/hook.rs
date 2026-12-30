@@ -1,212 +1,191 @@
-//! Puts the plugin at the end of Equalizer APO's own list of effects for the microphone.
-//! Only ever adds one line to the user's `config.txt`; everything else there stays theirs.
+//! Gets the music onto the microphones in use: through Equalizer APO on those that it looks after, and otherwise
+//! through our own effect, which Windows loads by itself once the installer has made it known.
+
+mod equalizer;
+mod own;
 
 use crate::device;
-use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::System::Registry::*;
-
-const LINE: &str = "Include: ksound.txt";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Problem {
-    /// Equalizer APO is not on this PC.
-    NotInstalled,
-    /// It is, but it was not switched on for the microphone in use.
-    NotOnMicrophone,
-    /// Its folder or our own plugin could not be used.
+    NoMicrophone,
+    /// Windows does not know our effect yet. Telling it takes an administrator, once.
+    NotSetUp,
+    /// Our effect still has to be put on the microphone, which takes a moment.
+    NotOnYet,
+    /// The user has switched off all effects of the microphone.
+    EffectsOff,
     NoAccess,
+    /// Windows knows the effect but does not use it yet.
+    NotAtWork,
 }
 
 impl Problem {
-    /// What helps against it: a website, or Equalizer APO's own window for choosing microphones.
-    pub fn remedy(self) -> Option<PathBuf> {
+    pub fn words(self) -> &'static str {
         match self {
-            Problem::NotInstalled => Some("https://sourceforge.net/projects/equalizerapo/".into()),
-            // Its older versions call it Configurator.
-            Problem::NotOnMicrophone => ["DeviceSelector.exe", "Configurator.exe"].map(|name| folder("InstallPath").unwrap_or_default().join(name)).into_iter().find(|program| program.exists()),
-            Problem::NoAccess => None,
+            Self::NoMicrophone => "There is no microphone",
+            Self::NotSetUp if installer().is_some() => "Click here to let your mic hear the Soundboard",
+            Self::NotSetUp => "K Suite's installer connects this to your mic",
+            Self::NotOnYet => "Your mic does not hear this yet",
+            Self::EffectsOff => "Audio effects are off for this mic. Click here to turn them on",
+            Self::NoAccess => "Your mic's settings could not be changed",
+            Self::NotAtWork => "Restart your PC once, then your mic can hear this",
+        }
+    }
+
+    /// What is said while it is being solved.
+    pub fn words_meanwhile(self) -> &'static str {
+        if self == Self::NotSetUp { "Windows asks for your permission" } else { "Connecting to your mic" }
+    }
+
+    pub fn has_remedy(self) -> bool {
+        match self {
+            Self::NotSetUp => installer().is_some(),
+            Self::NotOnYet | Self::EffectsOff => true,
+            Self::NoMicrophone | Self::NoAccess | Self::NotAtWork => false,
+        }
+    }
+
+    /// Takes a while, and as long as the user needs if Windows asks for permission. Returns what is still in the way.
+    pub fn solve(self) -> Result<(), Self> {
+        device::join_audio();
+        match self {
+            Self::NotSetUp => _ = installer().map(|program| std::process::Command::new(program).args(["--sound", "on"]).status()),
+            Self::EffectsOff => device::microphones_in_use().iter().for_each(|id| _ = own::allow_effects(id)),
+            Self::NotOnYet | Self::NoMicrophone | Self::NoAccess | Self::NotAtWork => {}
+        }
+        match attach() {
+            Err(Self::NotOnYet) => put_on(),
+            other => other,
         }
     }
 }
 
-/// A folder that Equalizer APO wrote down for others.
-fn folder(name: &str) -> Option<PathBuf> {
-    let path = kit::registry::string(HKEY_LOCAL_MACHINE, r"SOFTWARE\EqualizerAPO", name)?;
-    Some(PathBuf::from(path)).filter(|folder| folder.is_dir())
+fn installer() -> Option<String> {
+    kit::sibling("ksetup.exe")
 }
 
-/// Equalizer APO keeps a note for every device it was switched on for.
-fn is_on(microphone: &str) -> bool {
-    let Some(guid) = microphone.rsplit('.').next() else { return false };
-    let path = HSTRING::from(format!("SOFTWARE\\EqualizerAPO\\Child APOs\\{guid}"));
-    let mut key = HKEY::default();
-    unsafe {
-        let found = RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr()), None, KEY_READ, &mut key).is_ok();
-        let _ = RegCloseKey(key);
-        found
-    }
+/// The last part of what Windows calls a device, which is how it is listed.
+fn listed(id: &str) -> &str {
+    id.rsplit('.').next().unwrap_or(id)
 }
 
-/// Makes sure the microphone in use carries the plugin. Equalizer APO notices the change by itself.
+/// Makes sure that the microphones in use carry the music, as far as that takes no time.
 pub fn attach() -> Result<(), Problem> {
-    let folder = folder("ConfigPath").ok_or(Problem::NotInstalled)?;
-    let microphone = device::default_id(true).ok_or(Problem::NotOnMicrophone)?;
-    if !is_on(&microphone) {
-        return Err(Problem::NotOnMicrophone);
-    }
-    let program = std::env::current_exe().map_err(|_| Problem::NoAccess)?;
-    install(&folder, &program.with_file_name("kmic.dll"), &kit::settings::folder()).map_err(|_| Problem::NoAccess)
+    let microphones = device::microphones_in_use();
+    let mut done = microphones.iter().map(|id| attach_to(id));
+    let first = done.next().ok_or(Problem::NoMicrophone)?;
+    done.for_each(drop);
+    first
 }
 
-fn install(folder: &Path, plugin: &Path, backups: &Path) -> std::io::Result<()> {
-    // A plugin in use cannot be replaced, so every version gets a name of its own.
-    let bytes = fs::read(plugin)?;
-    let mut hash = DefaultHasher::new();
-    bytes.hash(&mut hash);
-    let name = format!("ksound-{:08x}.dll", hash.finish() as u32);
-    let target = folder.join(&name);
-    if !target.exists() {
-        fs::write(&target, bytes)?;
-    }
-
-    let list = folder.join("ksound.txt");
-    let text = format!("# Written by the Soundboard: adds its music to the microphone.\r\nStage: capture\r\nDevice: all\r\nChannel: all\r\nVSTPlugin: Library \"{}\"\r\nStage: post-mix capture\r\n", target.display());
-    if fs::read_to_string(&list).ok().as_ref() != Some(&text) {
-        fs::write(&list, text)?;
-    }
-
-    let config = folder.join("config.txt");
-    let before = fs::read(&config).unwrap_or_default();
-    if !lines(&before).any(|line| line == LINE.as_bytes()) {
-        let backup = backups.join("equalizer config before.txt");
-        if !backup.exists() {
-            fs::write(backup, &before)?;
+fn attach_to(id: &str) -> Result<(), Problem> {
+    let guid = listed(id);
+    if equalizer::is_on(guid) {
+        // Both would play the music twice.
+        if own::is_on(guid) {
+            own::take_off_all();
         }
-        let gap = if before.is_empty() || before.ends_with(b"\n") { "" } else { "\r\n" };
-        fs::OpenOptions::new().append(true).create(true).open(&config)?.write_all(format!("{gap}{LINE}\r\n").as_bytes())?;
+        return equalizer::attach().map_err(|_| Problem::NoAccess);
     }
-
-    let old = |file: &fs::DirEntry| {
-        let file = file.file_name().to_string_lossy().into_owned();
-        file.starts_with("ksound-") && file.ends_with(".dll") && file != name
-    };
-    fs::read_dir(folder)?.flatten().filter(old).for_each(|file| _ = fs::remove_file(file.path()));
-    Ok(())
-}
-
-fn lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
-    text.split(|byte| *byte == b'\n').map(|line| line.trim_ascii())
-}
-
-/// Takes the line and the plugin out again.
-pub fn detach() -> std::io::Result<()> {
-    folder("ConfigPath").map_or(Ok(()), |folder| uninstall(&folder))
-}
-
-fn uninstall(folder: &Path) -> std::io::Result<()> {
-    let config = folder.join("config.txt");
-    let before = fs::read(&config)?;
-    if lines(&before).any(|line| line == LINE.as_bytes()) {
-        let keep: Vec<&[u8]> = before.split_inclusive(|byte| *byte == b'\n').filter(|line| line.trim_ascii() != LINE.as_bytes()).collect();
-        fs::write(&config, keep.concat())?;
+    match () {
+        _ if !own::is_known() => Err(Problem::NotSetUp),
+        _ if own::are_effects_off(guid) => Err(Problem::EffectsOff),
+        _ if own::is_on(guid) => Ok(()),
+        _ => Err(Problem::NotOnYet),
     }
-    for file in fs::read_dir(folder)?.flatten() {
-        let name = file.file_name().to_string_lossy().into_owned();
-        if name == "ksound.txt" || name.starts_with("ksound-") && name.ends_with(".dll") {
-            let _ = fs::remove_file(file.path());
+}
+
+fn put_on() -> Result<(), Problem> {
+    let mut last = Ok(());
+    for id in device::microphones_in_use().iter().rev().filter(|id| attach_to(id) == Err(Problem::NotOnYet)) {
+        let guid = listed(id);
+        last = own::put_on(id, guid).map_err(|_| Problem::NoAccess);
+        if last.is_ok() && !own::is_at_work(id) {
+            own::take_off(&[guid.into()]);
+            last = Err(Problem::NotAtWork);
         }
     }
-    Ok(())
+    last
+}
+
+/// Leaves every microphone as it was before the Soundboard.
+pub fn detach() {
+    let _ = equalizer::detach();
+    own::take_off_all();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use std::time::{Duration, Instant};
 
-    #[test]
-    fn adds_one_line_and_takes_it_out_again() {
-        let folder = std::env::temp_dir().join("ksound-test-hook");
-        let _ = fs::remove_dir_all(&folder);
-        fs::create_dir_all(&folder).unwrap();
-        let (plugin, config) = (folder.join("made.bin"), folder.join("config.txt"));
-        let theirs: &[u8] = b"file:///C:/x.txt\r\nInclude: voice.txt\r\n# Include: \xff\xfe\r\nInclude: pan.txt";
-        fs::write(&config, theirs).unwrap();
-        fs::write(&plugin, "one").unwrap();
-        install(&folder, &plugin, &folder).unwrap();
-        install(&folder, &plugin, &folder).unwrap();
-        let after = fs::read(&config).unwrap();
-        assert_eq!(after, [theirs, b"\r\nInclude: ksound.txt\r\n"].concat());
-        assert_eq!(fs::read(folder.join("equalizer config before.txt")).unwrap(), theirs);
+    const TONE: f32 = 500.0;
 
-        fs::write(&plugin, "two").unwrap();
-        install(&folder, &plugin, &folder).unwrap();
-        let plugins = || fs::read_dir(&folder).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "dll")).count();
-        assert_eq!(plugins(), 1);
-        uninstall(&folder).unwrap();
-        assert_eq!(fs::read(&config).unwrap(), [theirs, b"\r\n"].concat());
-        assert_eq!(plugins(), 0);
-        let _ = fs::remove_dir_all(&folder);
+    /// How much of the tone two seconds of the microphone hold, after half a second to settle.
+    fn listen(engine: &mut crate::engine::Engine, voice: Option<f32>, is_call: bool) -> f32 {
+        let microphone = device::Listener::microphone_for(&device::default_id(true).unwrap(), is_call).unwrap();
+        let (mut sound, start) = (Vec::new(), Instant::now());
+        while start.elapsed().as_secs_f32() < 2.5 {
+            engine.check(voice);
+            let at = Instant::now();
+            while at.elapsed().as_millis() < 500 {
+                let settled = start.elapsed().as_secs_f32() > 0.5;
+                microphone.hear(|part| sound.extend(part.iter().filter(|_| settled).map(|frame| frame[0]))).unwrap();
+            }
+        }
+        // Short pieces, because the two clocks drift apart by whole waves over seconds.
+        let turn = |i: usize| i as f32 * TONE / device::RATE as f32 * std::f32::consts::TAU;
+        let strength = |piece: &[f32]| {
+            let sum = |wave: fn(f32) -> f32| piece.iter().enumerate().map(|(i, v)| v * wave(turn(i % 96))).sum::<f32>();
+            2.0 * sum(f32::sin).hypot(sum(f32::cos)) / piece.len() as f32
+        };
+        let mut pieces: Vec<f32> = sound.chunks_exact(960).map(strength).collect();
+        pieces.sort_by(f32::total_cmp);
+        let tone = pieces.get(pieces.len() / 2).copied().unwrap_or(0.0);
+        println!("call {is_call}: {} frames, in use {}, tone {tone:.5}, voice level {:.4}", sound.len(), engine.mic_in_use(), engine.levels()[2]);
+        tone
     }
 
-    /// Plays a quiet tone into the real microphone and listens for it there. Gives up if any
-    /// other app has the microphone open. `cargo test -p ksound real_microphone -- --ignored --nocapture`
+    fn write_tone(to: &Path) {
+        let samples: Vec<u8> = (0..20 * device::RATE).flat_map(|i| (((i as f32 * TONE / device::RATE as f32 * std::f32::consts::TAU).sin() * 4096.0) as i16).to_le_bytes()).collect();
+        let mut file = b"RIFF".to_vec();
+        file.extend((36 + samples.len() as u32).to_le_bytes());
+        file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        file.extend(device::RATE.to_le_bytes());
+        file.extend((device::RATE * 2).to_le_bytes());
+        file.extend(b"\x02\0\x10\0data");
+        file.extend((samples.len() as u32).to_le_bytes());
+        std::fs::write(to, [file, samples].concat()).unwrap();
+    }
+
+    /// Plays a quiet tone into the microphone in use and listens for it there. Gives up if any other app has the
+    /// microphone open. `cargo test -p ksound real_microphone -- --ignored --nocapture`
     #[test]
-    #[ignore = "changes this PC's Equalizer APO and opens its microphone"]
+    #[ignore = "changes this PC's microphone and opens it"]
     fn real_microphone() {
         device::join_audio();
-        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("..\\target\\release\\kmic.dll");
-        assert!(device::default_id(true).as_deref().is_some_and(is_on));
-        install(&folder("ConfigPath").unwrap(), &plugin, &kit::settings::folder()).unwrap();
         let song = std::env::temp_dir().join("ksound-test-tone.wav");
-        let made = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=500:duration=20"]).arg(&song).status();
-        assert!(made.unwrap().success());
-
+        write_tone(&song);
         let mut engine = crate::engine::Engine::start(std::env::temp_dir().join("ksound-test-note-3.txt"));
         for _ in 0..3 {
             engine.check(None);
             std::thread::sleep(Duration::from_millis(400));
         }
         assert!(!engine.mic_in_use(), "another app is listening");
-
-        let microphone = device::Listener::microphone(&device::default_id(true).unwrap()).unwrap();
-        // How much of a 500 Hz tone two seconds of the microphone hold, after half a second to settle.
-        let listen = |engine: &mut crate::engine::Engine, voice| {
-            let (mut sound, start) = (Vec::new(), Instant::now());
-            while start.elapsed().as_secs_f32() < 2.5 {
-                engine.check(voice);
-                let at = Instant::now();
-                while at.elapsed().as_millis() < 500 {
-                    let settled = start.elapsed().as_secs_f32() > 0.5;
-                    microphone.hear(|part| sound.extend(part.iter().filter(|_| settled).map(|frame| frame[0]))).unwrap();
-                }
-            }
-            // Short pieces, because the two clocks drift apart by whole waves over seconds.
-            let turn = |i: usize| i as f32 * 500.0 / kmic::RATE as f32 * std::f32::consts::TAU;
-            let strength = |piece: &[f32]| {
-                let sum = |wave: fn(f32) -> f32| piece.iter().enumerate().map(|(i, v)| v * wave(turn(i % 96))).sum::<f32>();
-                2.0 * sum(f32::sin).hypot(sum(f32::cos)) / piece.len() as f32
-            };
-            let mut pieces: Vec<f32> = sound.chunks_exact(960).map(strength).collect();
-            pieces.sort_by(f32::total_cmp);
-            let tone = pieces[pieces.len() / 2];
-            println!("weakest {:.5}, strongest {:.5}", pieces[0], pieces[pieces.len() - 1]);
-            println!("{} frames, in use {}, tone {tone:.5}, voice level {:.4}", sound.len(), engine.mic_in_use(), engine.levels()[2]);
-            tone
-        };
-        let before = listen(&mut engine, None);
-        engine.set(Default::default(), 0.0, 1.0, 0.0, Some(1.0));
-        engine.play(1, song.clone(), 0.4, false);
-        let during = listen(&mut engine, Some(1.0));
-        engine.stop(None);
-        engine.set(Default::default(), 0.0, 1.0, 0.0, None);
-        let after = listen(&mut engine, None);
-        let _ = fs::remove_file(song);
-        assert!((0.045..0.055).contains(&during) && before < 0.003 && after < 0.003, "{before} {during} {after}");
+        assert_eq!(attach().or_else(Problem::solve), Ok(()));
+        for is_call in [false, true] {
+            let before = listen(&mut engine, None, is_call);
+            engine.set(Default::default(), 0.0, 1.0, 0.0, Some(1.0));
+            engine.play(1, song.clone(), 0.4, false);
+            let during = listen(&mut engine, Some(1.0), is_call);
+            engine.stop(None);
+            engine.set(Default::default(), 0.0, 1.0, 0.0, None);
+            let after = listen(&mut engine, None, is_call);
+            assert!((0.045..0.055).contains(&during) && before < 0.003 && after < 0.003, "{before} {during} {after}");
+        }
+        let _ = std::fs::remove_file(song);
     }
 
     /// `cargo test -p ksound this_pc -- --ignored --nocapture`
@@ -214,8 +193,10 @@ mod tests {
     #[ignore = "describes this PC"]
     fn this_pc() {
         device::join_audio();
-        let microphone = device::default_id(true);
-        println!("folder {:?}\nmicrophone {microphone:?}\nswitched on {}", folder("ConfigPath"), microphone.as_deref().is_some_and(is_on));
+        println!("our effect is known: {}", own::is_known());
+        for id in device::microphones_in_use() {
+            println!("{id}: Equalizer APO {}, ours {}, effects off {}", equalizer::is_on(listed(&id)), own::is_on(listed(&id)), own::are_effects_off(listed(&id)));
+        }
         device::speakers().iter().for_each(|(id, name)| println!("{name}  {id}"));
     }
 }

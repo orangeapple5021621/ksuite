@@ -21,13 +21,6 @@ pub enum Item {
     Line,
 }
 
-/// Opens a website or a program the way Start does.
-pub fn open(target: &Path) {
-    if let Some(bar) = kit::sibling("kshell.exe") {
-        let _ = Command::new(bar).arg("--open").arg(target).arg("open").spawn();
-    }
-}
-
 /// Shows a menu and returns the number picked, or 0.
 pub fn menu(win: Win, items: &[Item], x: f32, y: f32) -> usize {
     popup::show(win, win.screen(x, y), items.iter().map(entry).collect()).unwrap_or(0) as usize

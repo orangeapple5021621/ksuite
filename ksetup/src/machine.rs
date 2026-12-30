@@ -1,10 +1,11 @@
 //! What needs an administrator. It runs as a second copy of this program that Windows asks about once.
 
 use crate::change::{self, number, text, Change};
-use crate::{ban, bloat, running, tune};
+use crate::{ban, bloat, running, screens, sound, tune};
 use kit::registry::{subkeys, MACHINE};
 use std::path::{Path, PathBuf};
 use windows::core::*;
+use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::TaskScheduler::*;
 use windows::Win32::System::Threading::*;
@@ -14,8 +15,10 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 const OPTIONS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
 const GUARD: &str = "K Suite";
+/// What an update of Windows brings back, until `watch` runs.
+const GUARDED: [Part; 2] = [Part::Replace, Part::Screens];
 /// Programs that Windows itself starts. Those must lie where only administrators can change them.
-pub const COPIES: [&str; 4] = ["ktask.exe", "knote.exe", "kfiles.exe", "ksetup.exe"];
+const REPLACING: [&str; 4] = ["ktask.exe", "knote.exe", "kfiles.exe", "ksetup.exe"];
 
 const SIGN_IN: [(&str, &str); 5] = [
     (r"Windows\System", "DisableAcrylicBackgroundOnLogon"),
@@ -34,10 +37,20 @@ pub enum Part {
     Apps,
     /// The lock and sign-in screens without an address, a network button, notifications or widgets.
     SignIn,
+    /// What the Soundboard needs to reach the microphone.
+    Sound,
+    /// Windows' own Settings, Control Panel, consoles and small tools leave.
+    Screens,
 }
 
 impl Part {
-    pub const ALL: [Self; 4] = [Self::Replace, Self::Tune, Self::Apps, Self::SignIn];
+    pub const ALL: [Self; 6] = [Self::Replace, Self::Tune, Self::Apps, Self::SignIn, Self::Sound, Self::Screens];
+
+    /// Not part of installing. Files in the place of Windows' own are what virus scanners look for, so this only
+    /// happens where somebody wants it.
+    pub fn is_asked_for(self) -> bool {
+        self == Self::Screens
+    }
 
     /// Reads names with commas between them.
     pub fn named(names: &str) -> Option<Vec<Self>> {
@@ -50,6 +63,8 @@ impl Part {
             Self::Tune => "tune",
             Self::Apps => "apps",
             Self::SignIn => "signin",
+            Self::Sound => "sound",
+            Self::Screens => "screens",
         }
     }
 
@@ -60,6 +75,18 @@ impl Part {
             // What has gone once and is back was wanted.
             Self::Apps => bloat::machine(user).into_iter().filter(|change| !change::is_noted(change, &self.record())).collect(),
             Self::SignIn => SIGN_IN.map(|(key, name)| number(true, &format!(r"SOFTWARE\Policies\Microsoft\{key}"), name, 1)).into(),
+            Self::Sound => sound::changes(&folder().join(sound::FILE)),
+            Self::Screens => screens::changes(user),
+        }
+    }
+
+    /// The programs and libraries it needs where only administrators can change them.
+    fn copies(self) -> &'static [&'static str] {
+        match self {
+            Self::Replace => &REPLACING,
+            Self::Sound => &[sound::FILE],
+            Self::Screens => &screens::COPIES,
+            _ => &[],
         }
     }
 
@@ -67,6 +94,11 @@ impl Part {
     pub fn record(self) -> PathBuf {
         folder().join(format!("{} before.txt", self.name()))
     }
+}
+
+/// Whether a program is also needed where only administrators can change it.
+pub fn is_copied(name: &str) -> bool {
+    Part::ALL.iter().any(|part| part.copies().contains(&name))
 }
 
 pub fn folder() -> PathBuf {
@@ -101,7 +133,7 @@ fn replaced(user: &str) -> Vec<Change> {
 pub fn ask(parts: &[Part], on: bool, granted: &dyn Fn()) -> bool {
     let (Ok(own), Ok(user)) = (std::env::current_exe(), ban::own_user()) else { return false };
     // An installer has nothing beside it, and what it has just installed does.
-    let own = Some(own).filter(|own| own.with_file_name(COPIES[0]).exists()).unwrap_or_else(|| kit::settings::folder().join("ksetup.exe"));
+    let own = Some(own).filter(|own| own.with_file_name(REPLACING[0]).exists()).unwrap_or_else(|| kit::settings::folder().join("ksetup.exe"));
     let own = HSTRING::from(own.as_os_str());
     let names: Vec<_> = parts.iter().map(|part| part.name()).collect();
     let options = HSTRING::from(format!("--machine {} {} {user}", names.join(","), if on { "on" } else { "off" }));
@@ -143,25 +175,30 @@ fn turn(part: Part, on: bool, user: &str) -> std::io::Result<Vec<String>> {
     let folder = folder();
     if !on {
         change::undo(&part.record());
-        if part == Part::Replace {
+        if !GUARDED.iter().any(|part| part.record().exists()) {
             let _ = guard(None);
-            COPIES.iter().for_each(|name| clear(&folder.join(name)));
         }
+        if part == Part::Sound {
+            sound::left_for_others().iter().for_each(Change::make);
+        }
+        part.copies().iter().for_each(|name| clear(&folder.join(name)));
         // Stays as long as another part has its record here.
-        let _ = std::fs::remove_dir(folder);
+        if std::fs::remove_dir(&folder).is_err() {
+            remove_at_the_next_start(&folder);
+        }
         return Ok(Vec::new());
     }
     std::fs::create_dir_all(&folder)?;
-    if part == Part::Replace {
-        let from = std::env::current_exe()?;
-        COPIES.iter().try_for_each(|name| put(&from.with_file_name(name), &folder.join(name)))?;
-    }
+    let from = std::env::current_exe()?;
+    part.copies().iter().try_for_each(|name| put(&from.with_file_name(name), &folder.join(name)))?;
     if part == Part::Apps && ban::own_user().is_ok_and(|own| own == user) {
         bloat::remove_one_drive(&kit::settings::folder());
     }
     let mut left: Vec<String> = change::make(&part.changes(user), &part.record())?.iter().map(|change| format!("{change:?}\n")).collect();
     if part == Part::Replace {
         running::end(&system_apps());
+    }
+    if GUARDED.contains(&part) {
         left.extend(guard(Some(user)).err().map(|error| format!("guard: {error}\n")));
     }
     Ok(left)
@@ -169,7 +206,10 @@ fn turn(part: Part, on: bool, user: &str) -> std::io::Result<Vec<String>> {
 
 /// Runs at every sign-in: an update of Windows puts fresh files in place, which nothing is said about yet.
 pub fn watch(user: &str) {
-    if Part::Replace.record().exists() && change::make(&replaced(user), &Part::Replace.record()).is_ok() {
+    for part in GUARDED.into_iter().filter(|part| part.record().exists()) {
+        let _ = change::make(&part.changes(user), &part.record());
+    }
+    if Part::Replace.record().exists() {
         running::end(&system_apps());
     }
 }
@@ -183,9 +223,14 @@ fn put(from: &Path, to: &Path) -> std::io::Result<()> {
 fn clear(file: &Path) {
     let aside = file.with_extension("old");
     let _ = std::fs::remove_file(&aside);
-    if std::fs::remove_file(file).is_err() {
-        let _ = std::fs::rename(file, aside);
+    if std::fs::remove_file(file).is_err() && std::fs::rename(file, &aside).is_ok() {
+        remove_at_the_next_start(&aside);
     }
+}
+
+/// Folders only go if they are empty by then.
+fn remove_at_the_next_start(path: &Path) {
+    let _ = unsafe { MoveFileExW(&HSTRING::from(path.as_os_str()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
 }
 
 /// Sets up `watch` for a user, or takes it away.

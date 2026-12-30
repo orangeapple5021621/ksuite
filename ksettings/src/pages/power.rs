@@ -22,6 +22,7 @@ pub fn read() -> Vec<Group> {
             let _ = unsafe { PowerSetActiveScheme(None, Some(&plans[i])) };
         }));
     }
+    rows.push(Row::inside("\u{E9E9}", "Everything in this plan", super::Page::Plan).note("Processor, USB, drives and more"));
     let battery = battery();
     rows.extend(battery.map(|full| Row::meter("\u{E83F}", "Battery", full, crate::rows::percent(full))));
     let waits = |on_battery: bool| {
@@ -51,7 +52,7 @@ pub fn read() -> Vec<Group> {
 }
 
 /// How full the battery is, or None if there is none.
-fn battery() -> Option<f32> {
+pub fn battery() -> Option<f32> {
     let mut status = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
     let is_there = status.BatteryFlag & 128 == 0 && status.BatteryFlag != 255;
@@ -112,7 +113,7 @@ fn words(minutes: u32) -> String {
     }
 }
 
-fn active() -> Option<GUID> {
+pub fn active() -> Option<GUID> {
     unsafe {
         let mut plan = std::ptr::null_mut();
         if PowerGetActiveScheme(None, &mut plan) != ERROR_SUCCESS {

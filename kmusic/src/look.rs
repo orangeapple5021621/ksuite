@@ -1,138 +1,280 @@
-//! How the page looks: in the suite's colours, as the user's own Spotify (made with Spicetify),
-//! or as Spotify made it.
+//! Everything that can be set about Spotify's look: one table that the file, the window and the page go by.
 
-use kit::{rgb, theme, Color};
+use kit::theme;
+use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-pub struct Look {
-    pub name: &'static str,
-    pub css: String,
-    pub back: Color,
-    pub ink: Color,
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    /// Lowest, highest, step and unit.
+    Number(f32, f32, f32, &'static str),
+    Switch,
+    Choice(&'static [&'static str]),
+    /// Nothing means that the look decides.
+    Colour,
+    Font,
+    /// A picture, a GIF, a film, or a folder with several of them.
+    Picture,
+    File,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Group {
+    Colours,
+    Background,
+    Panels,
+    Letters,
+    Motion,
+    Clean,
+}
+
+pub struct Field {
+    pub group: Group,
+    pub name: &'static str,
+    pub kind: Kind,
+    pub usual: &'static str,
+    /// Another setting, and the values of it with which this one means anything.
+    pub needs: Option<(&'static str, &'static [&'static str])>,
+    pub note: &'static str,
+}
+
+const fn field(group: Group, name: &'static str, kind: Kind, usual: &'static str, note: &'static str) -> Field {
+    Field { group, name, kind, usual, needs: None, note }
+}
+
+const fn only(group: Group, name: &'static str, kind: Kind, usual: &'static str, of: &'static str, with: &'static [&'static str], note: &'static str) -> Field {
+    Field { group, name, kind, usual, needs: Some((of, with)), note }
+}
+
+use Group::*;
+use Kind::*;
+
+const PICTURES: &[&str] = &["my own", "the cover"];
+const ANY: &[&str] = &["my own", "the cover", "two colours"];
+
+pub const FIELDS: &[Field] = &[
+    field(Colours, "tone", Choice(&["like the suite", "light", "dark", "as Spotify made it"]), "like the suite", ""),
+    field(Colours, "accent", Colour, "", "Buttons, progress and what is chosen"),
+    field(Colours, "accent from the cover", Switch, "no", "Follows the song that plays"),
+    field(Colours, "page", Colour, "", "Behind everything"),
+    field(Colours, "panels", Colour, "", ""),
+    field(Colours, "letters", Colour, "", ""),
+    field(Colours, "quiet letters", Colour, "", "Artists, times and hints"),
+    field(Background, "behind", Choice(&["nothing", "my own", "the cover", "two colours"]), "nothing", ""),
+    only(Background, "picture", Picture, "", "behind", &["my own"], "A picture, a GIF, an MP4 or WebM film, or a folder with several"),
+    only(Background, "next picture", Number(0.0, 120.0, 1.0, "min"), "10", "behind", &["my own"], "For a folder"),
+    only(Background, "fit", Choice(&["fill", "whole", "stretch", "tile"]), "fill", "behind", &["my own"], ""),
+    only(Background, "speed", Number(25.0, 200.0, 5.0, "%"), "100", "behind", &["my own"], "For films"),
+    only(Background, "first colour", Colour, "", "behind", &["two colours"], ""),
+    only(Background, "second colour", Colour, "", "behind", &["two colours"], ""),
+    only(Background, "direction", Number(0.0, 360.0, 15.0, "\u{B0}"), "135", "behind", &["two colours"], ""),
+    only(Background, "blur", Number(0.0, 100.0, 2.0, "px"), "0", "behind", PICTURES, ""),
+    only(Background, "brightness", Number(10.0, 150.0, 5.0, "%"), "100", "behind", ANY, ""),
+    only(Background, "colourfulness", Number(0.0, 200.0, 5.0, "%"), "100", "behind", ANY, ""),
+    only(Background, "drift", Switch, "no", "behind", PICTURES, "Moves slowly, like a living wallpaper"),
+    only(Background, "rest in the background", Switch, "yes", "behind", ANY, "Nothing moves while Spotify isn't seen"),
+    field(Panels, "solid", Number(0.0, 100.0, 5.0, "%"), "100", "Less lets the background through"),
+    field(Panels, "frosted", Number(0.0, 60.0, 2.0, "px"), "0", "Blurs what is behind the panels"),
+    field(Panels, "rounding", Number(0.0, 32.0, 1.0, "px"), "14", ""),
+    field(Panels, "gap", Number(0.0, 24.0, 1.0, "px"), "8", ""),
+    field(Panels, "edges", Choice(&["none", "thin", "strong", "dashed"]), "thin", ""),
+    field(Panels, "player", Choice(&["at the edge", "floating"]), "at the edge", ""),
+    field(Panels, "covers", Choice(&["rounded", "square", "round"]), "rounded", ""),
+    field(Letters, "font", Font, "", ""),
+    field(Letters, "size", Number(80.0, 140.0, 5.0, "%"), "100", ""),
+    field(Letters, "lyrics", Number(70.0, 200.0, 5.0, "%"), "100", ""),
+    field(Letters, "thick", Switch, "no", ""),
+    field(Motion, "motion", Choice(&["springy", "calm", "none"]), "springy", ""),
+    field(Motion, "turning cover", Switch, "no", "The cover of the song turns like a record while it plays"),
+    field(Motion, "soft lyrics", Switch, "yes", "Lines that aren't sung right now blur a little"),
+    field(Clean, "hide offers", Switch, "yes", "Premium buttons, banners and sponsored cards. Spoken adverts belong to a free account and stay"),
+    field(Clean, "hide friends", Switch, "no", ""),
+    field(Clean, "hide legal links", Switch, "yes", ""),
+    field(Clean, "hide podcasts", Switch, "no", "Their row on the start page and in the library"),
+    field(Clean, "hide song films", Switch, "no", "The short films in place of the cover"),
+    field(Clean, "own styles", File, "", "A CSS file of yours, on top of everything"),
+];
+
+pub const PAGES: [(Group, &str, &str); 6] = [
+    (Colours, "\u{E790}", "Colours"),
+    (Background, "\u{E8B9}", "Background"),
+    (Panels, "\u{E8A9}", "Panels"),
+    (Letters, "\u{E8D2}", "Letters"),
+    (Motion, "\u{E945}", "Motion"),
+    (Clean, "\u{E74D}", "Tidy up"),
+];
+
+/// Looks to begin with, each with what it changes.
+pub const READY: [(&str, &[(&str, &str)]); 8] = [
+    ("Suite", &[]),
+    ("Night", &[("tone", "dark")]),
+    ("Glass", &[("tone", "dark"), ("behind", "the cover"), ("blur", "60"), ("brightness", "60"), ("colourfulness", "140"), ("drift", "yes"), ("solid", "35"), ("frosted", "30"), ("rounding", "18"), ("player", "floating"), ("accent from the cover", "yes")]),
+    ("Morning", &[("tone", "light"), ("behind", "two colours"), ("first colour", "FFD9B8"), ("second colour", "C9D8FF"), ("solid", "60"), ("frosted", "24"), ("rounding", "20"), ("player", "floating")]),
+    ("Record", &[("tone", "dark"), ("page", "120D0A"), ("panels", "1C1511"), ("accent", "E8A860"), ("covers", "round"), ("turning cover", "yes")]),
+    ("Terminal", &[("tone", "dark"), ("page", "0A0A0A"), ("panels", "0A0A0A"), ("accent", "FFFFFF"), ("font", "Cascadia Mono"), ("edges", "dashed"), ("rounding", "4"), ("gap", "14"), ("covers", "square"), ("motion", "calm")]),
+    ("Paper", &[("tone", "light"), ("page", "EFE9DD"), ("panels", "FBF7EE"), ("letters", "3A3128"), ("quiet letters", "85796A"), ("accent", "B4542C"), ("font", "Georgia"), ("rounding", "6")]),
+    ("Spotify", &[("tone", "as Spotify made it"), ("rounding", "8"), ("edges", "none"), ("motion", "none"), ("hide legal links", "no"), ("soft lyrics", "no"), ("hide offers", "no")]),
+];
+
+pub fn about(name: &str) -> Option<&'static Field> {
+    FIELDS.iter().find(|field| field.name == name)
+}
+
+/// What was chosen. Everything else is as usual.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Look(Map<String, Value>);
+
 impl Look {
-    pub fn load(wanted: &str) -> Self {
-        // The page has no dark look of its own, but Spotify's is black already.
-        let wanted = if wanted != "custom" && theme::is_dark() { "original" } else { wanted };
-        let own = || spicetify(&PathBuf::from(std::env::var_os("APPDATA")?).join("spicetify"));
-        match (wanted, if wanted == "custom" { own() } else { None }) {
-            ("original", _) => {
-                let css = "#global-nav-bar { padding-right: 124px !important; app-region: drag; } :root { --window-ink: #fff; }".into();
-                Self { name: "original", css, back: rgb(0x000000), ink: rgb(0xFFFFFF) }
-            }
-            (_, Some(look)) => look,
-            _ => {
-                let accent = theme::accent().rgb;
-                let css = format!(":root {{ --accent: #{accent:06x}; }}\n{}", include_str!("page.css"));
-                Self { name: "light", css, back: rgb(0xF5F5F7), ink: rgb(0x1D1D1F) }
-            }
+    pub fn of(changes: &[(&str, &str)]) -> Self {
+        let mut look = Self::default();
+        changes.iter().for_each(|(name, value)| look.set(name, value));
+        look
+    }
+
+    /// Leaves out what isn't a setting, or isn't possible.
+    pub fn read(text: &str) -> Self {
+        let all: Map<String, Value> = serde_json::from_str(text).unwrap_or_default();
+        let mut look = Self::default();
+        all.iter().filter_map(|(name, value)| Some((name, value.as_str()?))).for_each(|(name, value)| look.set(name, value));
+        look
+    }
+
+    pub fn text(&self) -> String {
+        serde_json::to_string_pretty(&self.0).unwrap_or_default()
+    }
+
+    pub fn get(&self, name: &str) -> &str {
+        self.0.get(name).and_then(Value::as_str).or_else(|| about(name).map(|field| field.usual)).unwrap_or_default()
+    }
+
+    pub fn number(&self, name: &str) -> f32 {
+        self.get(name).parse().unwrap_or(0.0)
+    }
+
+    pub fn is(&self, name: &str) -> bool {
+        self.get(name) == "yes"
+    }
+
+    pub fn colour(&self, name: &str) -> Option<u32> {
+        colour(self.get(name))
+    }
+
+    pub fn is_own(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    pub fn set(&mut self, name: &str, value: &str) {
+        let Some(field) = about(name).filter(|field| fits(field.kind, value)) else { return };
+        if value == field.usual {
+            self.0.remove(name);
+        } else {
+            self.0.insert(name.into(), value.into());
         }
+    }
+
+    /// Whether a setting does anything with the others as they are.
+    pub fn matters(&self, field: &Field) -> bool {
+        field.needs.is_none_or(|(of, with)| with.contains(&self.get(of)))
+    }
+
+    pub fn is_dark(&self) -> bool {
+        match self.get("tone") {
+            "light" => false,
+            "like the suite" => theme::is_dark(),
+            _ => true,
+        }
+    }
+
+    pub fn is_original(&self) -> bool {
+        self.get("tone") == "as Spotify made it"
     }
 }
 
-/// Reads the colours, fonts and borders of the theme that Spicetify uses now.
-fn spicetify(folder: &Path) -> Option<Look> {
-    let settings = std::fs::read_to_string(folder.join("config-xpui.ini")).ok()?;
-    let theme = folder.join("Themes").join(entry(&settings, "Setting", "current_theme")?);
-    let colors = std::fs::read_to_string(theme.join("color.ini")).ok()?;
-    let style = std::fs::read_to_string(theme.join("user.css")).unwrap_or_default();
-    Some(dress(&colors, entry(&settings, "Setting", "color_scheme").unwrap_or_default(), &style))
+fn fits(kind: Kind, value: &str) -> bool {
+    match kind {
+        Number(low, high, ..) => value.parse::<f32>().is_ok_and(|number| (low..=high).contains(&number)),
+        Switch => ["yes", "no"].contains(&value),
+        Choice(all) => all.contains(&value),
+        Colour => value.is_empty() || colour(value).is_some(),
+        // These end up within quotes.
+        Font => value.len() < 80 && !value.contains(['"', '\\', ';', '{', '}', '<', '\n']),
+        Picture | File => !value.contains(['"', '\n']),
+    }
 }
 
-fn dress(colors: &str, scheme: &str, style: &str) -> Look {
-    let named = section(colors, scheme).or_else(|| section(colors, colors.split_once('[')?.1.split_once(']')?.0)).unwrap_or_default();
-    let paints: Vec<(&str, u32)> = entries(named).filter_map(|(name, value)| Some((name, color(value)?))).collect();
-    let paint = |name: &str, other: u32| rgb(paints.iter().find(|known| known.0 == name).map_or(other, |known| known.1));
-    let style = without_notes(style);
-    let settings: Vec<&str> = root(&style).split(';').map(str::trim).filter(|line| line.starts_with("--")).collect();
-    let font = settings.iter().find_map(|line| line.strip_prefix("--font-family:")).unwrap_or_default();
-    let imports: String = imports(&style).map(|address| format!("@import url(\"{}\");\n", only(address, font))).collect();
-    let paints: String = paints.iter().map(|(name, value)| format!("--spice-{name}: #{value:06x}; ")).collect();
-    let css = format!("{imports}:root {{ {paints}{}; }}\n{}", settings.join("; "), include_str!("custom.css"));
-    Look { name: "custom", css, back: paint("main", 0x000000), ink: paint("text", 0xFFFFFF) }
+pub fn colour(text: &str) -> Option<u32> {
+    (text.len() == 6).then(|| u32::from_str_radix(text, 16).ok()).flatten()
 }
 
-fn section<'a>(text: &'a str, name: &str) -> Option<&'a str> {
-    let start = text.find(&format!("[{name}]"))? + name.len() + 2;
-    let rest = &text[start..];
-    Some(&rest[..rest.find("\n[").unwrap_or(rest.len())])
+fn folder() -> PathBuf {
+    kit::settings::folder().join("music")
 }
 
-fn entries(section: &str) -> impl Iterator<Item = (&str, &str)> {
-    section.lines().filter_map(|line| line.split_once('=')).map(|(name, value)| (name.trim(), value.trim()))
+pub fn load() -> Look {
+    Look::read(&std::fs::read_to_string(folder().join("look.json")).unwrap_or_default())
 }
 
-fn entry<'a>(text: &'a str, inside: &str, name: &str) -> Option<&'a str> {
-    entries(section(text, inside)?).find(|(known, value)| *known == name && !value.is_empty()).map(|(_, value)| value)
+pub fn save(look: &Look) {
+    let _ = std::fs::create_dir_all(folder());
+    let _ = std::fs::write(folder().join("look.json"), look.text());
 }
 
-fn color(value: &str) -> Option<u32> {
-    let digits = value.split([';', ' ']).next()?.trim_start_matches('#');
-    (digits.len() == 6).then(|| u32::from_str_radix(digits, 16).ok()).flatten()
+fn looks() -> PathBuf {
+    folder().join("looks")
 }
 
-fn without_notes(css: &str) -> String {
-    let mut parts = css.split("/*");
-    let first = parts.next().unwrap_or_default().to_string();
-    parts.fold(first, |all, part| all + part.split_once("*/").map_or("", |(_, rest)| rest))
+/// Looks that were kept, by name.
+pub fn kept() -> Vec<(String, Look)> {
+    let mut all: Vec<_> = std::fs::read_dir(looks()).into_iter().flatten().flatten().map(|file| file.path()).filter(|path| path.extension().is_some_and(|kind| kind == "json")).filter_map(|path| Some((path.file_stem()?.to_string_lossy().into_owned(), Look::read(&std::fs::read_to_string(&path).ok()?)))).collect();
+    all.sort_by_key(|(name, _)| name.to_lowercase());
+    all
 }
 
-/// What stands in the first `:root { … }`.
-fn root(css: &str) -> &str {
-    let inside = css.split_once(":root").and_then(|(_, rest)| rest.split_once('{')).and_then(|(_, rest)| rest.split_once('}'));
-    inside.map_or("", |(inside, _)| inside)
+fn file_of(name: &str) -> PathBuf {
+    let name: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { ' ' } else { c }).collect();
+    looks().join(format!("{}.json", name.trim().trim_end_matches('.')))
 }
 
-fn imports<'a>(css: &'a str) -> impl Iterator<Item = &'a str> {
-    let address = |rest: &'a str| rest.trim_start_matches(['"', '\'']).split(['"', '\'', ')']).next();
-    css.split("@import url(").skip(1).filter_map(address).filter(|address| address.starts_with("https://"))
+pub fn keep(name: &str, look: &Look) {
+    let _ = std::fs::create_dir_all(looks());
+    let _ = std::fs::write(file_of(name), look.text());
 }
 
-/// A theme may ask Google for every font it offers; only the one in use is worth loading.
-fn only(address: &str, font: &str) -> String {
-    let first = font.split(',').next().unwrap_or_default().trim().trim_matches(['"', '\'']).replace(' ', "+");
-    let (site, asked) = address.split_once('?').unwrap_or((address, ""));
-    let family = asked.split('&').find(|part| part.strip_prefix("family=").is_some_and(|name| name.split(':').next() == Some(&first)));
-    family.map_or(address.to_string(), |family| format!("{site}?{family}&display=swap"))
+pub fn drop(name: &str) {
+    let _ = std::fs::remove_file(file_of(name));
+}
+
+pub const FILMS: [&str; 4] = ["mp4", "webm", "m4v", "mov"];
+pub const STILLS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "svg"];
+
+pub fn is_picture(file: &Path) -> bool {
+    file.extension().map(|kind| kind.to_string_lossy().to_lowercase()).is_some_and(|kind| FILMS.contains(&kind.as_str()) || STILLS.contains(&kind.as_str()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const COLORS: &str = "; notes\n[Other]\nmain = 111111\n\n[Mono chrome]\naccent   = FFFFFF\nmain = 0a0B0c ; page\nodd = ${xrdb:color1}\n\n[Last]\nmain = 222222\n";
-    const STYLE: &str = r#"/* @import url("https://no.example/a"); */
-@import url("https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400&family=Roboto+Mono:ital,wght@0,100..700;1,100..700&display=swap");
-@import url('https://other.example/asciid');
-@import url("http://plain.example/x");
-:root { --font-family: "Roboto Mono", monospace; /* --font-family: 'No'; */ --border-style: dashed; color: red; }
-:root { --later: 1; }"#;
-
     #[test]
-    fn reads_the_theme_spicetify_uses() {
-        let look = dress(COLORS, "Mono chrome", STYLE);
-        assert_eq!((look.back.rgb, look.ink.rgb), (0x0A0B0C, 0xFFFFFF));
-        let expected = "@import url(\"https://fonts.googleapis.com/css2?family=Roboto+Mono:ital,wght@0,100..700;1,100..700&display=swap\");\n\
-            @import url(\"https://other.example/asciid\");\n\
-            :root { --spice-accent: #ffffff; --spice-main: #0a0b0c; --font-family: \"Roboto Mono\", monospace; --border-style: dashed; }\n";
-        assert!(look.css.starts_with(expected), "{}", &look.css[..expected.len().min(look.css.len())]);
-        assert_eq!(dress(COLORS, "gone", "").back.rgb, 0x111111, "an unknown scheme gives the first one");
+    fn only_what_is_possible_is_kept() {
+        let look = Look::read(r#"{"solid":"40","blur":"900","accent":"red","tone":"dark","nothing":"x","font":"a\"b","rounding":"14","picture":"C:\\a.gif"}"#);
+        assert_eq!((look.get("solid"), look.get("blur"), look.get("accent"), look.get("tone"), look.get("font")), ("40", "0", "", "dark", ""));
+        assert!(!look.is_own("rounding") && !look.is_own("nothing") && look.get("picture") == r"C:\a.gif");
+        assert_eq!(Look::read(&look.text()), look);
+        assert_eq!(Look::read("broken"), Look::default());
     }
 
     #[test]
-    fn reads_the_settings_and_survives_without_them() {
-        let settings = "[Setting]\r\ncurrent_theme          = text\r\ncolor_scheme =\r\n[Preprocesses]\r\ncolor_scheme = wrong\r\n";
-        assert_eq!((entry(settings, "Setting", "current_theme"), entry(settings, "Setting", "color_scheme")), (Some("text"), None));
-        assert!(spicetify(Path::new("C:\\nowhere")).is_none());
-        assert_eq!(dress("", "", "").back.rgb, 0);
-    }
-
-    /// `cargo test -p kmusic this_pc -- --ignored --nocapture`
-    #[test]
-    #[ignore = "describes this PC"]
-    fn this_pc() {
-        let look = Look::load("custom");
-        println!("{} {:06x} {:06x}\n{}", look.name, look.back.rgb, look.ink.rgb, look.css.split("/* The user's").next().unwrap());
+    fn the_table_makes_sense() {
+        for field in FIELDS {
+            assert!(fits(field.kind, field.usual), "{}", field.name);
+            assert_eq!(FIELDS.iter().filter(|other| other.name == field.name).count(), 1);
+            if let Some((of, with)) = field.needs {
+                assert!(matches!(about(of).unwrap().kind, Choice(all) if with.iter().all(|value| all.contains(value))));
+            }
+        }
+        for (name, changes) in READY {
+            assert_eq!(Look::of(changes).0.len(), changes.iter().filter(|(field, value)| about(field).unwrap().usual != *value).count(), "{name} sets something that doesn't exist");
+        }
     }
 }

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod app;
 mod ask;
 mod beside;
 mod bell;
@@ -45,7 +46,7 @@ use std::path::PathBuf;
 use view::Chat;
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::DragAcceptFiles;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, SW_SHOWNORMAL};
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -58,6 +59,10 @@ fn main() {
         key::Key::forget();
         return native::forget();
     }
+    if arguments == ["--quit"] {
+        return native::running().into_iter().for_each(|window| Win { hwnd: window }.post(view::END, 0, 0));
+    }
+    let is_away = arguments == ["--away"];
     // Anything else is a file that somebody wants to send.
     let files: Vec<PathBuf> = arguments.iter().filter_map(|path| std::path::absolute(path).ok()).filter(|path| path.is_file()).collect();
     if let Some(window) = native::running() {
@@ -77,7 +82,12 @@ fn main() {
     native::hide_from_screens(win);
     win.tell(Event::User(view::START, 0, 0));
     win.lively(kit::act::HOME);
-    win.show(SW_SHOWNORMAL);
-    win.focus();
+    if !is_away {
+        win.show(SW_SHOWNORMAL);
+        win.focus();
+    }
     kit::window::run();
+    // The page can't end while it stands in a window that listens to nobody.
+    let _ = unsafe { DestroyWindow(win.hwnd) };
+    page::settle();
 }

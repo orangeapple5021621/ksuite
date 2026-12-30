@@ -1,5 +1,6 @@
 //! Tangerine's own pages: the one in new tabs, and the one that stands where a harmful page would be.
 
+use crate::bring;
 use crate::guard::{self, Piece};
 use crate::text::*;
 use cef::*;
@@ -47,11 +48,11 @@ wrap_preference_observer! {
 }
 
 /// `text` as it may stand between quotes in a script of a page.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"").replace('<', "\\x3c").replace(['\n', '\r'], "")
 }
 
-fn fruit() -> String {
+pub fn fruit() -> String {
     format!("data:image/svg+xml,{}", fruit::SVG.trim().replace('%', "%25").replace('#', "%23").replace('"', "'"))
 }
 
@@ -74,12 +75,14 @@ wrap_scheme_handler_factory! {
             }
             let address = plain(&request.url());
             let harmful = address.strip_prefix(ADDRESS)?.strip_prefix("anyway?").and_then(|asked| asked.strip_prefix(pass())).and_then(|asked| asked.strip_prefix('&'));
-            let page = match harmful {
-                Some(harmful) => {
+            let own = address.strip_prefix(ADDRESS).and_then(|own| bring::page(own, pass()));
+            let page = match (harmful, own) {
+                (_, Some(own)) => own,
+                (Some(harmful), _) => {
                     guard::allow(harmful);
                     format!("<script>location.replace(\"{}\")</script>", quoted(harmful))
                 }
-                None => include_str!("home.html").replace("{fruit}", &fruit()).replace("{count}", &guard::total().to_string()).replace("{search}", &quoted(SEARCH.read().ok()?.as_str())),
+                _ => include_str!("home.html").replace("{bring}", &bring::is_worth_a_word().to_string()).replace("{fruit}", &fruit()).replace("{count}", &guard::total().to_string()).replace("{search}", &quoted(SEARCH.read().ok()?.as_str())),
             };
             Some(guard::serve(Piece::new("text/html", page)))
         }

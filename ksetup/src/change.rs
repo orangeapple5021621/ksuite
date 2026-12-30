@@ -1,10 +1,12 @@
 //! Changes to Windows that can be taken back: what was there before is written down first.
 
+use crate::depart::{self, Stand};
 use crate::edge::{COPILOT, EDGE};
 use crate::{ban, packages};
 use std::path::{Path, PathBuf};
 use windows::core::*;
-use windows::Win32::Foundation::{ERROR_SUCCESS, VARIANT_BOOL};
+use windows::Wdk::System::Registry::NtDeleteKey;
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, HANDLE, VARIANT_BOOL};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Services::*;
@@ -14,6 +16,8 @@ use windows::Win32::System::Variant::VARIANT;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Value { machine: bool, key: String, name: String, to: Vec<u8>, kind: u32 },
+    /// A value of the machine that goes, and its key too if nothing else is in there.
+    Absent { key: String, name: String },
     /// A key of the machine that says something just by being there.
     Key(String),
     /// A service and how it starts.
@@ -27,6 +31,8 @@ pub enum Change {
     Copilot,
     /// An app, by its family, that new accounts no longer get.
     NewAccounts(String),
+    /// A file or folder of Windows that leaves, and what stands there instead.
+    Gone { file: PathBuf, stand: Stand },
 }
 
 pub fn number(machine: bool, key: &str, name: &str, to: u32) -> Change {
@@ -38,14 +44,25 @@ pub fn text(machine: bool, key: &str, name: &str, to: &str) -> Change {
     Change::Value { machine, key: key.into(), name: name.into(), to, kind: REG_SZ.0 }
 }
 
+pub fn absent(key: &str, name: &str) -> Change {
+    Change::Absent { key: key.into(), name: name.into() }
+}
+
+/// Several lines in one value.
+pub fn lines(machine: bool, key: &str, name: &str, to: &[&str]) -> Change {
+    let to = to.iter().flat_map(|line| line.encode_utf16().chain([0])).chain([0]).flat_map(u16::to_le_bytes).collect();
+    Change::Value { machine, key: key.into(), name: name.into(), to, kind: REG_MULTI_SZ.0 }
+}
+
 /// What was there, as text for the record: nothing, or a kind and its content.
 type Before = Option<String>;
 
 impl Change {
     /// Names the thing that is changed, whatever it is changed to.
-    fn place(&self) -> String {
+    pub fn place(&self) -> String {
         match self {
             Self::Value { machine, key, name, .. } => format!("value\t{}\t{key}\t{name}", if *machine { "machine" } else { "user" }),
+            Self::Absent { key, name } => format!("absent\t{key}\t{name}"),
             Self::Key(key) => format!("key\t{key}"),
             Self::Service { name, .. } => format!("service\t{name}"),
             Self::Task(path) => format!("task\t{path}"),
@@ -53,6 +70,7 @@ impl Change {
             Self::Edge => "edge".into(),
             Self::Copilot => "copilot".into(),
             Self::NewAccounts(family) => format!("new accounts\t{family}"),
+            Self::Gone { file, stand } => format!("gone\t{}\t{}", *stand as usize, file.display()),
         }
     }
 
@@ -63,13 +81,16 @@ impl Change {
             Self::Service { start, .. } => start.to_string(),
             Self::Task(_) => "off".into(),
             Self::Ban { .. } => "banned".into(),
-            Self::Edge | Self::Copilot | Self::NewAccounts(_) => return None,
+            Self::Gone { .. } => "gone".into(),
+            Self::Absent { .. } | Self::Edge | Self::Copilot | Self::NewAccounts(_) => return None,
         })
     }
 
     fn now(&self) -> Before {
         match self {
             Self::Value { machine, key, name, .. } => read(root(*machine), key, name).map(|(kind, bytes)| format!("{kind} {}", hex(&bytes))),
+            Self::Absent { key, name } => read(HKEY_LOCAL_MACHINE, key, name).map(|(kind, bytes)| format!("{kind} {}", hex(&bytes))),
+            Self::Gone { file, stand } => depart::is_gone(file, *stand).map(|gone| if gone { "gone" } else { "there" }.into()),
             Self::Key(key) => is_there(key).then(|| "there".into()),
             Self::Service { name, .. } => service(name, None).ok().map(|start| start.to_string()),
             Self::Task(path) => task(path, None).ok().map(|on| if on { "on" } else { "off" }.into()),
@@ -83,9 +104,9 @@ impl Change {
     /// Things that this Windows does not have stay as they are.
     fn is_missing(&self) -> bool {
         match self {
-            Self::Service { .. } | Self::Task(_) => self.now().is_none(),
+            Self::Service { .. } | Self::Task(_) | Self::Gone { .. } => self.now().is_none(),
             Self::Ban { file, .. } => !file.exists(),
-            Self::Value { .. } | Self::Key(_) | Self::Edge | Self::Copilot | Self::NewAccounts(_) => false,
+            Self::Value { .. } | Self::Absent { .. } | Self::Key(_) | Self::Edge | Self::Copilot | Self::NewAccounts(_) => false,
         }
     }
 
@@ -95,6 +116,11 @@ impl Change {
                 Some((kind, bytes)) => write(root(*machine), key, name, kind.parse().unwrap_or(0), &unhex(bytes)),
                 None => forget(root(*machine), key, name),
             },
+            Self::Absent { key, name } => match to.as_deref().and_then(|to| to.split_once(' ')) {
+                Some((kind, bytes)) => write(HKEY_LOCAL_MACHINE, key, name, kind.parse().unwrap_or(0), &unhex(bytes)),
+                None => forget(HKEY_LOCAL_MACHINE, key, name),
+            },
+            Self::Gone { file, stand } => _ = if to.as_deref() == Some("gone") { depart::leave(file, *stand) } else { depart::come_back(file) },
             Self::Key(key) if to.is_some() => _ = unsafe { RegCreateKeyW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), &mut HKEY::default()) },
             Self::Key(key) => _ = unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, &HSTRING::from(key)) },
             Self::Service { name, .. } => _ = service(name, to.as_ref().and_then(|start| start.parse().ok())),
@@ -112,10 +138,17 @@ impl Change {
         }
     }
 
+    /// Makes it for good, without writing down what was there.
+    pub fn make(&self) {
+        self.set(&self.wanted());
+    }
+
     fn parse(place: &str) -> Option<Self> {
         let mut parts = place.split('\t').map(String::from);
         Some(match parts.next()?.as_str() {
             "value" => Self::Value { machine: parts.next()? == "machine", key: parts.next()?, name: parts.next()?, to: Vec::new(), kind: 0 },
+            "absent" => Self::Absent { key: parts.next()?, name: parts.next()? },
+            "gone" => Self::Gone { stand: *Stand::ALL.get(parts.next()?.parse::<usize>().ok()?)?, file: parts.next()?.into() },
             "key" => Self::Key(parts.next()?),
             "service" => Self::Service { name: parts.next()?, start: 0 },
             "task" => Self::Task(parts.next()?),
@@ -199,20 +232,40 @@ fn is_there(key: &str) -> bool {
 }
 
 fn write(root: HKEY, key: &str, name: &str, kind: u32, bytes: &[u8]) {
-    let _ = unsafe { RegSetKeyValueW(root, &HSTRING::from(key), &HSTRING::from(name), kind, Some(bytes.as_ptr().cast()), bytes.len() as u32) };
+    let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+    unsafe {
+        if RegSetKeyValueW(root, &key, &name, kind, Some(bytes.as_ptr().cast()), bytes.len() as u32).is_err() {
+            if let Some(open) = open_anyway(root, &key) {
+                let _ = RegSetValueExW(*open, &name, None, REG_VALUE_TYPE(kind), Some(bytes));
+            }
+        }
+    }
+}
+
+/// Windows keeps some keys from administrators too, unless they come with the rights of a program for backups.
+unsafe fn open_anyway(root: HKEY, key: &HSTRING) -> Option<Owned<HKEY>> {
+    ban::claim_backup_rights().ok()?;
+    let mut open = Owned::new(HKEY::default());
+    RegCreateKeyExW(root, key, None, PCWSTR::null(), REG_OPTION_BACKUP_RESTORE, KEY_WRITE, None, &mut *open, None).is_ok().then_some(open)
 }
 
 /// Removes a value, and its key if that is empty then.
 fn forget(root: HKEY, key: &str, name: &str) {
     let (key, mut open, mut keys, mut values) = (HSTRING::from(key), HKEY::default(), 1, 1);
     unsafe {
-        let _ = RegDeleteKeyValueW(root, &key, &HSTRING::from(name));
+        let guarded = if RegDeleteKeyValueW(root, &key, &HSTRING::from(name)) == ERROR_ACCESS_DENIED { open_anyway(root, &key) } else { None };
+        if let Some(open) = &guarded {
+            let _ = RegDeleteValueW(**open, &HSTRING::from(name));
+        }
         if RegOpenKeyExW(root, &key, None, KEY_READ, &mut open).is_ok() {
             let _ = RegQueryInfoKeyW(open, None, None, None, Some(&mut keys), None, None, Some(&mut values), None, None, None, None);
             let _ = RegCloseKey(open);
         }
         if keys == 0 && values == 0 {
-            let _ = RegDeleteKeyW(root, &key);
+            match guarded {
+                Some(open) => _ = NtDeleteKey(HANDLE(open.0)),
+                None => _ = RegDeleteKeyW(root, &key),
+            }
         }
     }
 }

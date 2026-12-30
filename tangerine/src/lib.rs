@@ -1,6 +1,8 @@
 //! Tangerine: a browser with Chromium inside, without what serves only its makers, and with a shield
 //! against advertising and tracking. `bootstrap.exe` of the engine starts this library in every process.
 
+mod again;
+mod bring;
 mod choices;
 mod door;
 mod guard;
@@ -15,12 +17,15 @@ mod page;
 mod register;
 mod tabs;
 mod text;
+mod web;
 
 use cef::*;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use again::Begin;
 use text::*;
 use windows::core::HSTRING;
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Threading::CreateMutexW;
 
 /// Tells the process of a page where the shield's files are.
@@ -51,8 +56,22 @@ fn program_folder() -> PathBuf {
 
 /// Whether Tangerine is not running yet. The mark that tells so lasts as long as this process.
 fn is_first() -> bool {
+    /// How long the one before may take to end.
+    const PATIENCE: Duration = Duration::from_secs(20);
     let name = HSTRING::from(format!("Tangerine {}", home_folder().to_string_lossy().replace('\\', "/")));
-    unsafe { CreateMutexW(None, false, &name).is_ok_and(|_| GetLastError() != ERROR_ALREADY_EXISTS) }
+    let follows = std::env::args().any(|word| word == bring::SWITCH);
+    let began = Instant::now();
+    loop {
+        let Ok(mark) = (unsafe { CreateMutexW(None, false, &name) }) else { return false };
+        if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            return true;
+        }
+        let _ = unsafe { CloseHandle(mark) };
+        if !follows || began.elapsed() > PATIENCE {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// # Safety
@@ -65,13 +84,17 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
         "--register" | "--unregister" => return !register::register(first == "--register") as i32,
         _ => {}
     }
-    let door = door::asked();
-    if door.is_none() && !std::env::args().any(|argument| argument.starts_with("--type=")) && is_first() {
-        let moves = move_in::is_due();
-        loading::show(moves);
+    let (door, web) = (door::asked(door::ASKED), web::wanted());
+    if door.is_none() && web.is_none() && !std::env::args().any(|argument| argument.starts_with("--type=")) && is_first() {
+        let (moves, brings) = (move_in::is_due(), bring::is_due());
+        loading::show(moves || brings);
         if moves && !move_in::run() {
             return 0;
         }
+        if brings {
+            bring::run();
+        }
+        again::look();
     }
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let main = MainArgs { instance };
@@ -88,6 +111,9 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
     if let Some(parent) = door {
         return door::run(args.as_main_args(), parent, sandbox);
     }
+    if let Some(parent) = web {
+        return web::run(args.as_main_args(), parent, sandbox);
+    }
     if is_real() {
         // Would write down the keys of every encrypted connection.
         std::env::remove_var("SSLKEYLOGFILE");
@@ -103,6 +129,8 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
     run_message_loop();
     shutdown();
     motion::finish();
+    again::keep();
+    bring::come_back();
     0
 }
 
@@ -207,8 +235,26 @@ wrap_browser_process_handler! {
                 look::follow();
                 home::open(&profile);
             }
-            let first = tabs::wanted(std::env::args().skip(1)).filter(|_| !tabs::starts_private());
-            tabs::open_window(first, self.default_client().as_mut());
+            let mut client = self.default_client();
+            let begin = request_context_get_global_context().map_or(Begin::NewTab, |profile| again::begin(&profile));
+            if tabs::starts_private() {
+                return tabs::open_window(None, client.as_mut());
+            }
+            let asked = tabs::wanted(std::env::args().skip(1));
+            let mut first = bring::next();
+            match begin {
+                Begin::Again if first.is_empty() => {
+                    again::settle();
+                    if asked.is_none() {
+                        return tabs::await_old(client.as_mut());
+                    }
+                }
+                Begin::With(pages) if first.is_empty() => first = pages,
+                _ => {}
+            }
+            let mut all = first.into_iter().chain(asked);
+            tabs::open_window(all.next(), client.as_mut());
+            tabs::add(all.collect());
         }
 
         fn on_already_running_app_relaunch(&self, line: Option<&mut CommandLine>, _folder: Option<&CefString>) -> i32 {

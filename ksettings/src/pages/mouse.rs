@@ -35,7 +35,7 @@ pub fn read() -> Vec<Group> {
                 give(SPI_SETMOUSEBUTTONSWAP, i as u32, 0);
                 let _ = unsafe { SwapMouseButton(i == 1) };
             }),
-        ].into_iter().chain(crate::setup::pointers()).collect()),
+        ].into_iter().chain(crate::setup::pointers()).chain([Row::inside("\u{E8B0}", "More about the pointer", super::Page::Pointers).note("Sets, size and what it does")]).collect()),
         Group::new("Keyboard", vec![
             Row::pick("\u{E765}", "Repeat delay", delays, get::<u32>(SPI_GETKEYBOARDDELAY).min(3) as usize, |i| {
                 give(SPI_SETKEYBOARDDELAY, i as u32, 0);
@@ -46,6 +46,7 @@ pub fn read() -> Vec<Group> {
             Row::switch("\u{E752}", "Sticky Keys shortcut", sticky().dwFlags.contains(SKF_HOTKEYACTIVE), allow_sticky)
                 .note("Pressing Shift five times asks to turn on Sticky Keys"),
         ]),
+        Group::new("Snipping Tool", super::snips::rows()),
         Group::new("Writing", vec![
             own("\u{E8F2}", "Suggest words while you type", TYPING, "EnableHwkbTextPrediction"),
             own("\u{E8AC}", "Correct words by itself", TYPING, "EnableHwkbAutocorrection"),

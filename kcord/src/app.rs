@@ -1,0 +1,264 @@
+//! Discord's own app in the window, for accounts that Discord doesn't let in anywhere else. Kcord adds the window's
+//! upper edge, notifications, and rest while nobody looks.
+
+use crate::brush::{Brush, Hot};
+use crate::cover::waves;
+use crate::native;
+use crate::page::{self, Page, Said, What};
+use crate::post::Post;
+use crate::side::TOP;
+use kit::popup::{self, Item, Mark};
+use kit::{rgb, theme, Color, Rect, Style, Win};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT;
+
+/// A click on a notification leads to its message for this long.
+const FRESH: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Coming,
+    There,
+    Lost,
+}
+
+/// What the menu leaves to the window.
+pub enum Wish {
+    /// To Kcord's own view, which needs a sign-in of its own.
+    Native,
+    Forget,
+    Quit,
+}
+
+/// What the page's words leave to the window.
+pub enum Then {
+    Nothing,
+    Saved(PathBuf),
+    Close,
+}
+
+pub struct App {
+    page: Option<Page>,
+    state: State,
+    back: Color,
+    is_inside: bool,
+    is_calling: bool,
+    is_away: bool,
+    latest: Option<(u32, Instant)>,
+    /// How the window was before something took the whole screen.
+    before: Option<WINDOWPLACEMENT>,
+}
+
+impl App {
+    pub fn open(win: Win, post: Post) -> Self {
+        let is_away = !win.visible();
+        let mut app = Self { page: None, state: State::Coming, back: native::app_colour().map_or_else(theme::page, rgb), is_inside: false, is_calling: false, is_away, latest: None, before: None };
+        app.load(win, post);
+        app
+    }
+
+    pub fn load(&mut self, win: Win, post: Post) {
+        // The engine itself may be what stopped, so it starts afresh too.
+        self.page = None;
+        self.state = State::Coming;
+        let page = Page::open(win, self.area(win), post, What::Whole);
+        page.away(self.is_away);
+        self.page = Some(page);
+    }
+
+    /// The part of the window that is the page's, in real pixels.
+    fn area(&self, win: Win) -> RECT {
+        let ((w, h), top) = (win.real_size(), if self.before.is_some() { 0 } else { (TOP * win.scale()).round() as i32 });
+        RECT { left: 0, top, right: w, bottom: h }
+    }
+
+    pub fn lay(&self, win: Win) {
+        self.page.iter().for_each(|page| page.lay(self.area(win)));
+    }
+
+    pub fn look(&self, post: &Post) {
+        self.page.iter().for_each(|page| page.look(post));
+    }
+
+    pub fn shown(&mut self) {
+        self.state = State::There;
+        self.focus();
+    }
+
+    pub fn lost(&mut self) {
+        (self.page, self.state, self.is_calling) = (None, State::Lost, false);
+    }
+
+    pub fn focus(&mut self) {
+        if self.state == State::There && !self.is_away {
+            self.order("focus");
+        }
+    }
+
+    fn order(&mut self, words: &str) {
+        self.page.iter_mut().for_each(|page| page.order(words));
+    }
+
+    pub fn is_calling(&self) -> bool {
+        self.is_calling
+    }
+
+    pub fn is_coming(&self) -> bool {
+        self.state == State::Coming
+    }
+
+    /// Whether there is a reason to stay without a window: messages that can still come.
+    pub fn may_stay(&self) -> bool {
+        self.state == State::There && self.is_inside
+    }
+
+    /// Nobody looks at the window, or somebody does again.
+    pub fn away(&mut self, is_away: bool) {
+        self.is_away = is_away;
+        self.page.iter().for_each(|page| page.away(is_away));
+    }
+
+    /// Gives back what the engine doesn't need right now. A call goes on behind the scenes and needs what it has.
+    pub fn rest(&self) {
+        if self.is_away && !self.is_calling {
+            self.page.iter().for_each(Page::trim);
+        }
+    }
+
+    /// Leads to what the latest notification was about.
+    pub fn follow_latest(&mut self) {
+        if let Some((id, _)) = self.latest.take().filter(|(_, at)| at.elapsed() < FRESH) {
+            self.order(&format!("click {id}"));
+        }
+    }
+
+    pub fn forget_latest(&mut self) {
+        self.latest = None;
+    }
+
+    pub fn told(&mut self, win: Win, said: Said) -> Then {
+        match said {
+            Said::Inside(is_inside) => self.is_inside = is_inside,
+            Said::Call(is_calling) => self.is_calling = is_calling,
+            Said::Colour(colour) => {
+                self.back = rgb(colour);
+                native::set_app_colour(colour);
+            }
+            Said::Notice { id, title, text } => {
+                native::notify(&title, &text);
+                self.latest = Some((id, Instant::now()));
+            }
+            Said::Full(on) => {
+                match self.before.take() {
+                    Some(before) if !on => win.leave_screen(&before),
+                    None if on => self.before = Some(win.fill_screen()),
+                    before => self.before = before,
+                }
+                self.lay(win);
+            }
+            Said::Saved(path) => return Then::Saved(path),
+            Said::Close => return Then::Close,
+        }
+        Then::Nothing
+    }
+
+    /// Whether the page hides everything but the upper edge.
+    pub fn covers(&self) -> bool {
+        self.state == State::There
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.before.is_some()
+    }
+
+    pub fn menu(&mut self, win: Win) -> Option<Wish> {
+        const NOTICES: u32 = 1;
+        const STAYS: u32 = 2;
+        const HIDDEN: u32 = 3;
+        const AGAIN: u32 = 4;
+        const NATIVE: u32 = 5;
+        const FORGET: u32 = 6;
+        const QUIT: u32 = 7;
+        let tick = |id, name: &str, on| Item::new(id, name).mark(Mark::Tick, on);
+        let items = vec![
+            tick(NOTICES, "Notifications", native::may_notify()),
+            tick(STAYS, "Stay when the window is closed", native::stays()),
+            tick(HIDDEN, "Hide from screen sharing", native::is_hidden()),
+            Item::line(),
+            Item::new(AGAIN, "Load again").glyph("\u{E72C}").keys("Ctrl+R"),
+            Item::new(NATIVE, "Use Kcord's own view\u{2026}").glyph("\u{E8A7}"),
+            Item::line(),
+            Item::new(FORGET, "Forget this sign-in"),
+            Item::new(QUIT, "Quit"),
+        ];
+        match popup::show(win, kit::window::pointer(), items)? {
+            NOTICES => native::set_notify(!native::may_notify()),
+            STAYS => native::set_stays(!native::stays()),
+            HIDDEN => {
+                native::set_hidden(!native::is_hidden());
+                native::hide_from_screens(win);
+            }
+            AGAIN => self.order("reload"),
+            NATIVE => return Some(Wish::Native),
+            FORGET => return Some(Wish::Forget),
+            QUIT => return Some(Wish::Quit),
+            _ => {}
+        }
+        None
+    }
+
+    /// Closes it with everything it kept.
+    pub fn forget(mut self) {
+        match self.page.take() {
+            Some(page) => page.forget(),
+            None => page::forget(),
+        }
+    }
+
+    /// Dark writing on a light page and the other way round.
+    fn ink(&self) -> Color {
+        let [_, r, g, b] = self.back.rgb.to_be_bytes().map(u32::from);
+        if r * 299 + g * 587 + b * 114 > 140_000 { rgb(0x1D1D1F) } else { rgb(0xF2F2F4) }
+    }
+
+    /// Everything that isn't the page's. `word` is what the program has to say, and how much of it is there.
+    pub fn draw(&self, b: &mut Brush, (word, there): (&str, f32), is_grown: bool, w: f32, h: f32) {
+        let ink = self.ink();
+        b.c.fill(Rect::new(0.0, 0.0, w, h), 0.0, self.back);
+        if self.is_full() {
+            return;
+        }
+        let knobs = [(17.0, "\u{E8BB}", 10.0, Hot::Close), (52.0, if is_grown { "\u{E923}" } else { "\u{E922}" }, 10.0, Hot::Maximise), (88.0, "\u{E921}", 10.0, Hot::Minimise), (124.0, "\u{E712}", 13.0, Hot::AppMenu)];
+        for (right, glyph, size, hot) in knobs {
+            let (area, is_over, closes) = (Rect::around(w - right, TOP / 2.0, 32.0, TOP - 4.0), b.is_over(&hot), hot == Hot::Close);
+            if is_over {
+                b.c.fill(area, 8.0, if closes { theme::danger() } else { ink.fade(0.1) });
+            }
+            b.middle(glyph, Style::icon(size * b.give(&hot)), area.centre(), if is_over && closes { theme::WHITE } else { ink.fade(0.85) });
+            b.hot.push((area, hot));
+        }
+        if there > 0.01 {
+            let style = Style::ui(12.5, 500);
+            let word = b.text.fit(word, style, w - 340.0);
+            let area = Rect::around(w / 2.0, TOP / 2.0 + 1.0, b.text.width(&word, style) + 24.0, TOP - 6.0);
+            b.c.fill(area, area.h / 2.0, ink.fade(0.1 * there));
+            b.middle(&word, style, (area.centre().0, area.centre().1 - 0.5), ink.fade(there));
+            b.hot.push((area, Hot::Word));
+        }
+        let (x, y) = (w / 2.0, h / 2.0);
+        match self.state {
+            State::There => {}
+            State::Coming => waves(b, (x, y)),
+            State::Lost => {
+                b.middle("Discord didn't come up", Style::ui(22.0, 700), (x, y - 52.0), ink);
+                b.middle("Is the internet on? Kcord needs Tangerine for it too.", Style::ui(13.5, 400), (x, y - 22.0), ink.fade(0.65));
+                let button = Rect::around(x, y + 26.0, 124.0, 36.0);
+                b.c.fill(button, 12.0, theme::accent().fade(if b.is_over(&Hot::App) { 0.86 } else { 1.0 }));
+                b.middle("Try again", Style::ui(13.5, 600), (button.centre().0, button.centre().1 - 0.5), theme::WHITE);
+                b.hot.push((button, Hot::App));
+            }
+        }
+    }
+}

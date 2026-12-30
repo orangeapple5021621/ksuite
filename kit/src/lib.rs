@@ -6,8 +6,11 @@ pub mod app;
 pub mod canvas;
 pub mod cpu;
 pub mod crash;
+#[cfg(feature = "fetch")]
+pub mod fetch;
 pub mod ghost;
 pub mod gpu;
+pub mod hue;
 pub mod icon;
 pub mod input;
 pub mod menu;
@@ -22,6 +25,8 @@ pub mod registry;
 pub mod scale;
 pub mod settings;
 pub mod shelf;
+#[cfg(feature = "sound")]
+pub mod policy;
 #[cfg(feature = "sound")]
 pub mod sound;
 pub mod text;

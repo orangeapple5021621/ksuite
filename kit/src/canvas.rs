@@ -742,6 +742,22 @@ impl Canvas {
         unsafe { BitBlt(to, 0, 0, self.real.0, self.real.1, Some(self.dc), self.margin, self.margin, SRCCOPY) }
     }
 
+    /// Copies only a part of the picture.
+    pub fn show_part(&self, to: HDC, area: Rect) -> windows::core::Result<()> {
+        let (x0, y0, x1, y1) = self.visible(self.grow(area));
+        unsafe { BitBlt(to, x0, y0, (x1 - x0).max(0), (y1 - y0).max(0), Some(self.dc), x0 + self.margin, y0 + self.margin, SRCCOPY) }
+    }
+
+    /// Lets `draw` count like on a screen of another scale.
+    pub fn scaled<T>(&mut self, scale: f32, draw: impl FnOnce(&mut Self) -> T) -> T {
+        let before = (self.w, self.h, self.scale);
+        let counted = |long: i32| (long as f32 / scale).ceil() as i32;
+        (self.w, self.h, self.scale) = (counted(self.real.0), counted(self.real.1), scale);
+        let result = scale::at(scale, || draw(self));
+        (self.w, self.h, self.scale) = before;
+        result
+    }
+
     /// Takes a copy of `area`, to be moved over the new picture later.
     pub fn cut(&mut self, area: Rect) -> Cut {
         let (x0, y0, x1, y1) = self.visible(self.grow(area));

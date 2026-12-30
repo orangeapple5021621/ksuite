@@ -8,15 +8,17 @@ files="$root/dist/files"
 rm -rf "$files"
 mkdir -p "$files"
 
-sh "$root/release.sh" kshell ktask ksettings kfiles knote kterm kcord kpaint ksound kwall ksetup kdesk kpick kmic kcord-example kcord-template
+sh "$root/release.sh" kshell ktask ksettings kfiles knote kterm kcord kmusic kpaint kprint kway ksnip ksound kwall ksetup kdesk kpick kmic kcord-example kcord-template
 built="$root/target/ship/release"
-for name in kshell ktask ksettings kfiles knote kterm kcord kpaint ksound kwall ksetup; do cp "$built/$name.exe" "$files/"; done
-for name in kdesk kpick kmic; do cp "$built/$name.dll" "$files/"; done
+for name in kshell ktask ksettings kfiles knote kterm kcord kmusic kpaint kprint kway ksnip ksound kwall ksetup; do cp "$built/$name.exe" "$files/"; done
+for name in kdesk kpick kmic kpanel; do cp "$built/$name.dll" "$files/"; done
+cp "$root/kway/kway.msc" "$files/"
 mkdir -p "$files/Kcord plugins"
 for name in example template; do cp "$built/kcord_$name.dll" "$files/Kcord plugins/$name.dll"; done
 # Programs with 32 bits need a library of their own kind.
-TARGET=i686-pc-windows-msvc sh "$root/release.sh" kpick
+TARGET=i686-pc-windows-msvc sh "$root/release.sh" kpick kway
 cp "$root/target/ship/i686-pc-windows-msvc/release/kpick.dll" "$files/kpick32.dll"
+cp "$root/target/ship/i686-pc-windows-msvc/release/kpanel.dll" "$files/kpanel32.dll"
 SOURCE="$blur" sh "$root/release.sh" kblur
 cp "$root/target/ship-kblur/release/kblur.exe" "$files/"
 

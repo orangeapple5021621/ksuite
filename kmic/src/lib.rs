@@ -1,7 +1,8 @@
-//! Adds the soundboard's music to the microphone. Equalizer APO loads this inside Windows'
-//! audio engine, so it stays small: the sound arrives finished through shared memory, and
-//! nothing here may panic, wait or allocate while audio runs.
+//! Adds the soundboard's music to the microphone. This runs inside Windows' audio engine, which loads it by
+//! itself (`effect`) or through Equalizer APO (`plugin`), so it stays small: the sound arrives finished through
+//! shared memory, and nothing here may panic, wait or allocate while audio runs.
 
+pub mod effect;
 pub mod link;
 pub mod plugin;
 pub mod ring;

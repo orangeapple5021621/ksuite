@@ -162,6 +162,30 @@ impl<T> Known<T> {
 /// A place where a text can be cut, in bytes, and the width up to there.
 pub type Cut = (usize, f32);
 
+/// The names of all fonts, in the order of the alphabet.
+pub fn families() -> Vec<String> {
+    let list = || unsafe {
+        let mut all = None;
+        let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        factory.GetSystemFontCollection(&mut all, false)?;
+        let all: IDWriteFontCollection = all.ok_or(Error::from(E_NOTIMPL))?;
+        let name = |i| {
+            let names = all.GetFontFamily(i)?.GetFamilyNames()?;
+            let (mut index, mut exists) = (0, BOOL(0));
+            let _ = names.FindLocaleName(w!("en-us"), &mut index, &mut exists);
+            let index = if exists.as_bool() { index } else { 0 };
+            let mut name = vec![0; names.GetStringLength(index)? as usize + 1];
+            names.GetString(index, &mut name)?;
+            Result::Ok(String::from_utf16_lossy(&name[..name.len() - 1]))
+        };
+        Result::Ok((0..all.GetFontFamilyCount()).filter_map(|i| name(i).ok()).collect::<Vec<_>>())
+    };
+    let mut all = list().unwrap_or_default();
+    all.sort_by_key(|name| name.to_lowercase());
+    all.dedup();
+    all
+}
+
 pub struct Text {
     factory: IDWriteFactory2,
     formats: HashMap<Style, IDWriteTextFormat>,

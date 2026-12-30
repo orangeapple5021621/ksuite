@@ -56,13 +56,13 @@ pub struct Mic {
 }
 
 impl Mic {
-    fn new(link: Option<Mapped>) -> Self {
+    pub fn new(link: Option<Mapped>) -> Self {
         let mut mic = Self { link, music: Follower::new(crate::RATE), voice: 1.0, guard: 1.0, recover: 0.0, check_in: 0, since: 0, patience: 0 };
         mic.set_rate(crate::RATE as f32);
         mic
     }
 
-    fn set_rate(&mut self, rate: f32) {
+    pub fn set_rate(&mut self, rate: f32) {
         self.music = Follower::new(rate as f64);
         if let Some(link) = &self.link {
             self.music.skip(&link.ring);
@@ -72,7 +72,7 @@ impl Mic {
     }
 
     /// Passes `count` frames from `read` to `write`, with the music added while the app is live.
-    fn run(&mut self, count: usize, read: impl Fn(usize) -> Frame, mut write: impl FnMut(usize, Frame)) {
+    pub fn run(&mut self, count: usize, read: impl Fn(usize) -> Frame, mut write: impl FnMut(usize, Frame)) {
         let Some(link) = &self.link else {
             return (0..count).for_each(|i| write(i, read(i)));
         };

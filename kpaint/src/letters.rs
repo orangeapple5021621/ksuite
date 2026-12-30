@@ -4,7 +4,7 @@ use crate::path::{curve, Path, Point};
 use std::cell::{OnceCell, RefCell};
 use std::ffi::c_void;
 use windows::core::*;
-use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL};
+use windows::Win32::Foundation::E_NOTIMPL;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows_numerics::Vector2;
@@ -36,29 +36,6 @@ thread_local! {
 
 fn factory() -> Result<IDWriteFactory> {
     FACTORY.with(|kept| kept.get_or_init(|| unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }).clone())
-}
-
-/// The names of all fonts, in the order of the alphabet.
-pub fn families() -> Vec<String> {
-    let list = || unsafe {
-        let mut all = None;
-        factory()?.GetSystemFontCollection(&mut all, false)?;
-        let all: IDWriteFontCollection = all.ok_or(Error::from(E_FAIL))?;
-        let name = |i| {
-            let names = all.GetFontFamily(i)?.GetFamilyNames()?;
-            let (mut index, mut exists) = (0, BOOL(0));
-            let _ = names.FindLocaleName(w!("en-us"), &mut index, &mut exists);
-            let index = if exists.as_bool() { index } else { 0 };
-            let mut name = vec![0; names.GetStringLength(index)? as usize + 1];
-            names.GetString(index, &mut name)?;
-            Result::Ok(String::from_utf16_lossy(&name[..name.len() - 1]))
-        };
-        Result::Ok((0..all.GetFontFamilyCount()).filter_map(|i| name(i).ok()).collect::<Vec<_>>())
-    };
-    let mut all = list().unwrap_or_default();
-    all.sort_by_key(|name| name.to_lowercase());
-    all.dedup();
-    all
 }
 
 /// Text that has found its place; 0, 0 is where it was begun, at the top of the first line.
@@ -279,6 +256,6 @@ mod tests {
         let right = lay(&text, &Font { side: 2, ..font }).unwrap();
         assert!(right.caret(5).0.abs() < 1.0 && right.caret(text.len()).0.abs() < 1.0);
         assert!(lay(&[], &Font::default()).unwrap().caret(0).2 > 40.0);
-        assert!(families().contains(&"Segoe UI".to_string()));
+        assert!(kit::text::families().contains(&"Segoe UI".to_string()));
     }
 }

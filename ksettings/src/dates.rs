@@ -4,7 +4,7 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::*;
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime};
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
 
 pub const DAY: u64 = 864_000_000_000;
 
@@ -26,6 +26,13 @@ pub fn parts(time: u64) -> SYSTEMTIME {
     let time = FILETIME { dwLowDateTime: time as u32, dwHighDateTime: (time >> 32) as u32 };
     let _ = unsafe { FileTimeToSystemTime(&time, &mut parts) };
     parts
+}
+
+/// The same as the clock here shows it.
+pub fn here(time: u64) -> SYSTEMTIME {
+    let (all, mut own) = (parts(time), SYSTEMTIME::default());
+    let done = unsafe { SystemTimeToTzSpecificLocalTime(None, &all, &mut own) };
+    if done.is_ok() { own } else { all }
 }
 
 /// Such as `2026-12-28T07:15:00Z`.

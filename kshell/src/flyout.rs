@@ -2,11 +2,11 @@
 
 use crate::bar::Shared;
 use crate::status::{self, Channel, Order, MONTHS};
-use crate::{apps, screens, spawn, volume, wallpaper};
+use crate::{apps, clocks, screens, spawn, volume, wallpaper};
 use kit::window::trim_memory;
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Color, Event, Rect, Spring, Sprite, Style, Text, View, Win};
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
-use windows::core::{w, Result};
+use windows::core::Result;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -40,8 +40,9 @@ enum Hot {
     Play,
     Next,
     Previous,
-    /// The title, while the suite's Spotify window is open.
+    /// The title, while Spotify wears one of Kify's looks.
     Player,
+    Looks,
     /// 0 is the main volume, the rest are programs.
     Slider(usize),
     Wallpaper(usize),
@@ -49,9 +50,6 @@ enum Hot {
     Screens(usize),
 }
 
-fn player() -> Option<HWND> {
-    unsafe { FindWindowW(w!("ksuite"), w!("Spotify")).ok() }
-}
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
@@ -87,6 +85,7 @@ pub struct Flyout {
     /// Months away from the current one.
     month: i32,
     channels: Vec<Channel>,
+    clocks: Vec<clocks::Clock>,
     pictures: Vec<(String, Sprite)>,
     /// The row that waits for a second click, or that is in use already.
     confirming: Option<usize>,
@@ -95,7 +94,7 @@ pub struct Flyout {
 impl Flyout {
     fn size(&self) -> (f32, f32) {
         match self.kind {
-            Kind::Calendar => (292.0, 322.0),
+            Kind::Calendar => (292.0, 322.0 + if self.clocks.is_empty() { 0.0 } else { 14.0 + self.clocks.len() as f32 * 30.0 }),
             Kind::Sound => (320.0, 150.0 + self.channels.len() as f32 * 44.0),
             Kind::Power => (200.0, 16.0 + POWER_ORDER.len() as f32 * 40.0),
             Kind::Screens => (232.0, 16.0 + screens::WAYS.len() as f32 * 40.0),
@@ -111,6 +110,7 @@ impl Flyout {
         let hub = self.hub.take();
         *self = Self { hub, kind, text: Some(Text::new()), ..Default::default() };
         match kind {
+            Kind::Calendar => self.clocks = clocks::read(),
             Kind::Sound => self.channels = status::mixer().unwrap_or_default(),
             Kind::Wallpapers => self.pictures = wallpaper::thumbnails(),
             Kind::Screens => self.confirming = screens::now(),
@@ -161,12 +161,11 @@ impl Flyout {
             Hot::Next => status::media(Order::Next),
             Hot::Previous => status::media(Order::Previous),
             Hot::Player => {
-                player().inspect(|open| unsafe {
-                    if IsIconic(*open).as_bool() {
-                        let _ = ShowWindow(*open, SW_RESTORE);
-                    }
-                    let _ = SetForegroundWindow(*open);
-                });
+                apps::open_kify("--play");
+                return self.close(win);
+            }
+            Hot::Looks => {
+                apps::open_kify("--looks");
                 return self.close(win);
             }
             Hot::Slider(_) => {}
@@ -252,6 +251,16 @@ impl Flyout {
             let weight = if today { 700 } else { 450 };
             text.draw(c, &day.to_string(), Style::ui(13.0, weight), at, Align::Centre, ink.fade(seen));
         }
+        let (left, right, mut y) = (card.x + PAD + 6.0, card.right() - PAD - 6.0, card.y + 322.0);
+        if !self.clocks.is_empty() {
+            c.fill(Rect::new(left, y - 6.0, right - left, 1.0), 0.0, theme::line().fade(seen));
+        }
+        for clock in &self.clocks {
+            y += 30.0;
+            let wide = text.draw(c, &clock.time, Style::ui(13.0, 650), (right, y - 16.0), Align::Right, theme::ink().fade(seen));
+            let day = text.draw(c, clock.day, Style::ui(12.0, 450), (right - wide - 10.0, y - 16.0), Align::Right, theme::muted().fade(seen));
+            text.draw_fit(c, &clock.name, Style::ui(13.0, 450), (left, y - 16.0), right - left - wide - day - 24.0, theme::ink().fade(seen));
+        }
     }
 
     fn sound(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
@@ -262,8 +271,9 @@ impl Flyout {
             title => (title, status.media.artist.as_str()),
         };
         let y = card.y + 32.0;
-        let room = card.w - 150.0;
-        if player().is_some() {
+        let is_kify = apps::dressed_spotify().is_some();
+        let room = card.w - if is_kify { 184.0 } else { 150.0 };
+        if is_kify {
             let area = Rect::new(left - 8.0, y - 22.0, room + 12.0, 44.0);
             if self.over == Some(Hot::Player) {
                 c.fill(area, 10.0, theme::hover().fade(seen));
@@ -274,6 +284,9 @@ impl Flyout {
         text.draw_fit(c, artist, Style::ui(12.0, 450), (left, y + 10.0), room, theme::muted().fade(seen));
         let play = if status.media.playing { "\u{E769}" } else { "\u{E768}" };
         let end = card.right() - PAD - 12.0;
+        if is_kify {
+            self.button(c, text, "\u{E790}", 13.0, (end - 102.0, y), Hot::Looks, seen);
+        }
         self.button(c, text, "\u{E892}", 13.0, (end - 68.0, y), Hot::Previous, seen);
         self.button(c, text, play, 16.0, (end - 34.0, y), Hot::Play, seen);
         self.button(c, text, "\u{E893}", 13.0, (end, y), Hot::Next, seen);

@@ -1,4 +1,5 @@
-//! Notices a lone tap of the Windows key, Win+E, Win+N, Ctrl+Shift+Esc and Alt+Tab, and leaves every other key alone.
+//! Notices a lone tap of the Windows key, Win+E, Win+N, Win+Shift+S, Print Screen, Ctrl+Shift+Esc and Alt+Tab,
+//! and leaves every other key alone.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
@@ -14,8 +15,12 @@ pub const TASKS: u32 = WM_APP + 9;
 pub const SETTINGS: u32 = WM_APP + 13;
 pub const NOTICES: u32 = WM_APP + 20;
 pub const SCREENS: u32 = WM_APP + 23;
+/// Something on the screen is to be taken; carries a `Snip`.
+pub const SNIP: u32 = WM_APP + 24;
 /// Win+Tab, with 0, or what a key asks of the overview, with a `Turn` and 1 added to it.
 pub const OVERVIEW: u32 = WM_APP + 16;
+/// Win+R.
+pub const COMMAND: u32 = WM_APP + 29;
 /// Tells the window switcher what to do; carries a `Turn`.
 pub const SWITCH: u32 = WM_APP + 10;
 
@@ -36,6 +41,14 @@ static SWITCHING: AtomicBool = AtomicBool::new(false);
 /// Whether Win+Tab is ours, and whether all windows are spread out right now.
 static OVERVIEWS: AtomicBool = AtomicBool::new(false);
 static LOOKING: AtomicBool = AtomicBool::new(false);
+static SNIPS: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Snip {
+    Picture,
+    Film,
+    Text,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Turn {
@@ -80,6 +93,8 @@ enum Meaning {
     Overview,
     Notices,
     Screens,
+    Film,
+    Snip(Snip),
 }
 
 #[derive(Default)]
@@ -113,6 +128,9 @@ impl Watcher {
                     VK_N | VK_A if self.held && !repeat => return Meaning::Notices,
                     VK_P if self.held && !repeat => return Meaning::Screens,
                     VK_TAB if self.held && !repeat => return Meaning::Overview,
+                    VK_S if self.held && !repeat => return Meaning::Snip(Snip::Picture),
+                    VK_R if self.held && !repeat => return Meaning::Film,
+                    VK_T if self.held && !repeat => return Meaning::Snip(Snip::Text),
                     _ => {}
                 }
             }
@@ -129,6 +147,7 @@ thread_local! {
 /// Starts listening on a thread of its own, so drawing can never delay a key press.
 pub fn listen(target: HWND, switcher: Option<HWND>, overview: bool) {
     OVERVIEWS.store(overview, Relaxed);
+    SNIPS.store(kit::sibling(crate::apps::SNIPPING).is_some(), Relaxed);
     TARGET.store(target.0 as isize, Relaxed);
     SWITCHER.store(switcher.map_or(0, |window| window.0 as isize), Relaxed);
     let thread = std::thread::Builder::new().stack_size(64 * 1024);
@@ -155,12 +174,20 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && info.dwExtraInfo != OURS {
         let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let meaning = WATCHER.with_borrow_mut(|watcher| watcher.key(info.vkCode as u16, down));
+        let meaning = if meaning == Meaning::Film && held(VK_SHIFT) { Meaning::Snip(Snip::Film) } else { meaning };
         if down && info.vkCode == VK_ESCAPE.0 as u32 && held(VK_CONTROL) && held(VK_SHIFT) && !held(VK_MENU) {
             post(TASKS);
             return LRESULT(1);
         }
         if down && [VK_VOLUME_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE].contains(&VIRTUAL_KEY(info.vkCode as u16)) {
             crate::level::show();
+        }
+        if info.vkCode == VK_SNAPSHOT.0 as u32 && prints_to_us() {
+            if down {
+                press_mask();
+                send(&TARGET, SNIP, Snip::Picture as usize);
+            }
+            return LRESULT(1);
         }
         if SWITCHER.load(Relaxed) != 0 && switches(info, down) {
             return LRESULT(1);
@@ -195,10 +222,29 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 post(if meaning == Meaning::Notices { NOTICES } else { SCREENS });
                 return LRESULT(1);
             }
+            // With Shift it films, without it there is a line for a command.
+            Meaning::Film if !held(VK_SHIFT) && !held(VK_CONTROL) && !held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN)) => {
+                press_mask();
+                post(COMMAND);
+                return LRESULT(1);
+            }
+            Meaning::Snip(what) if SNIPS.load(Relaxed) && held(VK_SHIFT) && !held(VK_CONTROL) && !held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN)) => {
+                press_mask();
+                send(&TARGET, SNIP, what as usize);
+                return LRESULT(1);
+            }
             _ => {}
         }
     }
     CallNextHookEx(None, code, w, l)
+}
+
+/// Print Screen alone is ours, unless the user has set it to copy everything as it did in the old days. With
+/// Alt or Windows, Windows itself takes a window or saves the whole screen.
+unsafe fn prints_to_us() -> bool {
+    SNIPS.load(Relaxed)
+        && ![VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN].into_iter().any(|key| held(key))
+        && kit::registry::number(kit::registry::USER, r"Control Panel\Keyboard", "PrintScreenKeyForSnippingEnabled") != Some(0)
 }
 
 /// Handles Alt+Tab. Returns true for keys that no other program should see.
@@ -295,6 +341,8 @@ mod tests {
         assert_eq!(press(&[(WIN, true), (VK_E.0, true), (VK_E.0, false), (WIN, false)]), [Meaning::Files]);
         assert_eq!(press(&[(WIN, true), (VK_I.0, true), (VK_I.0, false), (WIN, false)]), [Meaning::Settings]);
         assert_eq!(press(&[(WIN, true), (VK_N.0, true), (VK_N.0, true), (VK_N.0, false), (WIN, false)]), [Meaning::Notices]);
+        assert_eq!(press(&[(WIN, true), (VK_SHIFT.0, true), (VK_S.0, true), (VK_S.0, true), (VK_S.0, false), (WIN, false)]), [Meaning::Snip(Snip::Picture)]);
+        assert_eq!(press(&[(VK_SHIFT.0, true), (VK_S.0, true), (VK_S.0, false)]), []);
         assert_eq!(press(&[(VK_I.0, true), (VK_I.0, false)]), []);
         assert_eq!(press(&[(d, true), (d, false)]), []);
         let tab = VK_TAB.0;

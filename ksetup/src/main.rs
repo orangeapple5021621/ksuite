@@ -5,8 +5,9 @@ mod behind;
 mod bloat;
 mod bundle;
 mod change;
+mod cord;
+mod depart;
 mod edge;
-mod fetch;
 mod files;
 mod icons;
 mod install;
@@ -15,7 +16,9 @@ mod packages;
 mod pointers;
 mod renew;
 mod running;
+mod screens;
 mod seal;
+mod sound;
 mod tune;
 mod view;
 
@@ -32,8 +35,10 @@ fn main() {
     let done = match arguments[..] {
         ["--replace", on] => switch(Part::Replace, on == "on", replace),
         ["--tune", on] => switch(Part::Tune, on == "on", optimise),
+        ["--screens", on] => switch(Part::Screens, on == "on", open_ours),
         ["--apps", on] => switch(Part::Apps, on == "on", clear),
         ["--signin", on] => switch(Part::SignIn, on == "on", |on| machine::ask(&[Part::SignIn], on, &|| ())),
+        ["--sound", on] => switch(Part::Sound, on == "on", connect),
         ["--pointers", on] => {
             install::want_pointers(on == "on");
             pointers::turn(on == "on")
@@ -81,6 +86,25 @@ fn replace(on: bool) -> bool {
         let back = packages::bring_back(&kit::settings::folder().join(install::REPLACED)).is_ok_and(|missing| missing.is_empty());
         machine::ask(&[Part::Replace], false, &|| ()) & back & claim("off")
     }
+}
+
+/// Lets the Soundboard into the microphone, which it does when it is needed, or takes it out everywhere.
+fn connect(on: bool) -> bool {
+    machine::ask(&[Part::Sound], on, &|| {
+        if let Some(soundboard) = kit::sibling("ksound.exe").filter(|_| !on) {
+            let _ = std::process::Command::new(soundboard).arg("--detach").status();
+        }
+    })
+}
+
+/// Takes Windows' own Settings, Control Panel and consoles away, or puts them back.
+fn open_ours(on: bool) -> bool {
+    let asked = machine::ask(&[Part::Screens], on, &|| ());
+    if on {
+        install::clear(&[Part::Screens], &|_| ());
+        return asked;
+    }
+    asked & packages::bring_back(&kit::settings::folder().join(install::SCREENS)).is_ok_and(|missing| missing.is_empty())
 }
 
 /// Turns off what Windows does for Microsoft, or gives it back.

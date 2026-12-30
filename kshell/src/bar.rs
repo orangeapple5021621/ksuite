@@ -549,6 +549,7 @@ impl View for Bar {
                         return crate::restart();
                     }
                     hub.bars.iter().filter(|bar| !is_behind_a_game(**bar)).for_each(|bar| bar.post(WM_SETTINGCHANGE, 0, 0));
+                    crate::thrift::see_to_spotify();
                     if !self.in_game && self.renewed.elapsed() > RENEWAL {
                         self.renewed = Instant::now();
                         crate::renew(&hub.settings, "later");

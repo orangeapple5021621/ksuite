@@ -1,7 +1,7 @@
 //! All open tabs, and what happens when somebody opens a link while Tangerine runs already.
 
 use crate::text::*;
-use crate::{guard, loading, motion};
+use crate::{again, guard, loading, motion};
 use cef::*;
 use std::cell::RefCell;
 use windows::Win32::Foundation::HWND;
@@ -19,9 +19,13 @@ struct Tabs {
     open: Vec<Browser>,
     /// What the next new tab is for.
     wanted: Vec<String>,
+    /// These follow the first page.
+    next: Vec<String>,
     started: bool,
     /// A private window can only be opened from another one, which leaves as soon as the private one is there.
     helper: Option<Browser>,
+    /// The first tab is only there for the tabs of last time to come back, and leaves as well.
+    awaits: bool,
 }
 
 thread_local! {
@@ -112,6 +116,28 @@ fn open(address: String) -> bool {
     true
 }
 
+/// Opens these too, as soon as there is a window.
+pub fn add(addresses: Vec<String>) {
+    TABS.with_borrow_mut(|tabs| tabs.next = addresses);
+}
+
+/// What is open, without the private tabs.
+pub fn addresses() -> Vec<String> {
+    let open = TABS.with_borrow(|tabs| tabs.open.clone());
+    open.iter().filter(|tab| !is_private(tab)).filter_map(|tab| Some(plain(&tab.main_frame()?.url()))).filter(|address| !address.is_empty() && !address.starts_with("chrome://newtab") && address != crate::home::ADDRESS).collect()
+}
+
+pub fn close_all() {
+    let open = TABS.with_borrow(|tabs| tabs.open.clone());
+    open.iter().filter_map(|tab| tab.host()).for_each(|host| host.close_browser(1));
+}
+
+/// Opens a window for the tabs of last time to come back into.
+pub fn await_old(client: Option<&mut Client>) {
+    TABS.with_borrow_mut(|tabs| tabs.awaits = true);
+    open_window(None, client);
+}
+
 /// Opens a window of its own.
 pub fn open_window(address: Option<String>, client: Option<&mut Client>) {
     let info = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() }.set_as_popup(Default::default(), "Tangerine");
@@ -167,9 +193,19 @@ wrap_load_handler! {
             loading::has_page();
             motion::has_page();
             // Before its first page a window takes no commands.
-            let is_helper = TABS.with_borrow(|tabs| tabs.helper.as_ref().zip(browser.as_ref()).is_some_and(|(helper, browser)| helper.identifier() == browser.identifier()));
-            if let (true, Some(host)) = (is_helper, browser.and_then(|browser| browser.host())) {
+            let (is_helper, awaits) = TABS.with_borrow(|tabs| (tabs.helper.as_ref().zip(browser.as_ref()).is_some_and(|(helper, browser)| helper.identifier() == browser.identifier()), tabs.awaits));
+            let Some(host) = browser.and_then(|browser| browser.host()) else { return };
+            if is_helper && awaits {
+                // Nothing has come back, so it stays.
+                TABS.with_borrow_mut(|tabs| tabs.helper = None);
+            } else if is_helper {
                 host.execute_chrome_command(NEW_PRIVATE_WINDOW, WindowOpenDisposition::NEW_WINDOW);
+                return;
+            }
+            again::settle();
+            for address in TABS.with_borrow_mut(|tabs| std::mem::take(&mut tabs.next)) {
+                TABS.with_borrow_mut(|tabs| tabs.wanted.push(address));
+                host.execute_chrome_command(NEW_TAB, WindowOpenDisposition::NEW_FOREGROUND_TAB);
             }
         }
     }
@@ -212,7 +248,7 @@ wrap_life_span_handler! {
             }
             let is_helper = TABS.with_borrow_mut(|tabs| {
                 tabs.open.push(browser.clone());
-                !std::mem::replace(&mut tabs.started, true) && starts_private()
+                !std::mem::replace(&mut tabs.started, true) && (starts_private() || tabs.awaits)
             });
             if is_helper {
                 TABS.with_borrow_mut(|tabs| {

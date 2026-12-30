@@ -60,21 +60,25 @@ impl Answer {
 
 /// A few lines of text, or None where there is no such file.
 pub fn text(address: &str) -> Result<Option<String>> {
-    const LONGEST: usize = 4096;
+    Ok(whole(address, 4096)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// A file of unknown size, or its beginning if there is more than `most` of it.
+pub fn whole(address: &str, most: usize) -> Result<Option<Vec<u8>>> {
     let answer = ask(address, 0)?;
     match answer.status {
         200 => {}
         404 => return Ok(None),
         status => return Err(Error::other(format!("the answer was {status}"))),
     }
-    let (mut text, mut part) = (Vec::new(), [0; 1024]);
-    while text.len() < LONGEST {
+    let (mut all, mut part) = (Vec::new(), vec![0; 1 << 14]);
+    while all.len() < most {
         match answer.read(&mut part)? {
             0 => break,
-            read => text.extend_from_slice(&part[..read]),
+            read => all.extend_from_slice(&part[..read.min(most - all.len())]),
         }
     }
-    Ok(Some(String::from_utf8_lossy(&text).into_owned()))
+    Ok(Some(all))
 }
 
 /// Goes on where an earlier try has stopped. `may_go_on` is asked all the time with how many bytes are there,

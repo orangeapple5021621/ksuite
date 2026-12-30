@@ -1,7 +1,7 @@
 //! Reading and writing single registry values.
 
 use windows::core::*;
-use windows::Win32::Foundation::{ERROR_SUCCESS, WIN32_ERROR};
+use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::*;
 
 pub const USER: HKEY = HKEY_CURRENT_USER;
@@ -22,12 +22,21 @@ pub fn text(root: HKEY, key: &str, name: &str) -> Option<String> {
 }
 
 pub fn string(root: HKEY, key: &str, name: &str) -> Option<String> {
-    let mut units = [0u16; 1024];
-    let mut size = size_of_val(&units) as u32;
-    let into = Some(units.as_mut_ptr() as *mut _);
-    let status = unsafe { RegGetValueW(root, &HSTRING::from(key), &HSTRING::from(name), RRF_RT_REG_SZ, None, into, Some(&mut size)) };
-    let text = String::from_utf16_lossy(&units[..(size as usize / 2).min(units.len())]);
-    (status == ERROR_SUCCESS).then(|| text.trim_end_matches('\0').to_string())
+    let mut units = vec![0u16; 512];
+    let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+    let (mut size, mut status);
+    loop {
+        size = units.len() as u32 * 2;
+        status = unsafe { RegGetValueW(root, &key, &name, RRF_RT_REG_SZ, None, Some(units.as_mut_ptr() as *mut _), Some(&mut size)) };
+        if status != ERROR_MORE_DATA || units.len() > 1 << 20 {
+            break;
+        }
+        units.resize((size as usize / 2 + 1).max(units.len() * 2), 0);
+    }
+    let text = &units[..(size as usize / 2).min(units.len())];
+    // Rests of the text from before its variables were filled in may follow the end.
+    let text = text.split(|unit| *unit == 0).next().unwrap_or_default();
+    (status == ERROR_SUCCESS).then(|| String::from_utf16_lossy(text))
 }
 
 pub fn set_number(key: &str, name: &str, value: u32) {
@@ -116,4 +125,24 @@ pub fn lines(root: HKEY, key: &str, name: &str) -> Vec<String> {
 
 pub fn set_bytes(key: &str, name: &str, value: &[u8]) {
     set(key, name, REG_BINARY, value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variables_are_filled_in_and_nothing_follows() {
+        let key = format!(r"Software\ksuite test {}", std::process::id());
+        let bytes: Vec<u8> = r"%SystemRoot%\Cursors\arrow.cur".encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        set(&key, "short", REG_EXPAND_SZ, &bytes);
+        let long = "words ".repeat(400);
+        set_text(&key, "long", &long);
+        let read = |name| string(USER, &key, name).unwrap();
+        assert!(read("short").to_lowercase().ends_with(r"windows\cursors\arrow.cur"), "{}", read("short"));
+        assert_eq!(read("long"), long);
+        forget(&key, "short");
+        forget(&key, "long");
+        assert_eq!(string(USER, &key, "long"), None);
+    }
 }

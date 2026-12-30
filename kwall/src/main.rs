@@ -33,7 +33,7 @@ fn main() {
         ["--use", folder] => Kept::choose(Path::new(folder)).map(|_| {
             if !news::tell(news::AGAIN) {
                 // A fresh copy, without the memory that unpacking took.
-                let _ = std::env::current_exe().and_then(|me| std::process::Command::new(me).spawn());
+                let _ = std::env::current_exe().and_then(|me| std::process::Command::new(me).arg("--run").spawn());
             }
         }),
         ["--list"] => {
@@ -52,9 +52,14 @@ fn main() {
             Ok(())
         }
         ["--shot", package, seconds, width, height, path] => shot(package, seconds, width, height, path),
-        _ => {
+        ["--run"] => {
             run();
             Ok(())
+        }
+        // Whoever opens it from Start wants to choose one.
+        _ => {
+            let page = kit::sibling("ksettings.exe").map(|settings| std::process::Command::new(settings).arg("Wallpaper").spawn());
+            page.transpose().map(drop).map_err(|e| e.to_string())
         }
     };
     if let Err(problem) = done {
@@ -80,7 +85,7 @@ fn run() {
     if !first || Kept::chosen().is_none() || news::listen().is_err() {
         return;
     }
-    kit::crash::recover(&[]);
+    kit::crash::recover(&["--run"]);
     be_modest();
     let mut clock = 0.0;
     while let Some(kept) = Kept::chosen().filter(|_| !news::is_stopping()) {

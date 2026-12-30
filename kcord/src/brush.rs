@@ -91,6 +91,9 @@ pub enum Hot {
     Door,
     /// Discord's own page for signing in.
     Page,
+    /// Discord's whole app in the window, and the menu beside it.
+    App,
+    AppMenu,
     /// What the program has to say.
     Word,
 }

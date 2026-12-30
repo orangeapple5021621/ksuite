@@ -249,12 +249,16 @@ impl Start {
         let mut pins = self.library.pinned();
         let pinned = pins.iter().position(|pin| *pin == app);
         let pin = if pinned.is_some() { Item::new(3, "Unpin").glyph("\u{E77A}") } else { Item::new(3, "Pin").glyph("\u{E718}") };
-        let items = vec![
+        let is_kify = apps::dressed_spotify().is_some_and(|spotify| spotify == self.library.apps[app].path);
+        let mut items = vec![
             Item::new(1, "Open").glyph("\u{E8A7}").keys("Enter"),
             Item::new(2, "Run as administrator").glyph("\u{E7EF}").keys("Ctrl+Shift+Enter"),
             Item::line(),
             pin,
         ];
+        if is_kify {
+            items.insert(1, Item::new(4, "Looks").glyph("\u{E790}"));
+        }
         match popup::show(win, win.screen(x, y), items) {
             Some(1) => self.launch(win, index, "open"),
             Some(2) => self.launch(win, index, "runas"),
@@ -267,6 +271,10 @@ impl Start {
                 if self.query.is_empty() {
                     self.search();
                 }
+            }
+            Some(4) => {
+                apps::open_kify("--looks");
+                self.close(win);
             }
             _ => {}
         }
@@ -439,8 +447,10 @@ impl View for Start {
             }
             Event::User(crate::keys::TASKS, ..) => crate::spawn(&["--open", crate::apps::TASK_MANAGER, "open"]),
             Event::User(crate::keys::SETTINGS, ..) => crate::spawn(&["--open", "ms-settings:", "open"]),
+            Event::User(crate::keys::COMMAND, ..) => crate::spawn(&["--command"]),
             Event::User(crate::keys::SCREENS, ..) => crate::flyout::open_in_the_middle(crate::flyout::Kind::Screens),
             Event::User(crate::keys::NOTICES, ..) => crate::notices::toggle(pointer()),
+            Event::User(crate::keys::SNIP, what, _) => crate::apps::snip(what),
             Event::User(crate::keys::FILES, ..) => crate::spawn(&["--open", "Microsoft.Windows.Explorer", "open"]),
             Event::User(message, what, window) if message == crate::window_news() => {
                 let window = HWND(window as *mut _);

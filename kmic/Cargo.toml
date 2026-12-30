@@ -7,11 +7,17 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[dependencies]
+windows-core = "0.62.2"
+
 [dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Apo",
   "Win32_Security",
   "Win32_Security_Authorization",
+  "Win32_System_Com",
   "Win32_System_Memory",
 ]

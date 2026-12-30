@@ -3,7 +3,7 @@
 use crate::bundle::Bundle;
 use crate::edge::{COPILOT, EDGE};
 use crate::machine::{self, Part};
-use crate::{bloat, change, files, icons, packages, pointers, running, tune};
+use crate::{bloat, change, cord, files, icons, packages, pointers, running, screens, tune};
 use kit::registry::{self, forget, set_number, set_text, MACHINE, USER};
 use std::io::{Error, Result};
 use std::os::windows::process::CommandExt;
@@ -51,6 +51,7 @@ const AT_NEXT_SIGN_IN: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnc
 /// Beside the suite: the families of the apps that are gone, and the user's values that were changed.
 pub const REPLACED: &str = "replaced apps.txt";
 pub const TUNED: &str = "tuned apps.txt";
+pub const SCREENS: &str = "windows settings.txt";
 pub const TUNED_VALUES: &str = "tuned.txt";
 /// Where new versions are fetched to, and in it the files that one has replaced until it runs.
 pub const UPDATE: &str = "update";
@@ -102,6 +103,9 @@ pub fn clear(parts: &[Part], tell: &dyn Fn(f32)) {
         // Windows keeps those that it was not told to let go of, and asking again changes nothing.
         let _ = packages::remove(&tune::SYSTEM_APPS, &home.join(TUNED));
     }
+    if on(Part::Screens) {
+        let _ = packages::remove(&[screens::SETTINGS], &home.join(SCREENS));
+    }
     tell(0.3);
     if on(Part::Apps) {
         left.extend(bloat::remove(&home, &|part| tell(0.3 + 0.7 * part)));
@@ -131,6 +135,11 @@ pub fn obstacle() -> Option<&'static str> {
 pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
     let (is_new, home) = (!is_installed(), kit::settings::folder());
     let fresh = unpack(bundle, &home, say)?;
+    while uses_the_engine(&home) && cord::is_busy() {
+        say(0.45, "Please end your call in Kcord to go on");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let messenger = if uses_the_engine(&home) { cord::end() } else { None };
     wait_until_closed(&home.join("Tangerine"), &|text| say(0.45, text));
     say(0.46, "Copying");
     stop_the_bar(&home);
@@ -138,6 +147,7 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
     let _ = std::fs::remove_dir_all(&fresh);
     if let Err(problem) = copied {
         start(&home.join(BAR));
+        messenger.iter().map(cord::Cord::back).for_each(|(cord, how)| start_with(cord, how));
         return Err(problem);
     }
     enter(&home, bundle.size(), is_new);
@@ -149,7 +159,7 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
     run(&home, BAR, &["--claim", "on"]);
     run(&home, BROWSER, &["--register"]);
     let without = without();
-    let parts: Vec<Part> = Part::ALL.into_iter().filter(|part| !without.contains(part)).collect();
+    let parts: Vec<Part> = Part::ALL.into_iter().filter(|part| !without.contains(part) && (!part.is_asked_for() || part.record().exists())).collect();
     if parts.contains(&Part::Tune) {
         let _ = change::make(&tune::user(), &home.join(TUNED_VALUES));
     }
@@ -164,6 +174,7 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
     clear(&parts, &|part| say(0.66 + 0.22 * part, CLEARING));
     pointers::offer(registry::number(USER, ENTRY, POINTERS) != Some(0));
     say(0.88, "Getting Start ready");
+    run(&home, "kmusic.exe", &["--refresh"]);
     run(&home, BAR, &["--claim", "again"]);
     run(&home, BAR, &["--index"]);
     say(0.97, "Starting");
@@ -171,6 +182,7 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
     if is_new {
         start(&home.join(BLUR));
     }
+    messenger.iter().map(cord::Cord::back).for_each(|(cord, how)| start_with(cord, how));
     say(1.0, "");
     Ok(allowed)
 }
@@ -210,6 +222,18 @@ pub fn renew(bundle: &Bundle) -> Outcome {
 }
 
 fn swap(bundle: &Bundle, home: &Path, fresh: &Path) -> Outcome {
+    let messenger = if uses_the_engine(home) { cord::end() } else { None };
+    let outcome = swap_files(bundle, home, fresh);
+    messenger.iter().map(cord::Cord::back).for_each(|(cord, how)| start_with(cord, how));
+    outcome
+}
+
+/// Whether the browser or Kcord holds on to the engine.
+fn uses_the_engine(home: &Path) -> bool {
+    !running::below(&home.join("Tangerine")).is_empty()
+}
+
+fn swap_files(bundle: &Bundle, home: &Path, fresh: &Path) -> Outcome {
     let before = home.join(UPDATE).join(BEFORE);
     stop_the_bar(home);
     let Ok(exchange) = files::exchange(fresh, home, &before, &names(bundle)) else {
@@ -239,7 +263,7 @@ fn introduce(home: &Path) {
 }
 
 pub fn is_the_browser_open(home: &Path) -> bool {
-    !running::below(&home.join("Tangerine")).is_empty()
+    !cord::without_quiet(running::below(&home.join("Tangerine"))).is_empty()
 }
 
 fn bars(home: &Path) -> Vec<running::Program> {
@@ -287,9 +311,15 @@ fn unpack(bundle: &Bundle, home: &Path, say: Say) -> Result<PathBuf> {
 /// programs of Windows are not back yet.
 pub fn remove(say: Say) -> Result<bool> {
     let home = kit::settings::folder();
+    cord::end();
     wait_until_closed(&home, &|text| say(0.0, text));
     say(0.05, "Waiting for your permission");
-    if !machine::ask(&Part::ALL, false, &|| say(0.1, RETURNING)) {
+    let begun = || {
+        say(0.1, RETURNING);
+        // The microphones let go of the effect before it is gone.
+        run(&home, "ksound.exe", &["--detach"]);
+    };
+    if !machine::ask(&Part::ALL, false, &begun) {
         return Err(Error::other("Windows was not given permission, so everything is still here."));
     }
     say(0.2, RETURNING);
@@ -299,6 +329,7 @@ pub fn remove(say: Say) -> Result<bool> {
     let is_whole = packages::bring_back(&home.join(REPLACED)).is_ok_and(|missing| missing.is_empty());
     say(0.4, RETURNING);
     let _ = packages::bring_back(&home.join(TUNED));
+    let _ = packages::bring_back(&home.join(SCREENS));
     say(0.55, RETURNING);
     bloat::bring_back(&home);
     pointers::turn(false);
@@ -306,7 +337,7 @@ pub fn remove(say: Say) -> Result<bool> {
     run(&home, BAR, &["--claim", "off"]);
     run(&home, "kwall.exe", &["--stop"]);
     run(&home, "kcord.exe", &["--forget"]);
-    run(&home, "ksound.exe", &["--detach"]);
+    run(&home, "kmusic.exe", &["--undress"]);
     run(&home, BROWSER, &["--unregister"]);
     stop_the_bar(&home);
     running::below(&home).iter().for_each(running::Program::end);
@@ -390,6 +421,10 @@ fn wait_until_closed(folder: &Path, say: &dyn Fn(&str)) {
 
 /// Lets the desktop start a program, so that it does not take over the rights and the surroundings of this one.
 fn start(program: &Path) {
+    start_with(program, "");
+}
+
+fn start_with(program: &Path, options: &str) {
     let through_the_desktop = || unsafe {
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
         let mut window = 0;
@@ -398,10 +433,10 @@ fn start(program: &Path) {
         let view: IShellFolderViewDual = browser.QueryActiveShellView()?.GetItemObject::<IDispatch>(SVGIO_BACKGROUND)?.cast()?;
         let shell: IShellDispatch2 = view.Application()?.cast()?;
         let nothing = VARIANT::default();
-        shell.ShellExecute(&BSTR::from(program.to_string_lossy().as_ref()), &nothing, &nothing, &nothing, &nothing)
+        shell.ShellExecute(&BSTR::from(program.to_string_lossy().as_ref()), &VARIANT::from(options), &nothing, &nothing, &nothing)
     };
     if through_the_desktop().is_err() {
-        let _ = Command::new(program).creation_flags(CREATE_NO_WINDOW.0).spawn();
+        let _ = Command::new(program).args(options.split_whitespace()).creation_flags(CREATE_NO_WINDOW.0).spawn();
     }
 }
 

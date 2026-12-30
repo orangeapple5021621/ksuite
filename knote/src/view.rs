@@ -718,7 +718,7 @@ impl Note {
             Some(11) => self.fixed = !self.fixed,
             Some(12) => self.zoom(1.0),
             Some(13) => self.zoom(-1.0),
-            Some(15) => self.print(win),
+            Some(15) => self.print(),
             Some(16) => self.close(),
             _ => {}
         }
@@ -788,9 +788,9 @@ impl Note {
         self.put(win, &format!("{:02}:{:02} {:04}-{:02}-{:02}", now.wHour, now.wMinute, now.wYear, now.wMonth, now.wDay), Kind::Other);
     }
 
-    fn print(&mut self, win: Win) {
+    fn print(&mut self) {
         let font = if self.fixed { kit::text::fixed_font() } else { "Segoe UI" };
-        if let Some(problem) = crate::print::print(win, &self.document, &self.name(), font) {
+        if let Some(problem) = crate::print::print(&self.document, &self.name(), font) {
             self.problem = Some(problem.into());
         }
     }
@@ -818,7 +818,7 @@ impl Note {
                 return;
             }
             VK_W if ctrl => return self.close(),
-            VK_P if ctrl => return self.print(win),
+            VK_P if ctrl => return self.print(),
             VK_F if ctrl => return self.find(false, false),
             VK_H if ctrl => return self.find(true, false),
             VK_G if ctrl => return self.find(false, true),
@@ -1036,12 +1036,7 @@ impl Note {
 impl kit::View for Note {
     fn event(&mut self, win: Win, event: Event) {
         match event {
-            Event::User(START, print, _) => {
-                self.announce(win);
-                if print == 1 {
-                    self.print(win);
-                }
-            }
+            Event::User(START, ..) => self.announce(win),
             Event::User(WM_ENDSESSION, ..) => return self.keep(),
             Event::User(..) => return,
             Event::Timer(KEEP) => {

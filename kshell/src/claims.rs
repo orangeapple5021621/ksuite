@@ -19,6 +19,12 @@ const OURS: &str = "{9F471958-D157-400F-A918-A6459F31605D}";
 /// The windows in which programs save and open.
 const DIALOGS: [&str; 2] = ["{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}", "{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}"];
 
+/// How other programs ask for the snipping tool.
+const SNIP_LINKS: [&str; 2] = ["ms-screenclip", "ms-screensketch"];
+
+/// Kinds of pictures that Windows would print with a window of its own.
+const PRINTED: [&str; 12] = ["image", ".png", ".jpg", ".jpeg", ".jfif", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic", ".avif"];
+
 /// The sheet of paper that Windows shows for text.
 const TEXT_ICON: &str = r"C:\Windows\System32\imageres.dll,-102";
 
@@ -70,18 +76,35 @@ fn wanted(folder: &Path, text_types: &[String]) -> Vec<Value> {
             all.extend(command(format!(r"DesktopBackground\Shell\{verb}"), format!("\"{settings}\" {page}")));
         }
     }
+    let print = program("kprint.exe");
+    if let Some(print) = &print {
+        for kind in PRINTED.iter().map(|kind| format!(r"SystemFileAssociations\{kind}\shell\print")) {
+            // Windows' own window for photos comes first unless its name is empty.
+            all.push(value(format!(r"{kind}\DropTarget"), "CLSID", ""));
+            all.extend(command(kind, format!("\"{print}\" \"%1\"")));
+        }
+    }
     if let Some(note) = program("knote.exe") {
         for class in text_types {
             for verb in ["open", "Edit"] {
                 all.extend(command(format!(r"{class}\Shell\{verb}"), format!("\"{note}\" \"%1\"")));
             }
-            all.extend(command(format!(r"{class}\Shell\Print"), format!("\"{note}\" /p \"%1\"")));
+            if let Some(print) = &print {
+                all.extend(command(format!(r"{class}\Shell\Print"), format!("\"{print}\" \"%1\"")));
+            }
             all.push(value(format!(r"{class}\DefaultIcon"), "", TEXT_ICON));
         }
         // Under "Open with", for every kind of file.
         let own = r"Applications\knote.exe";
         all.push(value(own.into(), "FriendlyAppName", "Notepad"));
         all.extend(command(format!(r"{own}\shell\open"), format!("\"{note}\" \"%1\"")));
+    }
+    if let Some(snip) = program(apps::SNIPPING) {
+        for link in SNIP_LINKS {
+            all.push(value(link.into(), "", "URL:Snipping Tool"));
+            all.push(value(link.into(), "URL Protocol", ""));
+            all.extend(command(format!(r"{link}\shell\open"), format!("\"{snip}\" \"%1\"")));
+        }
     }
     if let Some(paint) = program("kpaint.exe") {
         all.extend(pictures(&paint));

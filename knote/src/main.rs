@@ -81,6 +81,11 @@ fn without_first(line: &str) -> &str {
 }
 
 fn run(wish: Wish) {
+    if let Wish::Print(path) = &wish {
+        if print::file(path).is_none() {
+            return;
+        }
+    }
     let _ = unsafe { OleInitialize(None) };
     kit::window::init();
     kit::settings::Settings::load();
@@ -113,7 +118,7 @@ fn run(wish: Wish) {
     }
     let Ok(win) = Win::framed("Notepad", w, h, Box::new(note)) else { return };
     unsafe { DragAcceptFiles(win.hwnd, true) };
-    win.tell(Event::User(view::START, matches!(wish, Wish::Print(_)) as usize, 0));
+    win.tell(Event::User(view::START, 0, 0));
     win.lively(kit::act::HOME);
     win.show(SW_SHOWNORMAL);
     win.focus();

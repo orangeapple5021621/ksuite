@@ -1,8 +1,22 @@
 //! What lies under the hood of Windows. Each of these has a page of its own, reached from the page "Tools".
 
+mod adapters;
+mod certificates;
+mod controllers;
 pub mod devices;
+pub mod disks;
+mod effects;
+pub mod events;
+pub mod features;
+pub mod people;
+mod plan;
+mod secrets;
 pub mod services;
+pub mod sounds;
+pub mod system;
 pub mod tasks;
+pub mod variables;
+mod vpn;
 
 use super::{Page, TOOLS};
 use crate::admin;
@@ -88,6 +102,26 @@ pub fn run(arguments: &[&str]) -> bool {
         ["new task", name, program, when] => tasks::add(name, program, when).is_ok(),
         ["device", id, what] => devices::set(id, what),
         ["drivers from", folder] => devices::take_from(folder),
+        ["adapter", name, what] => adapters::set(name, what),
+        ["name adapter", name, new] => adapters::rename(name, new),
+        ["address", name, address, mask, router] => adapters::use_address(name, address, mask, router),
+        ["reset network"] => adapters::reset(),
+        ["disk", number, what] => disks::set_disk(number, what).is_ok(),
+        ["part", letter, what, to] => disks::set_part(letter, what, to).is_ok(),
+        ["empty log", log] => events::empty(log),
+        ["feature", name, what] => features::set(name, what),
+        ["variable", name, value] => variables::set_for_all(name, value),
+        ["person", user, what] => people::set(user, what),
+        ["new person", name] => people::add(name),
+        ["page file", size] => system::set_page_file(size),
+        ["permission", which] => system::set_permission(which),
+        ["remote desktop", what] => system::set_remote_desktop(what),
+        ["points", what] => system::set_points(what).is_ok(),
+        ["list points", to] => system::list_points(to).is_ok(),
+        ["start safely", how] => system::start_safely(how),
+        ["remove certificate", from, print] => certificates::remove_for_all(from, print),
+        ["add certificate", to, file] => certificates::add_for_all(to, file),
+        ["printer", name, place] => super::printers::install(name, place).is_ok(),
         ["look for devices"] => admin::quietly("pnputil.exe", &["/scan-devices"]),
         _ => false,
     }
@@ -96,10 +130,30 @@ pub fn run(arguments: &[&str]) -> bool {
 pub fn read_one(page: Page) -> Vec<Group> {
     with_trouble(match page {
         Page::Drivers => devices::read(),
+        Page::Disks => disks::read(),
+        Page::Adapters => adapters::read(),
+        Page::Sounds => sounds::read(),
+        Page::System => system::read(),
         Page::Services => services::read(),
         Page::Tasks => tasks::read(),
+        Page::Events => events::read(),
+        Page::Features => features::read(),
+        Page::Variables => variables::read(),
+        Page::People => people::read(),
+        Page::Pointers => super::pointers::read(),
+        Page::Controllers => controllers::read(),
+        Page::Plan => plan::read(),
+        Page::Effects => effects::read(),
+        Page::Secrets => secrets::read(),
+        Page::Certificates => certificates::read(),
         _ => Vec::new(),
     })
+}
+
+/// The part of the page about adapters that a VPN takes.
+#[cfg(test)]
+pub fn vpn_page() -> Vec<Group> {
+    vec![Group::new("", vpn::draft()), Group::new("", vpn::rows())]
 }
 
 #[cfg(test)]

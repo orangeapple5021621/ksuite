@@ -1,4 +1,8 @@
-//! Resolution, refresh rate, scale, brightness and HDR of every screen.
+//! Resolution, refresh rate, scale, brightness and HDR of every screen, and what they show together.
+
+mod colours;
+mod letters;
+mod together;
 
 use crate::night::{self, Night};
 use crate::rows::{percent, Group, Row};
@@ -12,9 +16,17 @@ use windows::Win32::Graphics::Gdi::*;
 /// How long a new picture stays without a yes. Afterwards the old one comes back by itself.
 const TRIAL: Duration = Duration::from_secs(12);
 
-/// The screen whose new picture waits for a yes, and until when.
-static WAITING: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// What waits for a yes, and until when.
+static WAITING: Mutex<Option<(Trial, Instant)>> = Mutex::new(None);
 
+enum Trial {
+    /// A screen whose new picture is not written down yet.
+    Picture(String),
+    /// What the screens have shown together before.
+    Together(DISPLAYCONFIG_TOPOLOGY_ID),
+}
+
+const TURNS: [&str; 4] = ["Not at all", "A quarter to the left", "Upside down", "A quarter to the right"];
 const SIDES: [&str; 4] = ["Left of the main one", "Right of the main one", "Above the main one", "Below the main one"];
 const EVENINGS: [(u8, u8); 4] = [(20, 6), (21, 7), (22, 7), (23, 8)];
 
@@ -57,7 +69,11 @@ pub fn read() -> Vec<Group> {
         rows.extend(place(screen, &screens));
         Group::new(screen.name.clone(), rows)
     }).collect();
+    if let Some(row) = together::row() {
+        groups.insert(0, Group::new("", vec![row]));
+    }
     groups.push(Group::new("In the evening", night_light()));
+    groups.push(Group::new("Letters", letters::rows()));
     groups
 }
 
@@ -179,15 +195,46 @@ fn rows(screen: &Screen) -> Vec<Row> {
     rows.extend(scale(screen));
     rows.extend(brightness(screen));
     rows.extend(hdr(screen));
+    rows.extend(turned(screen));
+    rows.extend(colours::rows(screen));
     rows
+}
+
+/// For screens that stand on their side.
+fn turned(screen: &Screen) -> Option<Row> {
+    let now = mode(&screen.device, ENUM_CURRENT_SETTINGS)?;
+    let turn = unsafe { now.Anonymous1.Anonymous2.dmDisplayOrientation.0 };
+    let device = screen.device.clone();
+    // Not every graphics card can do it.
+    let quarter = turn_to(now, (turn + 1) % 4);
+    if unsafe { ChangeDisplaySettingsExW(&HSTRING::from(device.as_str()), Some(&quarter), None, CDS_TEST, None) } != DISP_CHANGE_SUCCESSFUL {
+        return None;
+    }
+    Some(Row::pick("\u{E7AD}", "Turned", TURNS.map(String::from).to_vec(), turn.min(3) as usize, move |i| try_out(&device, &turn_to(now, i as u32))))
+}
+
+/// The same picture, lying or standing. What was wide is high after a quarter.
+fn turn_to(now: DEVMODEW, turn: u32) -> DEVMODEW {
+    let mut new = now;
+    let before = unsafe { now.Anonymous1.Anonymous2.dmDisplayOrientation.0 };
+    if before % 2 != turn % 2 {
+        (new.dmPelsWidth, new.dmPelsHeight) = (now.dmPelsHeight, now.dmPelsWidth);
+    }
+    new.Anonymous1.Anonymous2.dmDisplayOrientation = DEVMODE_DISPLAY_ORIENTATION(turn);
+    new.dmFields |= DM_DISPLAYORIENTATION | DM_PELSWIDTH | DM_PELSHEIGHT;
+    new
 }
 
 /// Shows a mode without saving it, until `keep` or `go_back`.
 fn try_out(device: &str, mode: &DEVMODEW) {
     let shown = unsafe { ChangeDisplaySettingsExW(&HSTRING::from(device), Some(mode), None, CDS_TYPE(0), None) };
     if shown == DISP_CHANGE_SUCCESSFUL {
-        *WAITING.lock().unwrap() = Some((device.to_string(), Instant::now() + TRIAL));
+        wait_for_yes(Trial::Picture(device.into()));
     }
+}
+
+fn wait_for_yes(trial: Trial) {
+    *WAITING.lock().unwrap() = Some((trial, Instant::now() + TRIAL));
 }
 
 /// Seconds left to say yes to a new picture.
@@ -197,7 +244,7 @@ pub fn seconds_left() -> Option<u64> {
 }
 
 pub fn keep() {
-    if let Some((device, _)) = WAITING.lock().unwrap().take() {
+    if let Some((Trial::Picture(device), _)) = WAITING.lock().unwrap().take() {
         if let Some(now) = mode(&device, ENUM_CURRENT_SETTINGS) {
             unsafe { ChangeDisplaySettingsExW(&HSTRING::from(device), Some(&now), None, CDS_UPDATEREGISTRY, None) };
         }
@@ -205,9 +252,11 @@ pub fn keep() {
 }
 
 pub fn go_back() {
-    if let Some((device, _)) = WAITING.lock().unwrap().take() {
+    match WAITING.lock().unwrap().take() {
         // Without a mode Windows returns to the saved one.
-        unsafe { ChangeDisplaySettingsExW(&HSTRING::from(device), None, None, CDS_TYPE(0), None) };
+        Some((Trial::Picture(device), _)) => _ = unsafe { ChangeDisplaySettingsExW(&HSTRING::from(device), None, None, CDS_TYPE(0), None) },
+        Some((Trial::Together(before), _)) => _ = together::show(before),
+        None => {}
     }
 }
 
@@ -330,6 +379,14 @@ fn with_monitor<T>(device: &str, job: impl FnOnce(HANDLE) -> T) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quarter_turn_swaps_the_sides() {
+        let now = DEVMODEW { dmPelsWidth: 2560, dmPelsHeight: 1440, ..Default::default() };
+        let shape = |mode: &DEVMODEW| (mode.dmPelsWidth, mode.dmPelsHeight, unsafe { mode.Anonymous1.Anonymous2.dmDisplayOrientation.0 });
+        let left = turn_to(now, 1);
+        assert_eq!([shape(&left), shape(&turn_to(left, 3)), shape(&turn_to(left, 2)), shape(&turn_to(now, 2))], [(1440, 2560, 1), (1440, 2560, 3), (2560, 1440, 2), (2560, 1440, 2)]);
+    }
 
     #[test]
     fn a_screen_stands_where_it_was_put() {

@@ -742,7 +742,7 @@ impl Paint {
         let names: Vec<String> = match hot {
             Hot::List(Set::Family) => {
                 if self.families.is_empty() {
-                    self.families = crate::letters::families();
+                    self.families = kit::text::families();
                 }
                 self.families.clone()
             }

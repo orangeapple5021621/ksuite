@@ -12,6 +12,8 @@ use windows::Win32::UI::WindowsAndMessaging::SC_MINIMIZE;
 
 /// Another start of the program asks this one to show a page.
 const TICK: usize = 1;
+/// Reads a page again and again whose values never rest.
+const LIVE: usize = 2;
 
 pub const WIDTH: i32 = 900;
 pub const HEIGHT: i32 = 690;
@@ -197,7 +199,7 @@ impl View {
     fn go(&mut self, page: Page) {
         let place = index(page) as f32;
         if page != self.page || !self.find.is_empty() {
-            let is_back = self.page.is_tool() && page == Page::Tools;
+            let is_back = self.page.above() == Some(page);
             self.from = if is_back || place < index(self.page) as f32 { -1.0 } else { 1.0 };
             self.turning = Some((-self.from, self.title().to_string()));
             self.hop.v = 9.0;
@@ -402,8 +404,8 @@ impl View {
 
     /// From a tool back to all of them.
     fn go_up(&mut self) {
-        if self.page.is_tool() && self.find.is_empty() {
-            self.go(Page::Tools);
+        if let Some(above) = self.page.above().filter(|_| self.find.is_empty()) {
+            self.go(above);
         }
     }
 
@@ -442,7 +444,7 @@ impl View {
                 self.find.clear();
                 self.search();
             }
-            VK_ESCAPE if self.page.is_tool() => self.go_up(),
+            VK_ESCAPE if self.page.above().is_some() => self.go_up(),
             VK_ESCAPE => self.quit(),
             VK_RETURN if !self.find.is_empty() && !self.groups.is_empty() => self.click(win, Hot::Row((0, 0))),
             VK_TAB => {
@@ -498,7 +500,7 @@ fn height_of(group: &Group) -> f32 {
 }
 
 fn index(page: Page) -> usize {
-    let shown = if page.is_tool() { Page::Tools } else { page };
+    let shown = page.above().unwrap_or(page);
     PAGES.iter().position(|entry| entry.0 == shown).unwrap_or(0)
 }
 
@@ -526,8 +528,7 @@ fn is_short(options: &[String]) -> bool {
     options.len() <= 3 && options.iter().all(|option| option.chars().count() <= 9)
 }
 
-/// Settings where every word of the search begins one of theirs: the suite's own first, then `apps`,
-/// then the pages only Windows has.
+/// Settings where every word of the search begins one of theirs, and then `apps`.
 fn found(query: &str, apps: &[Row]) -> (Vec<(Page, &'static str)>, Vec<Group>) {
     let query = query.to_lowercase();
     let fits = |text: &str| {
@@ -542,15 +543,10 @@ fn found(query: &str, apps: &[Row]) -> (Vec<(Page, &'static str)>, Vec<Group>) {
         let (name, glyph) = page.looks();
         Row::link(glyph, *title, "").note(name)
     };
-    let windows = kit::pages::PAGES.iter().filter(|page| page.own.is_empty() && fits(page.name));
-    let theirs: Vec<Row> = windows.map(|page| Row::link("\u{E8A7}", page.name, format!("ms-settings:{}", page.windows))).collect();
     let mut groups = vec![Group::new("", own.iter().map(result).collect())];
     let programs: Vec<Row> = apps.iter().filter(|row| fits(&row.title)).cloned().collect();
     if !programs.is_empty() {
         groups.push(Group::new("Installed", programs));
-    }
-    if !theirs.is_empty() {
-        groups.push(Group::new("In Windows' own Settings", theirs));
     }
     (leads, groups)
 }
@@ -562,6 +558,9 @@ impl kit::View for View {
                 let Some((page, groups)) = worker::take() else { return };
                 if page == self.page && self.leads.is_empty() && self.find.is_empty() && self.drag.is_none() {
                     self.show(groups);
+                    if let Some(pause) = self.page.rests() {
+                        win.timer(LIVE, pause, pause / 5);
+                    }
                 }
                 if (self.trial_left)().is_some() {
                     win.timer(TICK, 250, 0);
@@ -573,6 +572,14 @@ impl kit::View for View {
                 }
             }
             Event::Up(Button::Back, ..) => self.go_up(),
+            Event::Timer(LIVE) => {
+                match self.page.rests() {
+                    Some(_) if !self.waiting => worker::load(self.page),
+                    Some(_) => {}
+                    None => win.stop_timer(LIVE),
+                }
+                return;
+            }
             Event::Timer(TICK) => match (self.trial_left)() {
                 Some(0) => {
                     win.stop_timer(TICK);
@@ -785,7 +792,7 @@ impl View {
             self.text.draw(c, &old.title, style, place, Align::Left, theme::ink().fade(1.0 - gone));
         }
         let mut place = place;
-        if self.page.is_tool() && self.find.is_empty() {
+        if self.page.above().is_some() && self.find.is_empty() {
             let area = Rect::around(place.0 + 9.0, y, 30.0, 30.0);
             c.fill(area.inset(self.pressed(Hot::Up) * 2.0), 10.0, theme::hover().fade(self.glow(Hot::Up)));
             self.text.draw(c, "\u{E76B}", Style::icon(13.0), area.centre(), Align::Centre, theme::ink().fade(gone));

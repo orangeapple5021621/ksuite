@@ -187,6 +187,8 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
         Some(id) => match unsafe { verb_of(&menu, id - FIRST) }.as_str() {
             "rename" => Picked::Rename,
             "open" | "kfiles" if !paths.is_empty() => Picked::Open,
+            // Windows would start once for each of them.
+            "print" if paths.len() > 1 && print(paths) => Picked::Nothing,
             _ => {
                 let run = || _ = invoke(win, &menu, PCSTR((id - FIRST) as usize as *const u8), at, folder, false);
                 if paths.is_empty() {
@@ -201,6 +203,14 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
     let _ = unsafe { DestroyMenu(list) };
     result
 }
+
+/// Prints several pictures in one go. Returns false if it is something else.
+fn print(paths: &[PathBuf]) -> bool {
+    let is_picture = |path: &PathBuf| path.extension().is_some_and(|kind| PRINTED.iter().any(|known| kind.eq_ignore_ascii_case(known)));
+    paths.iter().all(is_picture) && kit::sibling("kprint.exe").is_some_and(|program| std::process::Command::new(program).args(paths).spawn().is_ok())
+}
+
+const PRINTED: [&str; 11] = ["png", "jpg", "jpeg", "jfif", "bmp", "gif", "tif", "tiff", "webp", "heic", "avif"];
 
 pub fn open_terminal(folder: &Path) {
     if let Some(terminal) = kit::sibling("kterm.exe") {

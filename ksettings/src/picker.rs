@@ -1,4 +1,4 @@
-//! Asks for a file.
+//! Asks for a file or a folder.
 
 use windows::core::*;
 use windows::Win32::System::Com::*;
@@ -7,24 +7,40 @@ use windows::Win32::UI::Shell::*;
 
 pub const PROGRAMS: (PCWSTR, PCWSTR) = (w!("Programs"), w!("*.exe"));
 pub const PICTURES: (PCWSTR, PCWSTR) = (w!("Pictures"), w!("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif"));
+pub const POINTERS: (PCWSTR, PCWSTR) = (w!("Pointers"), w!("*.cur;*.ani"));
 pub const DRIVERS: (PCWSTR, PCWSTR) = (w!("Drivers"), w!("*.inf"));
+pub const SOUNDS: (PCWSTR, PCWSTR) = (w!("Sounds"), w!("*.wav"));
+pub const PROFILES: (PCWSTR, PCWSTR) = (w!("Colour profiles"), w!("*.icc;*.icm"));
 pub const FONTS: (PCWSTR, PCWSTR) = (w!("Fonts"), w!("*.ttf;*.otf;*.ttc"));
 
 /// The window of the dialog needs a thread of its own kind, so it gets one.
 pub fn ask((name, pattern): (PCWSTR, PCWSTR)) -> Option<String> {
-    let kind = [name.0 as usize, pattern.0 as usize];
+    begin(Some([name.0 as usize, pattern.0 as usize]))
+}
+
+pub fn folder() -> Option<String> {
+    begin(None)
+}
+
+fn begin(kind: Option<[usize; 2]>) -> Option<String> {
     std::thread::spawn(move || unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
-        let answer = show(COMDLG_FILTERSPEC { pszName: PCWSTR(kind[0] as *const u16), pszSpec: PCWSTR(kind[1] as *const u16) });
+        let answer = show(kind.map(|[name, pattern]| COMDLG_FILTERSPEC { pszName: PCWSTR(name as *const u16), pszSpec: PCWSTR(pattern as *const u16) }));
         CoUninitialize();
         answer.ok()
     }).join().ok()?
 }
 
-unsafe fn show(kind: COMDLG_FILTERSPEC) -> Result<String> {
+unsafe fn show(kind: Option<COMDLG_FILTERSPEC>) -> Result<String> {
     let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
-    dialog.SetFileTypes(&[kind])?;
-    dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST)?;
+    let wanted = match kind {
+        Some(kind) => {
+            dialog.SetFileTypes(&[kind])?;
+            FOS_FILEMUSTEXIST
+        }
+        None => FOS_PICKFOLDERS,
+    };
+    dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | wanted)?;
     dialog.Show(Some(crate::worker::window()))?;
     let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
     let text = path.to_string();

@@ -319,12 +319,12 @@ pub fn mixer() -> Result<Vec<Channel>> {
                 continue;
             }
             let program = sounding(session.GetProcessId()?);
-            let name = match program.rsplit('\\').next().unwrap_or_default().trim_end_matches(".exe") {
-                "kmusic" => "Spotify",
-                name => name,
+            let name = program.rsplit('\\').next().unwrap_or_default().trim_end_matches(".exe");
+            let name = match crate::apps::suite_name(&program) {
+                Some(name) => name.to_string(),
+                None => name.chars().take(1).flat_map(char::to_uppercase).chain(name.chars().skip(1)).collect::<String>().replace('_', " "),
             };
-            if !name.is_empty() && !channels.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
-                let name = (name[..1].to_uppercase() + &name[1..]).replace('_', " ");
+            if !name.is_empty() && !channels.iter().any(|c| c.name.eq_ignore_ascii_case(&name)) {
                 channels.push(Channel { name, control: session.cast()? });
             }
         }

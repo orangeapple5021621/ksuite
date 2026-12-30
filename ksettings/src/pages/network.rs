@@ -35,6 +35,7 @@ pub fn read() -> Vec<Group> {
     }
     groups.insert(0, Group::new("Private connection", vpn().into_iter().collect()));
     groups.push(Group::new("Wi-Fi", wireless));
+    groups.push(Group::new("Hotspot", super::hotspot::rows()));
     groups.push(Group::new("Proxy", proxy()));
     groups
 }
@@ -87,7 +88,7 @@ fn use_proxy(on: bool, server: &str, script: &str) {
 }
 
 /// Who turns the names of websites into addresses on this connection.
-fn name_servers(adapter: &str) -> Option<Row> {
+pub fn name_servers(adapter: &str) -> Option<Row> {
     let id = guid(adapter)?;
     let mut settings = DNS_INTERFACE_SETTINGS { Version: 1, ..Default::default() };
     let own = unsafe {
@@ -237,7 +238,7 @@ fn ipv4(address: &SOCKET_ADDRESS) -> Option<String> {
     }
 }
 
-fn speed(bits: u64) -> String {
+pub fn speed(bits: u64) -> String {
     match bits as f64 / 1e6 {
         mega if mega >= 1000.0 => format!("{} Gbps", (mega / 100.0).round() / 10.0),
         mega => format!("{mega:.0} Mbps"),

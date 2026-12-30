@@ -7,7 +7,7 @@ edition = "2021"
 # Making installers, which the installer itself does not need to know.
 pack = []
 # Updating from a made-up place, with a key that is no secret and a registry of its own.
-rehearse = []
+rehearse = ["kit/rehearse"]
 
 [[example]]
 name = "pack"
@@ -22,7 +22,9 @@ name = "standin"
 required-features = ["rehearse"]
 
 [dependencies]
-kit.workspace = true
+kit = { workspace = true, features = ["fetch"] }
+kmic = { path = "../kmic" }
+kway = { path = "../kway" }
 fruit = { path = "../tangerine/fruit" }
 windows-collections = "0.3.2"
 windows-core = "0.62.2"
@@ -36,9 +38,11 @@ features = [
   "ApplicationModel",
   "Management_Deployment",
   "Networking_Connectivity",
+  "Wdk_System_Registry",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
-  "Win32_Networking_WinHttp",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Apo",
   "Win32_Security",
   "Win32_Security_Authorization",
   "Win32_Security_Cryptography",

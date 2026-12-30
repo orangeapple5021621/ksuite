@@ -8,9 +8,9 @@ use kpick::files::Wish;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Mutex;
-use windows::core::{w, Result, HSTRING};
+use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
@@ -26,8 +26,19 @@ pub fn choose_files(win: Win) -> Vec<PathBuf> {
 /// Anybody can write a link, so only addresses of pages are opened.
 pub fn open_link(address: &str) {
     if ["http://", "https://"].iter().any(|start| address.starts_with(start)) {
-        unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(crate::veil::plain_address(address)), None, None, SW_SHOWNORMAL) };
+        launch(&crate::veil::plain_address(address));
     }
+}
+
+#[cfg(not(feature = "rehearse"))]
+fn launch(address: &str) {
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(address), None, None, SW_SHOWNORMAL) };
+}
+
+/// A rehearsal only writes down what it would have opened.
+#[cfg(feature = "rehearse")]
+fn launch(address: &str) {
+    let _ = std::fs::write(kit::settings::folder().join("opened.txt"), address);
 }
 
 /// Shows a file in Files.
@@ -221,6 +232,44 @@ pub fn set_warned() {
     set_number(KEY, "Warned", 1);
 }
 
+/// Whether Discord's own app stands in the window instead of Kcord's view.
+pub fn uses_app() -> bool {
+    is_wanted("Discord's app")
+}
+
+pub fn set_uses_app(on: bool) {
+    set_number(KEY, "Discord's app", on as u32);
+}
+
+/// Which colour the upper edge of Discord's app had last, so that the window opens with it.
+pub fn app_colour() -> Option<u32> {
+    number(USER, KEY, "App colour").filter(|colour| *colour <= 0xFF_FFFF)
+}
+
+pub fn set_app_colour(colour: u32) {
+    set_number(KEY, "App colour", colour);
+}
+
+/// Whether Discord threw Kcord's own view out the last time.
+pub fn was_refused() -> bool {
+    is_wanted("Refused")
+}
+
+pub fn set_refused(on: bool) {
+    set_number(KEY, "Refused", on as u32);
+}
+
+/// Marks the window during calls, so that no update comes in between.
+pub fn mark_busy(win: Win, on: bool) {
+    const MARK: PCWSTR = w!("ksuite busy");
+    unsafe {
+        let _ = match on {
+            true => SetPropW(win.hwnd, MARK, Some(HANDLE(1 as _))),
+            false => RemovePropW(win.hwnd, MARK).map(|_| ()),
+        };
+    }
+}
+
 pub fn hide_from_screens(win: Win) {
     let how = if is_hidden() { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
     let _ = unsafe { SetWindowDisplayAffinity(win.hwnd, how) };
@@ -248,6 +297,7 @@ pub fn forget() {
         values(USER, key).iter().for_each(|name| kit::registry::forget(key, name));
     }
     let _ = std::fs::remove_file(kit::settings::folder().join("kcord problem.txt"));
+    crate::page::forget();
     crate::plugins::forget();
 }
 

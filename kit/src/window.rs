@@ -88,11 +88,24 @@ pub trait View {
     fn rows(&self) -> i32 {
         i32::MAX
     }
+    /// The only part that the last frame changed, if it was not everything. For `sheet` alone.
+    fn touched(&self) -> Option<Rect> {
+        None
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Make {
+    Layered,
+    Framed,
+    Sheet,
 }
 
 struct Slot {
     win: Win,
     layered: bool,
+    /// Lies over screens that may each have a scale of their own, and counts in real pixels.
+    sheet: bool,
     scale: Cell<f32>,
     /// Being put somewhere: its new size is already right for the screen there.
     placing: Cell<bool>,
@@ -196,7 +209,20 @@ impl Win {
     /// A borderless window with per-pixel transparency. Starts hidden.
     pub fn overlay(title: &str, extra: WINDOW_EX_STYLE, view: Box<dyn View>) -> Result<Self> {
         let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | extra;
-        Self::create(title, style, WS_POPUP, (0, 0, 1, 1), true, view)
+        Self::create(title, style, WS_POPUP, (0, 0, 1, 1), Make::Layered, view)
+    }
+
+    /// A solid window without a frame over all of `area`, which may reach over several screens.
+    /// It counts in real pixels. Starts hidden.
+    pub fn sheet(title: &str, extra: WINDOW_EX_STYLE, area: RECT, view: Box<dyn View>) -> Result<Self> {
+        let place = (area.left, area.top, area.right - area.left, area.bottom - area.top);
+        let win = Self::create(title, WS_EX_TOOLWINDOW | extra, WS_POPUP, place, Make::Sheet, view)?;
+        let (off, square) = (BOOL(1), DWMWCP_DONOTROUND);
+        unsafe {
+            let _ = DwmSetWindowAttribute(win.hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as *const _, 4);
+            let _ = DwmSetWindowAttribute(win.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &square as *const _ as *const _, size_of_val(&square) as u32);
+        }
+        Ok(win)
     }
 
     /// A normal resizable window whose title bar the view draws itself.
@@ -206,7 +232,7 @@ impl Win {
         let (w, h) = (real(w).min(area.w as i32 - 40), real(h).min(area.h as i32 - 40));
         let x = area.x as i32 + (area.w as i32 - w) / 2;
         let y = area.y as i32 + (area.h as i32 - h) / 2;
-        let win = Self::create(title, WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, (x, y, w, h), false, view)?;
+        let win = Self::create(title, WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, (x, y, w, h), Make::Framed, view)?;
         unsafe {
             let round = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
@@ -229,7 +255,7 @@ impl Win {
         extra: WINDOW_EX_STYLE,
         style: WINDOW_STYLE,
         (x, y, w, h): (i32, i32, i32, i32),
-        layered: bool,
+        make: Make,
         view: Box<dyn View>,
     ) -> Result<Self> {
         unsafe {
@@ -240,8 +266,9 @@ impl Win {
             SLOTS.with_borrow_mut(|slots| {
                 slots.push(Rc::new(Slot {
                     win,
-                    layered,
-                    scale: Cell::new(scale::of_window(hwnd)),
+                    layered: make == Make::Layered,
+                    sheet: make == Make::Sheet,
+                    scale: Cell::new(if make == Make::Sheet { 1.0 } else { scale::of_window(hwnd) }),
                     placing: Cell::new(false),
                     view: RefCell::new(view),
                     canvas: RefCell::new(None),
@@ -305,7 +332,7 @@ impl Win {
     /// Puts the window somewhere on the screen, in real pixels.
     pub fn place(self, x: i32, y: i32, w: i32, h: i32) {
         let slot = slot(self.hwnd);
-        if let Some(slot) = &slot {
+        if let Some(slot) = slot.as_ref().filter(|slot| !slot.sheet) {
             let there = RECT { left: x, top: y, right: x + w, bottom: y + h };
             slot.scale.set(scale::of_monitor(unsafe { MonitorFromRect(&there, MONITOR_DEFAULTTONEAREST) }));
             slot.placing.set(true);
@@ -657,11 +684,11 @@ impl Slot {
             return false;
         }
         self.last_frame.set(moving.then_some(now));
-        self.present(target);
+        self.present(target, view.touched().filter(|_| self.sheet));
         moving || self.dirty.get()
     }
 
-    fn present(&self, canvas: &mut Canvas) {
+    fn present(&self, canvas: &mut Canvas, touched: Option<Rect>) {
         if let Some(act) = self.act.borrow().as_ref() {
             act.print(canvas);
             if act.size().is_some() {
@@ -684,7 +711,10 @@ impl Slot {
                 );
             } else {
                 let dc = GetDC(Some(self.win.hwnd));
-                let _ = canvas.show(dc);
+                let _ = match touched {
+                    Some(area) => canvas.show_part(dc, area),
+                    None => canvas.show(dc),
+                };
                 ReleaseDC(Some(self.win.hwnd), dc);
             }
         }
@@ -698,6 +728,9 @@ impl Slot {
 
     /// The window has come to a screen of another scale, or that of its own was changed.
     fn rescale(&self, dpi: u32, wanted: &RECT) {
+        if self.sheet {
+            return;
+        }
         self.scale.set(scale::of_dpi(dpi));
         self.dirty.set(true);
         if self.placing.get() {

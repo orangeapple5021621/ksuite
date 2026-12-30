@@ -44,7 +44,7 @@ pub const PAGES: [Page; 40] = [
     page("Default apps", "defaultapps", "\u{ECAA}", "apps"),
     page("Startup apps", "startupapps", "\u{E768}", "apps"),
     page("Your account", "yourinfo", "\u{E77B}", "account"),
-    page("Sign-in options", "signinoptions", "\u{E8D7}", ""),
+    page("Sign-in options", "signinoptions", "\u{E8D7}", "account"),
     page("Date & time", "dateandtime", "\u{E823}", "time"),
     page("Language & region", "regionlanguage", "\u{F2B7}", "time"),
     page("Game Mode", "gaming-gamemode", "\u{E7FC}", "gaming"),
@@ -57,13 +57,46 @@ pub const PAGES: [Page; 40] = [
     page("Developer settings", "developers", "\u{EC7A}", "about"),
 ];
 
+/// How the less known addresses of Windows' pages begin, and our page for them. The longest that fits counts.
+pub const OTHERS: &[(&str, &[&str])] = &[
+    ("access", &["easeofaccess", "speech"]),
+    ("account", &["signinoptions", "yourinfo", "emailandaccounts", "sync", "backup", "workplace", "family-group"]),
+    ("about", &["activation", "developers", "recovery", "deviceencryption", "findmydevice"]),
+    ("adapters", &["network-dialup", "network-advancedsettings", "network-vpn"]),
+    ("apps", &["apps", "startup", "default", "maps", "videoplayback"]),
+    ("devices", &["bluetooth", "connecteddevices", "camera", "autoplay", "mobile-devices", "printers", "usb", "project", "cloudprint"]),
+    ("disks", &["disksandvolumes", "storagespaces"]),
+    ("display", &["display", "screenrotation", "nightlight"]),
+    ("effects", &["easeofaccess-visualeffects"]),
+    ("features", &["optionalfeatures"]),
+    ("gaming", &["gaming", "xbox"]),
+    ("look", &["personalization", "colors", "themes", "lockscreen", "fonts", "taskbar", "multitasking", "tabletmode"]),
+    ("mouse", &["mouse", "devices-touchpad", "typing", "pen", "wheel", "clipboard", "keyboard-advanced", "devicestyping"]),
+    ("network", &["network", "wifi", "proximity", "delivery-optimization-activity"]),
+    ("notifications", &["notifications", "quiet"]),
+    ("people", &["otherusers", "assignedaccess"]),
+    ("power", &["power", "battery", "energy", "presence"]),
+    ("privacy", &["privacy", "search", "cortana", "crossdevice", "windowsdefender", "security"]),
+    ("sound", &["sound", "apps-volume"]),
+    ("storage", &["storage", "savelocations"]),
+    ("system", &["remotedesktop"]),
+    ("time", &["dateandtime", "region", "keyboard", "language"]),
+    ("tools", &["troubleshoot"]),
+    ("updates", &["windowsupdate", "windowsinsider", "delivery-optimization"]),
+];
+
 /// The suite's page for a `ms-settings:` address. An address without a page is the front page.
 pub fn own(address: &str) -> Option<&'static str> {
     let windows = address.strip_prefix("ms-settings:")?;
     if windows.is_empty() {
         return Some("display");
     }
-    PAGES.iter().find(|page| page.windows == windows).map(|page| page.own).filter(|own| !own.is_empty())
+    let windows = windows.split(['?', '&']).next().unwrap_or_default();
+    let known = PAGES.iter().find(|page| page.windows == windows).map(|page| page.own).filter(|own| !own.is_empty());
+    known.or_else(|| {
+        let fitting = OTHERS.iter().flat_map(|(own, begins)| begins.iter().map(move |begin| (*own, *begin))).filter(|(_, begin)| windows.starts_with(begin));
+        fitting.max_by_key(|(_, begin)| begin.len()).map(|(own, _)| own)
+    })
 }
 
 #[cfg(test)]
@@ -74,6 +107,9 @@ mod tests {
     fn addresses_lead_to_the_own_page_only_where_there_is_one() {
         assert_eq!(own("ms-settings:"), Some("display"));
         assert_eq!(own("ms-settings:typing"), Some("mouse"));
-        assert_eq!((own("ms-settings:signinoptions"), own("ms-settings:nothing"), own(r"C:\a.exe")), (None, None, None));
+        assert_eq!(own("ms-settings:easeofaccess-visualeffects"), Some("effects"));
+        assert_eq!(own("ms-settings:network-mobilehotspot?x=1"), Some("network"));
+        assert_eq!(own("ms-settings:signinoptions-launchfingerprintenrollment"), Some("account"));
+        assert_eq!((own("ms-settings:signinoptions"), own("ms-settings:nothing"), own(r"C:\a.exe")), (Some("account"), None, None));
     }
 }

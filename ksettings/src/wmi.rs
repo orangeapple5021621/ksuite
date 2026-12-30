@@ -1,0 +1,115 @@
+//! Asks Windows' own directory of everything inside the PC, and has it carry out changes.
+
+use windows::core::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::System::Wmi::*;
+
+const PATIENCE: i32 = 15_000;
+
+pub struct Directory(IWbemServices);
+
+/// Something in the directory, such as a drive.
+pub struct Thing(IWbemClassObject);
+
+impl Directory {
+    pub fn open(place: &str) -> Result<Self> {
+        unsafe {
+            let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
+            let nothing = BSTR::new();
+            let services = locator.ConnectServer(&BSTR::from(place), &nothing, &nothing, &nothing, 0, &nothing, None)?;
+            CoSetProxyBlanket(&services, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, PCWSTR::null(), RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE)?;
+            Ok(Self(services))
+        }
+    }
+
+    pub fn find(&self, question: &str) -> Result<Vec<Thing>> {
+        unsafe {
+            let answer = self.0.ExecQuery(&BSTR::from("WQL"), &BSTR::from(question), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, None)?;
+            let mut all = Vec::new();
+            loop {
+                let (mut next, mut count) = ([None], 0);
+                answer.Next(PATIENCE, &mut next, &mut count).ok()?;
+                match next[0].take() {
+                    Some(thing) => all.push(Thing(thing)),
+                    None => return Ok(all),
+                }
+            }
+        }
+    }
+
+    /// A kind of thing, for what can be done without having one.
+    pub fn kind(&self, name: &str) -> Result<Thing> {
+        let mut kind = None;
+        unsafe { self.0.GetObject(&BSTR::from(name), WBEM_GENERIC_FLAG_TYPE(0), None, Some(&mut kind), None)? };
+        kind.map(Thing).ok_or_else(Error::empty)
+    }
+
+    /// Has a thing do something. Fails if Windows says that it did not work.
+    pub fn have(&self, thing: &Thing, does: &str, with: &[(&str, VARIANT)]) -> Result<Thing> {
+        unsafe {
+            let (kind, does) = (BSTR::from(thing.text("__CLASS")), BSTR::from(does));
+            let mut class = None;
+            self.0.GetObject(&kind, WBEM_GENERIC_FLAG_TYPE(0), None, Some(&mut class), None)?;
+            let mut form = None;
+            class.ok_or_else(Error::empty)?.GetMethod(&does, 0, &mut form, std::ptr::null_mut())?;
+            let form = form.map(|form| form.SpawnInstance(0)).transpose()?;
+            for (name, value) in with {
+                form.as_ref().ok_or_else(Error::empty)?.Put(&HSTRING::from(*name), 0, value, 0)?;
+            }
+            let mut answer = None;
+            self.0.ExecMethod(&BSTR::from(thing.text("__PATH")), &does, WBEM_GENERIC_FLAG_TYPE(0), None, form.as_ref(), Some(&mut answer), None)?;
+            let answer = Thing(answer.ok_or_else(Error::empty)?);
+            match answer.number("ReturnValue") {
+                0 => Ok(answer),
+                _ => Err(Error::empty()),
+            }
+        }
+    }
+}
+
+impl Thing {
+    fn value(&self, name: &str) -> VARIANT {
+        let mut value = VARIANT::default();
+        let _ = unsafe { self.0.Get(&HSTRING::from(name), 0, &mut value, None, None) };
+        value
+    }
+
+    pub fn text(&self, name: &str) -> String {
+        BSTR::try_from(&self.value(name)).map(|text| text.to_string()).unwrap_or_default()
+    }
+
+    /// Large numbers come as text.
+    pub fn number(&self, name: &str) -> u64 {
+        let value = self.value(name);
+        u64::try_from(&value).ok().or_else(|| BSTR::try_from(&value).ok()?.to_string().parse().ok()).unwrap_or(0)
+    }
+
+    pub fn is(&self, name: &str) -> bool {
+        bool::try_from(&self.value(name)).unwrap_or(false)
+    }
+
+    /// A drive letter, which comes as a number.
+    pub fn letter(&self, name: &str) -> Option<char> {
+        char::from_u32(self.number(name) as u32).filter(char::is_ascii_alphabetic)
+    }
+}
+
+/// Large numbers go there as text, too.
+pub fn large(number: u64) -> VARIANT {
+    VARIANT::from(number.to_string().as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_directory_answers() {
+        crate::worker::prepare();
+        let system = Directory::open(r"root\cimv2").unwrap().find("SELECT * FROM Win32_OperatingSystem").unwrap();
+        assert!(system[0].text("Caption").contains("Windows") && system[0].number("TotalVisibleMemorySize") > 1_000_000 && system[0].is("Primary"));
+        assert!(system[0].text("no such thing").is_empty() && system[0].number("no such thing") == 0);
+    }
+}

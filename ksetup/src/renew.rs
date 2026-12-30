@@ -5,7 +5,7 @@
 //! runs anyway (`refresh`), so an update never asks for permission.
 
 use crate::bundle::Bundle;
-use crate::fetch;
+use kit::fetch;
 use crate::install::{self, Outcome};
 use crate::machine;
 use crate::seal::{self, Release};
@@ -143,7 +143,7 @@ fn work(when: When) -> Result<String> {
 /// The newest release if it is newer than this program.
 fn look() -> Result<Option<Release>> {
     let found = fetch::text(&format!("{}/latest/download/{NEWS}", place())).map_err(|_| Error::other("GitHub cannot be reached right now."))?;
-    fs::write(folder().join(LOOKED), "")?;
+    note_the_time(&folder().join(LOOKED))?;
     // The first release had no such file.
     let Some(text) = found else { return Ok(None) };
     let release = Release::read(&text).ok_or(Error::other("The new version is not signed, so it stays where it is."))?;
@@ -166,8 +166,18 @@ fn is_there(release: &Release) -> bool {
 }
 
 fn is_time_to_look() -> bool {
-    let looked = fs::metadata(folder().join(LOOKED)).and_then(|about| about.modified()).ok();
-    looked.and_then(|at| SystemTime::now().duration_since(at).ok()).is_none_or(|ago| ago > HOURS)
+    is_long_ago(&folder().join(LOOKED))
+}
+
+fn is_long_ago(file: &Path) -> bool {
+    let noted = fs::metadata(file).and_then(|about| about.modified()).ok();
+    noted.and_then(|at| SystemTime::now().duration_since(at).ok()).is_none_or(|ago| ago > HOURS)
+}
+
+/// The time of the file is what counts. Windows leaves it as it was if nothing is written over nothing.
+fn note_the_time(file: &Path) -> Result<()> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+    fs::write(file, now.as_secs().to_string())
 }
 
 fn load(release: &Release, when: When, begin: Instant) -> Result<()> {
@@ -280,8 +290,29 @@ pub fn refresh(user: &str) -> Option<()> {
     release.is_it(&mut program).then_some(())?;
     let fresh = machine::folder().join("new");
     let _ = fs::remove_dir_all(&fresh);
-    Bundle::read_from(program)?.unpack_some(&|name| machine::COPIES.contains(&name), &fresh, &AtomicU64::new(0)).ok()?;
-    let done = Command::new(fresh.join("ksetup.exe")).args(["--machine", machine::Part::Replace.name(), "on", user]).creation_flags(CREATE_NO_WINDOW.0).status();
+    Bundle::read_from(program)?.unpack_some(&|name| machine::is_copied(name), &fresh, &AtomicU64::new(0)).ok()?;
+    let parts: Vec<_> = [machine::Part::Replace, machine::Part::Sound, machine::Part::Screens].iter().filter(|part| part.record().exists()).map(|part| part.name()).collect();
+    let done = Command::new(fresh.join("ksetup.exe")).args(["--machine", &parts.join(","), "on", user]).creation_flags(CREATE_NO_WINDOW.0).status();
     let _ = fs::remove_dir_all(&fresh);
     done.is_ok_and(|status| status.success()).then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looking_again_waits_six_hours() {
+        let file = std::env::temp_dir().join(format!("ksetup looked {}", std::process::id()));
+        assert!(is_long_ago(&file));
+        // Versions before 1.3 left an empty one.
+        for before in ["", "1"] {
+            fs::write(&file, before).unwrap();
+            File::options().write(true).open(&file).unwrap().set_modified(SystemTime::now() - 2 * HOURS).unwrap();
+            assert!(is_long_ago(&file));
+            note_the_time(&file).unwrap();
+            assert!(!is_long_ago(&file));
+        }
+        fs::remove_file(file).unwrap();
+    }
 }

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Bring your things along</title>
+<link rel="icon" href="{fruit}">
+<style>
+    :root { --back: #f6f6f8; --card: #fff; --text: #1d1d1f; --quiet: #86868b; --line: #0000000f; --accent: #ff7a1a; --off: #d9d9de; --lift: 0 1px 2px #0000000a, 0 8px 28px #0000000f; }
+    @media (prefers-color-scheme: dark) { :root { --back: #1c1c1e; --card: #2c2c2e; --text: #f5f5f7; --quiet: #98989d; --line: #ffffff14; --off: #48484a; --lift: 0 8px 28px #00000040; } }
+    * { box-sizing: border-box; margin: 0; }
+    body { min-height: 100vh; padding: 7vh 20px 60px; background: var(--back); color: var(--text); font: 14.5px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; user-select: none; }
+    main { width: min(620px, 100%); margin: 0 auto; animation: rise .45s cubic-bezier(.2, .9, .25, 1) both; }
+    @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+    @media (prefers-reduced-motion: reduce) { main { animation: none; } }
+    header { text-align: center; margin-bottom: 30px; }
+    header img { width: 60px; height: 60px; }
+    h1 { margin: 10px 0 6px; font: 600 28px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif; letter-spacing: -.02em; }
+    h2 { margin: 26px 4px 9px; font-size: 14.5px; font-weight: 600; }
+    p, small { color: var(--quiet); }
+    small { display: block; font-size: 12.5px; }
+    section { border-radius: 14px; background: var(--card); box-shadow: var(--lift); overflow: hidden; }
+    section > * { display: flex; align-items: center; gap: 14px; min-height: 54px; padding: 9px 16px; }
+    section > * + * { border-top: 1px solid var(--line); }
+    section > * > :first-child { flex: 1; min-width: 0; }
+    label:hover, section a:hover { background: var(--line); }
+    input { appearance: none; flex: none; position: relative; width: 38px; height: 22px; border-radius: 11px; background: var(--off); transition: background .18s; }
+    input::before { content: ""; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 9px; background: #fff; box-shadow: 0 1px 3px #0003; transition: transform .22s cubic-bezier(.2, .9, .25, 1); }
+    input:checked { background: var(--accent); }
+    input:checked::before { transform: translateX(16px); }
+    input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #ff7a1a66; outline-offset: 2px; }
+    button { display: block; margin: 30px auto 10px; padding: 12px 30px; border: 0; border-radius: 22px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; transition: transform .18s cubic-bezier(.2, .9, .25, 1), opacity .15s; }
+    button:active { transform: scale(.96); }
+    button:disabled { opacity: .4; }
+    a { color: inherit; text-decoration: none; cursor: default; }
+    a > :last-child { color: var(--accent); font-weight: 600; }
+    footer { text-align: center; font-size: 12.5px; color: var(--quiet); }
+</style>
+<main></main>
+<script>
+    const { what, all, pass } = JSON.parse("{all}");
+    const main = document.querySelector('main');
+    const make = (kind, inside = [], more = {}) => {
+        const made = Object.assign(document.createElement(kind), more);
+        made.append(...[inside].flat());
+        return made;
+    };
+    const count = (number, one, many) => number ? `${number.toLocaleString()} ${number === 1 ? one : many}` : '';
+    const sum = ({ bookmarks, history, tabs }) => [count(bookmarks, 'bookmark', 'bookmarks'), count(history, 'visit', 'visits'), count(tabs, 'open tab', 'open tabs')].filter(Boolean).join('  ·  ');
+    const head = (title, text) => make('header', [make('img', [], { src: "{fruit}", alt: '' }), make('h1', title), make('p', text)]);
+    const words = (title, text) => make('div', [title, ...text ? [make('small', text)] : []]);
+    const choice = (title, text, value, checked) => make('label', [words(title, text), make('input', [], { type: 'checkbox', value, checked })]);
+    const link = (title, text, href, label) => make('a', [words(title, text), make('span', label)], { href });
+
+    const passwords = browsers => [
+        make('h2', 'Passwords'),
+        make('section', [
+            make('div', words(`Save them to a file in ${browsers}`, 'Open its password manager, then Settings, then "Export passwords". It locks them so that no other program can take them, and Tangerine respects that')),
+            link('Bring that file in here', 'Under "Import passwords". Delete the file afterwards, because anybody can read it', 'tangerine://password-manager/settings', 'Open'),
+        ]),
+    ];
+
+    const ask = () => {
+        if (!all.length) {
+            main.append(head('Nothing to bring along', 'There is no other browser with bookmarks or visited pages on this PC.'));
+            return;
+        }
+        const from = make('section', all.map(one => choice(one.title, sum(one), one.key, all.length === 1)));
+        const kinds = make('section', [
+            choice('Bookmarks', 'What is here already stays, and nothing comes twice', 'bookmarks', true),
+            choice('Visited pages', 'From the last 90 days', 'history', true),
+            choice('Open tabs', 'As a folder of bookmarks', 'tabs', true),
+        ]);
+        const go = make('button', 'Bring them along');
+        const chosen = list => [...list.querySelectorAll(':checked')].map(({ value }) => value);
+        const check = () => { go.disabled = !chosen(from).length || !chosen(kinds).length; };
+        main.onchange = check;
+        go.onclick = () => location.replace(`tangerine://home/bring?${pass}&from=${chosen(from)}&what=${chosen(kinds)}`);
+        main.append(head('Bring your things along', 'From the browsers that were used on this PC. They keep their own copy.'), make('h2', 'From'), from, make('h2', 'What'), kinds, go, make('footer', 'Tangerine closes for a moment and comes back with the tabs that are open now.'));
+        check();
+    };
+
+    const done = () => {
+        const troubled = all.some(({ trouble }) => trouble.length);
+        const extras = [...new Map(all.flatMap(({ extras }) => extras).map(extra => [extra.id, extra])).values()].sort((a, b) => a.shield - b.shield);
+        main.append(
+            head(troubled ? 'Not everything came along' : 'Everything is here', 'The other browsers were not changed.'),
+            make('section', all.map(one => make('div', words(one.title, [sum(one) || 'Nothing new', ...one.trouble].join('  ·  '))))),
+            ...passwords([...new Set(all.map(({ browser }) => browser))].join(' or ') || 'the other browser'),
+        );
+        if (extras.length) {
+            const about = ({ shield }) => shield ? 'Not needed: Tangerine blocks ads and trackers by itself' : '';
+            main.append(make('h2', 'Extensions'), make('section', extras.map(extra => link(extra.name, about(extra), `https://chromewebstore.google.com/detail/${extra.id}`, 'Get'))));
+        }
+        main.append(make('h2', 'Sign-ins'), make('section', make('div', words('Sites ask once more who you are', 'What keeps you signed in belongs to the browser it was made for'))));
+    };
+
+    ({ ask, done, leaves: () => main.append(head('One moment', 'Tangerine is right back.')) })[what]();
+</script>

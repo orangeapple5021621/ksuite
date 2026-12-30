@@ -1,6 +1,6 @@
 //! Puts our Settings in the place of Windows' own when another program opens those. Windows offers no way
 //! to say that its address leads somewhere else, so its window is kept out of sight until it has told which
-//! page it shows. The few pages that only Windows can offer come into view then.
+//! page it shows. The one page that only Windows can offer comes into view then.
 
 use crate::adopt::{close, end, veil};
 use crate::running::store_app;
@@ -21,11 +21,11 @@ const WELCOME: &str = "SystemHeroContentStack";
 /// How the names of the parts on a page begin, and our page for them; empty where only Windows has it.
 /// These names are the same in every language.
 const PARTS: [(&str, &str); 37] = [
-    ("Connections_InternetSharing", ""),
+    ("Connections_InternetSharing", "network"),
     ("Users_SignInOptions", ""),
-    ("Language_", ""),
-    ("Vpn_", ""),
-    ("Input_Touchpad", ""),
+    ("Language_", "time"),
+    ("Vpn_", "adapters"),
+    ("Input_Touchpad", "mouse"),
     ("StorageSense_App", "apps"),
     ("StorageSense", "storage"),
     ("Display_", "display"),
@@ -240,6 +240,6 @@ mod tests {
 
     #[test]
     fn every_page_of_ours_exists() {
-        assert!(PARTS.iter().all(|(_, page)| page.is_empty() || kit::pages::PAGES.iter().any(|known| known.own == *page)));
+        assert!(PARTS.iter().all(|(_, page)| page.is_empty() || kit::pages::PAGES.iter().map(|known| known.own).chain(kit::pages::OTHERS.iter().map(|(own, _)| *own)).any(|own| own == *page)));
     }
 }

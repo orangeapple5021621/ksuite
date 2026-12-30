@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod admin;
+mod audio;
 mod dates;
 mod night;
 mod pages;
@@ -8,8 +9,11 @@ mod picker;
 mod radio;
 mod rows;
 mod setup;
+#[cfg(test)]
+mod tried;
 mod view;
 mod wifi;
+mod wmi;
 mod worker;
 
 use kit::Win;
@@ -69,7 +73,7 @@ pub fn announce(what: PCWSTR) {
 /// Opens a program, a file or one of Windows' own pages.
 pub fn open(target: &str, arguments: &str) {
     // The bar knows which of Windows' pages need help to come up.
-    if let Some(bar) = kit::sibling("kshell.exe").filter(|_| target.starts_with("ms-settings:")) {
+    if let Some(bar) = kit::sibling("kshell.exe").filter(|_| target.starts_with("windows:")) {
         if std::process::Command::new(bar).args(["--open", target, "open"]).spawn().is_ok() {
             return;
         }

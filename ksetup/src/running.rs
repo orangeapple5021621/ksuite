@@ -9,6 +9,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub struct Program {
     pub id: u32,
+    /// What started it.
+    pub parent: u32,
     pub path: PathBuf,
 }
 
@@ -19,7 +21,7 @@ pub fn below(folder: &Path) -> Vec<Program> {
     all().into_iter().filter(|program| program.id != std::process::id() && plain(&program.path).starts_with(&folder)).collect()
 }
 
-fn all() -> Vec<Program> {
+pub fn all() -> Vec<Program> {
     let mut found = Vec::new();
     unsafe {
         let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return found };
@@ -29,7 +31,7 @@ fn all() -> Vec<Program> {
         while more {
             let path = kit::program::path_of(entry.th32ProcessID);
             if !path.is_empty() {
-                found.push(Program { id: entry.th32ProcessID, path: path.into() });
+                found.push(Program { id: entry.th32ProcessID, parent: entry.th32ParentProcessID, path: path.into() });
             }
             more = Process32NextW(*all, &mut entry).is_ok();
         }
@@ -66,16 +68,25 @@ impl Program {
 impl Program {
     /// Whether one of its windows has this title, even if nobody can see it.
     pub fn owns(&self, title: &str) -> bool {
+        self.window(title).is_some()
+    }
+
+    /// Whether the window with this title carries this mark.
+    pub fn is_marked(&self, title: &str, mark: PCWSTR) -> bool {
+        self.window(title).is_some_and(|window| !unsafe { GetPropW(window, mark) }.is_invalid())
+    }
+
+    fn window(&self, title: &str) -> Option<HWND> {
         let (title, mut last) = (HSTRING::from(title), None);
         while let Ok(window) = unsafe { FindWindowExW(None, last, None, &title) } {
             let mut owner = 0;
             unsafe { GetWindowThreadProcessId(window, Some(&mut owner)) };
             if owner == self.id {
-                return true;
+                return Some(window);
             }
             last = Some(window);
         }
-        false
+        None
     }
 }
 

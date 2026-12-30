@@ -14,9 +14,6 @@ use kit::popup::{Item, Mark};
 use kit::Win;
 use kpick::files::Wish;
 use std::path::{Path, PathBuf};
-use windows::core::{w, HSTRING};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Do {
@@ -254,7 +251,7 @@ impl Paint {
             Save => _ = self.save(win, false),
             SaveAs => _ = self.save(win, true),
             SaveAll => self.save_all(win),
-            Print => self.print(win),
+            Print => self.print(),
             CloseTab => self.close_tab(win, self.at),
             Quit => self.quit(win),
             Undo => {
@@ -778,14 +775,19 @@ impl Paint {
     }
 
     /// Windows' own window for printing takes it from there.
-    fn print(&mut self, win: Win) {
+    fn print(&mut self) {
         let picture = &self.tabs[self.at].editor.picture;
         let folder = std::env::temp_dir().join("K Suite print");
         let path = folder.join(format!("{}.png", Path::new(&picture.name).file_stem().unwrap_or_default().to_string_lossy()));
         let solid = Choices { solid: true, ..Default::default() };
         let written = std::fs::create_dir_all(&folder).and_then(|_| files::save(&path, &picture.state, picture.whole(), &solid, picture.dpi));
         match written {
-            Ok(()) => _ = unsafe { ShellExecuteW(Some(win.hwnd), w!("print"), &HSTRING::from(path.as_path()), None, None, SW_SHOWNORMAL) },
+            Ok(()) => {
+                let started = kit::sibling("kprint.exe").is_some_and(|program| std::process::Command::new(program).args(["--once", "--name", &picture.name]).arg(&path).spawn().is_ok());
+                if !started {
+                    self.problem = Some("The part of K Suite that prints is missing".into());
+                }
+            }
             Err(error) => self.problem = Some(format!("It was not printed. {}", why(&error))),
         }
     }

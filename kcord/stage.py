@@ -19,6 +19,13 @@ notes, pins = {}, set()
 LOGIN = b"""<body style="font:16px Segoe UI;display:grid;place-content:center;gap:12px;height:90vh"><b>Made-up Discord</b><input id=a placeholder=Email autofocus>
 <input id=b type=password placeholder=Password><button onclick="fetch('/api/auth/login',{method:'POST',body:JSON.stringify({login:a.value,password:b.value})})
 .then(()=>fetch('/api/users/@me',{headers:{Authorization:'a-key-that-opens-nothing'}}))">Log in</button>"""
+APP = b"""<title>Made-up Discord</title><body style="font:16px Segoe UI;margin:0;background:#1e1f22;color:#eee"><nav style="padding:20px">Made-up app
+<p id=who></p><a id=out href="https://example.com/page?utm_source=x" target=_blank>elsewhere</a> <a id=file href="/file/notes.txt" download>notes.txt</a>
+<iframe id=inner src="/inner" width=200 height=40></iframe></nav><script>
+who.textContent = localStorage.name || 'nobody';
+const notice = () => { const n = new Notification('Mira Holt', { body: 'Hello: "you"\\nthere', tag: 'a' }); n.onclick = () => document.title = 'clicked'; };
+</script>"""
+INNER = b"""<body><script>console.debug('to kcord: close'); console.debug('to kcord: notice [9,"Bad","Bad"]'); parent.postMessage(Notification.permission, '*')</script>inner"""
 lines, count, made, busy, dead = [], 0, {}, 0, False
 THIRD, FOURTH, BEE = "12582912000", "16777216000", str(5 << 22)
 NAMES[BEE] = "Bee"
@@ -179,6 +186,12 @@ async def ask(method, path, body):
         return 200, "image/png", drawing(url.path, query)
     if parts[0] == "login":
         return 200, "text/html", LOGIN
+    if parts[0] in ("app", "channels"):
+        return 200, "text/html", APP
+    if parts[0] == "inner":
+        return 200, "text/html", INNER
+    if parts[0] == "file":
+        return 200, "application/octet-stream", b"what was noted\n" * 100
     if parts[0] == "upload":
         uploads[parts[1]] = body
         return 200, "text/plain", b""

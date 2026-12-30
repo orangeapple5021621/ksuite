@@ -2,7 +2,7 @@
 
 use super::{ask, List};
 use crate::rows::{Group, Row};
-use kit::registry::{number, MACHINE};
+use kit::registry::{number, text, MACHINE};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::System::Services::*;
@@ -57,7 +57,11 @@ fn rows(service: &Service) -> Vec<Row> {
             let own = service.name.clone();
             rows.push(Row::switch("", "Running", service.state == SERVICE_RUNNING, move |on| ask(&["service", &own, if on { "start" } else { "stop" }])));
             let own = service.name.clone();
-            rows.push(Row::pick("", "Starts", STARTS.map(|(words, _)| words.to_string()).to_vec(), service.start, move |i| ask(&["service", &own, STARTS[i].1])));
+            // Windows starts groups in their order and lets none of their services wait.
+            let can_wait = service.start == 1 || !text(MACHINE, &format!(r"{SERVICES}\{own}"), "Group").is_some_and(|group| !group.is_empty());
+            let starts: Vec<_> = STARTS.into_iter().filter(|(_, what)| can_wait || *what != "later").collect();
+            let now = starts.iter().position(|(_, what)| *what == STARTS[service.start].1).unwrap_or(0);
+            rows.push(Row::pick("", "Starts", starts.iter().map(|(words, _)| words.to_string()).collect(), now, move |i| ask(&["service", &own, starts[i].1])));
             if service.state == SERVICE_RUNNING {
                 let own = service.name.clone();
                 rows.push(Row::button("", "Stop and start it", "Do it", move || ask(&["service", &own, "again"])));
@@ -141,8 +145,8 @@ unsafe fn change(name: &str, what: &str) -> Result<()> {
             ChangeServiceConfigW(*service, ENUM_SERVICE_TYPE(same), start, SERVICE_ERROR(same), None, None, None, None, None, None, None)?;
             let later = SERVICE_DELAYED_AUTO_START_INFO { fDelayedAutostart: (what == "later").into() };
             // Windows only takes this for services that start by themselves.
-            let _ = ChangeServiceConfig2W(*service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some((&raw const later).cast()));
-            Ok(())
+            let done = ChangeServiceConfig2W(*service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some((&raw const later).cast()));
+            if what == "later" { done } else { Ok(()) }
         }
     }
 }
