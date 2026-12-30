@@ -276,13 +276,13 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {
         fn on_before_popup(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             _id: i32,
             address: Option<&CefString>,
             _name: Option<&CefString>,
             _place: WindowOpenDisposition,
-            _asked: i32,
+            by_hand: i32,
             _features: Option<&PopupFeatures>,
             _window: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>,
@@ -290,9 +290,11 @@ wrap_life_span_handler! {
             _extra: Option<&mut Option<DictionaryValue>>,
             _no_script: Option<&mut i32>,
         ) -> i32 {
-            let from = frame.map(|frame| plain(&frame.url())).unwrap_or_default();
-            let is_unwanted = |address: String| guard::is_unwanted_window(&address, &from) || from.starts_with("http") && address.starts_with("tangerine:");
-            address.is_some_and(|address| is_unwanted(address.to_string())) as i32
+            let address = address.map(|address| address.to_string()).unwrap_or_default();
+            let from = frame.as_deref().map(|frame| plain(&frame.url())).unwrap_or_default();
+            // A window for another program's address would stay empty.
+            let is_unwanted = crate::outside::takes(browser, frame.as_deref(), &address, by_hand != 0) || guard::is_unwanted_window(&address, &from);
+            (is_unwanted || from.starts_with("http") && address.starts_with("tangerine:")) as i32
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {

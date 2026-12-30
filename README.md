@@ -179,6 +179,8 @@ without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen
 - When none of its windows can be seen for two minutes, minimised or behind a game, every page throws away what it only keeps to be quicker
   (`rest.rs`), and again every quarter of an hour: 763 MB with four pages became 644 MB, 233 MB of them in RAM. Sound goes on meanwhile.
 - `TANGERINE_HOME` is another folder for everything it keeps, for trying things out.
+- **Links that open other programs**, such as Roblox's "Play": the engine drops them, so `outside.rs` asks and opens them. It keeps
+  what was allowed for good where Chromium does. Kinds that reach into Windows itself are never opened.
 - **One engine for the browser and for Kcord.** Discord's own app in Kcord is one more page of the Tangerine that is running (`web.rs`), in
   a folder of its own beside the browser's (`User Data\Kcord`). Whichever of the two starts first runs the engine (`turn.rs`), the other
   one joins it, and it ends when the last window and Kcord's page are gone. Kcord and Tangerine talk through two pipes that Kcord makes

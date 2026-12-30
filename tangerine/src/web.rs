@@ -250,6 +250,17 @@ fn folder() -> PathBuf {
     home_folder().join("User Data").join(PROFILE)
 }
 
+/// Whether the browser would open in Kcord's folder: named in what it was started with, or noted as the last one used.
+pub fn would_open_here(named: &str) -> bool {
+    named == PROFILE || named.is_empty() && std::fs::read(home_folder().join("User Data").join("Local State")).is_ok_and(|state| was_last(&state))
+}
+
+fn was_last(state: &[u8]) -> bool {
+    let state: serde_json::Value = serde_json::from_slice(state).unwrap_or_default();
+    let (last, active) = (&state["profile"]["last_used"], state["profile"]["last_active_profiles"].as_array());
+    last == PROFILE || active.is_some_and(|all| all.iter().any(|one| one == PROFILE))
+}
+
 /// Kcord leaves this when a sign-in is to be forgotten and it couldn't take the folder away itself.
 fn wish() -> PathBuf {
     home_folder().join("Kcord forgets")
@@ -934,6 +945,17 @@ wrap_resource_request_handler! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_browser_stays_out_of_this_folder() {
+        for noted in [r#"{"profile":{"last_used":"Kcord"}}"#, r#"{"profile":{"last_used":"Default","last_active_profiles":["Default","Kcord"]}}"#] {
+            assert!(was_last(noted.as_bytes()), "{noted}");
+        }
+        for fine in [r#"{"profile":{"last_used":"Profile 1","last_active_profiles":["Profile 1"],"info_cache":{"Kcord":{}}}}"#, "{}", "", "broken"] {
+            assert!(!was_last(fine.as_bytes()), "{fine}");
+        }
+        assert!(would_open_here(PROFILE) && !would_open_here("Profile 1"));
+    }
 
     #[test]
     fn only_reports_are_kept_in() {

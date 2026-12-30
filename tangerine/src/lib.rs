@@ -13,6 +13,7 @@ mod look;
 mod motion;
 mod move_in;
 mod names;
+mod outside;
 mod page;
 mod register;
 mod rest;
@@ -188,6 +189,10 @@ fn tidy(line: &mut CommandLine) {
         let given = plain(&line.switch_value(Some(&string(name))));
         let all = if given.is_empty() { own.to_string() } else { format!("{given},{own}") };
         line.append_switch_with_value(Some(&string(name)), Some(&string(all)));
+    }
+    let folder = string("profile-directory");
+    if web::would_open_here(&plain(&line.switch_value(Some(&folder)))) {
+        line.append_switch_with_value(Some(&folder), Some(&string("Default")));
     }
 }
 

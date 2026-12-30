@@ -113,11 +113,20 @@ fn asked_by(frame: Option<&mut Frame>, kind: &str, address: &str, initiator: Opt
     of_frame().or_else(|| initiator.map(|initiator| initiator.to_string()).filter(is_page)).unwrap_or_default()
 }
 
+/// Whether an address belongs to another program, such as `roblox-player:`, and not to the engine or to Tangerine.
+fn is_outside(address: &str) -> bool {
+    const OWN: [&str; 12] = ["about", "blob", "data", "devtools", "file", "filesystem", "isolated-app", "javascript", "tangerine", "view-source", "ws", "wss"];
+    address.split_once(':').is_some_and(|(kind, _)| {
+        let kind = kind.to_ascii_lowercase();
+        !kind.is_empty() && !kind.starts_with("http") && !kind.starts_with("chrome") && !OWN.contains(&kind.as_str())
+    })
+}
+
 fn look_at(browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, initiator: Option<&CefString>) -> Option<ResourceRequestHandler> {
     let request = request?;
     let (address, kind) = (plain(&request.url()), kind_of(request.resource_type()));
     if !address.starts_with("http") {
-        return None;
+        return is_outside(&address).then(Outside::new);
     }
     let tab = browser.map(|browser| browser.identifier());
     if let (true, Some(tab), Ok(mut tabs)) = (kind == "document", tab, guard().tabs.lock()) {
@@ -200,6 +209,19 @@ wrap_resource_request_handler! {
     }
 }
 
+// For addresses that belong to other programs, such as a game's. Without this the engine drops them silently.
+wrap_resource_request_handler! {
+    struct Outside;
+
+    impl ResourceRequestHandler {
+        fn on_protocol_execution(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, allows: Option<&mut i32>) {
+            if let Some(allows) = allows {
+                *allows = 1;
+            }
+        }
+    }
+}
+
 pub fn serve(piece: Piece) -> ResourceHandler {
     Served::new(piece, Cell::new(0))
 }
@@ -251,8 +273,9 @@ wrap_request_handler! {
     struct Requests;
 
     impl RequestHandler {
-        fn on_before_browse(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _by_hand: i32, _is_redirect: i32) -> i32 {
-            crate::names::stops(frame, request) as i32
+        fn on_before_browse(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, by_hand: i32, _is_redirect: i32) -> i32 {
+            let address = request.as_deref().map(|request| plain(&request.url())).unwrap_or_default();
+            (crate::outside::takes(browser, frame.as_deref(), &address, by_hand != 0) || crate::names::stops(frame, request)) as i32
         }
 
         fn resource_request_handler(

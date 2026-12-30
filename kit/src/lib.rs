@@ -30,6 +30,7 @@ pub mod sight;
 pub mod policy;
 #[cfg(feature = "sound")]
 pub mod sound;
+pub mod startup;
 pub mod text;
 pub mod theme;
 pub mod window;

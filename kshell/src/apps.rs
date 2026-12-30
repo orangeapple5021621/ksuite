@@ -324,7 +324,7 @@ pub fn execute(target: &str, verb: &str) {
     execute_with(target, "", verb);
 }
 
-fn execute_with(target: &str, arguments: &str, verb: &str) {
+pub fn execute_with(target: &str, arguments: &str, verb: &str) {
     let folder = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| HSTRING::from(p.as_os_str()));
     unsafe {
         let folder = folder.unwrap_or_default();

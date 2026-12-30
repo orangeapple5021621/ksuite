@@ -2,6 +2,7 @@
 
 mod adopt;
 mod apps;
+mod autostart;
 mod bar;
 mod claims;
 mod clocks;
@@ -66,6 +67,7 @@ fn main() {
         ["--browser", program, option] => _ = std::process::Command::new(program).arg(option).spawn(),
         ["--warm"] => warm::browser(),
         ["--thumbnails"] => with_shell(|| _ = wallpaper::build()),
+        ["--autostart"] => with_shell(autostart::run),
         ["--claim", "off"] => claims::withdraw(),
         ["--claim", when] => claims::make(when == "on"),
         ["--lock-picture"] => std::process::exit(lock::dress().is_err() as i32),
