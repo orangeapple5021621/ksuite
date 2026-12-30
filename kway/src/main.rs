@@ -41,6 +41,7 @@ fn main() {
         _ if target.starts_with("ms-settings:") => show(&target),
         Way::Page(page) => show(page),
         Way::Program(program, words) => start(program, &words),
+        Way::Address(address) => run(Path::new(address), &[]),
         Way::Original => false,
     };
     if !done && !original(&target, &words) {
@@ -77,20 +78,21 @@ fn original(target: &str, words: &[String]) -> bool {
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or(r"C:\Windows".into())).join("System32");
     let whole = if target.contains('\\') { target.to_string() } else { system.join(target).to_string_lossy().into_owned() };
     let file = Some(removed(&whole)).filter(|file| file.exists()).unwrap_or(PathBuf::from(&whole));
-    // Some of these ask for the rights of an administrator, which only the shell can see to.
-    let run = |program: PathBuf, words: Vec<String>| unsafe {
-        let words = words.iter().map(|word| if word.contains(' ') { format!("\"{word}\"") } else { word.clone() }).collect::<Vec<_>>().join(" ");
-        ShellExecuteW(None, None, &HSTRING::from(program.as_os_str()), &HSTRING::from(words), None, SW_SHOWNORMAL).0 as usize > 32
-    };
-    let and_words = |first: &[String]| first.iter().chain(words).cloned().collect();
+    let and_words = |first: &[String]| first.iter().chain(words).cloned().collect::<Vec<_>>();
     let path = file.to_string_lossy().into_owned();
     match ending.as_str() {
-        "msc" => run(system.join("mmc.exe"), and_words(&[path])),
-        "cpl" => run(system.join("rundll32.exe"), and_words(&["shell32.dll,Control_RunDLL".into(), path])),
+        "msc" => run(&system.join("mmc.exe"), &and_words(&[path])),
+        "cpl" => run(&system.join("rundll32.exe"), &and_words(&["shell32.dll,Control_RunDLL".into(), path])),
         // Without its own copy this would only start itself again.
-        "exe" if removed(&whole).exists() => run(file, words.into()),
+        "exe" if removed(&whole).exists() => run(&file, words),
         _ => false,
     }
+}
+
+/// Some programs ask for the rights of an administrator, which only the shell can see to.
+fn run(program: &Path, words: &[String]) -> bool {
+    let words = words.iter().map(|word| if word.contains(' ') { format!("\"{word}\"") } else { word.clone() }).collect::<Vec<_>>().join(" ");
+    unsafe { ShellExecuteW(None, None, &HSTRING::from(program.as_os_str()), &HSTRING::from(words), None, SW_SHOWNORMAL).0 as usize > 32 }
 }
 
 /// Not sure counts as yes.

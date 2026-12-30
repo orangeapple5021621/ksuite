@@ -73,7 +73,8 @@ cursor blur, whose source it looks for in `kblur` here and then in the folder of
 The suite keeps itself up to date (`ksetup/src/renew.rs`); a switch in Settings > Updates turns that off. Every six hours, and not
 during a game, `ksetup` asks GitHub for `update.txt` of the newest release and says nothing about who asks. If the version there is higher,
 it fetches the installer slowly, goes on later if the connection ends, and waits until nobody has touched the PC for three minutes
-or for the next sign-in. The files are exchanged without a window and without a question, in a few seconds. It waits while Tangerine is
+or for the next sign-in. A notification says once that there is an update, with a button to have it right away, and another one says when it
+is there (`ksetup/src/notice.rs`). The files are exchanged without a window and without a question, in a few seconds. It waits while Tangerine is
 open. If the new bar does not come up, the version before is back right away. The four programs in Program Files follow at the next sign-in.
 
 - `update.txt` holds the version, the size and the SHA-256 of the installer, signed with ECDSA P-256. The public half of the key is

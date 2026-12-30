@@ -14,6 +14,7 @@ mod install;
 mod machine;
 mod packages;
 mod pointers;
+mod notice;
 mod renew;
 mod running;
 mod screens;

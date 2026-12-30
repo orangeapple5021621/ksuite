@@ -14,6 +14,9 @@ use windows::UI::Notifications::ToastNotificationManager;
 
 /// `--answer APP WORDS`
 pub fn answer(id: &str, words: &str) {
+    if id == kit::notices::SUITE {
+        return update();
+    }
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     let is_done = tell(id, words).is_some() || (id.contains('!') && start_packaged(id, words).is_ok());
     if !is_done && !bring_forward(id) {
@@ -23,6 +26,12 @@ pub fn answer(id: &str, words: &str) {
             crate::apps::execute(&format!(r"shell:AppsFolder\{id}"), "open");
         }
     }
+}
+
+/// Brings the new version of the suite right away, while Settings shows how far it is.
+fn update() {
+    crate::renew(&kit::settings::Settings::load(), "now");
+    crate::apps::open("ms-settings:windowsupdate", "open");
 }
 
 /// Most apps have a class for this, which Windows starts for them if need be.

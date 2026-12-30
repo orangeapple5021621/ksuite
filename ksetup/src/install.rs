@@ -3,7 +3,7 @@
 use crate::bundle::Bundle;
 use crate::edge::{COPILOT, EDGE};
 use crate::machine::{self, Part};
-use crate::{bloat, change, cord, files, icons, packages, pointers, running, screens, tune};
+use crate::{bloat, change, cord, files, icons, notice, packages, pointers, running, screens, seal, tune};
 use kit::registry::{self, forget, set_number, set_text, MACHINE, USER};
 use std::io::{Error, Result};
 use std::os::windows::process::CommandExt;
@@ -183,6 +183,7 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
         start(&home.join(BLUR));
     }
     messenger.iter().map(cord::Cord::back).for_each(|(cord, how)| start_with(cord, how));
+    notice::clear();
     say(1.0, "");
     Ok(allowed)
 }
@@ -218,6 +219,9 @@ pub fn renew(bundle: &Bundle) -> Outcome {
     // Unpacking takes a while.
     let outcome = if is_the_browser_open(&home) { Outcome::InTheWay } else { swap(bundle, &home, &fresh) };
     let _ = std::fs::remove_dir_all(&fresh);
+    if outcome == Outcome::Done {
+        let _ = notice::is_here(seal::own());
+    }
     outcome
 }
 
@@ -342,6 +346,7 @@ pub fn remove(say: Say) -> Result<bool> {
     stop_the_bar(&home);
     running::below(&home).iter().for_each(running::Program::end);
     hide_the_taskbar(registry::number(USER, ENTRY, HIDES) == Some(1));
+    notice::leave();
     leave(&home);
     files::take_away(&home);
     say(1.0, "");

@@ -6,6 +6,8 @@ pub enum Way {
     Page(&'static str),
     /// Another program of the suite, and what it is told.
     Program(&'static str, Vec<String>),
+    /// Something of Windows that has moved away from its old name.
+    Address(&'static str),
     /// Only Windows' own does this.
     Original,
 }
@@ -73,6 +75,9 @@ const PANELS: &[(&str, &[&str])] = &[
     ("updates", &["windowsupdate"]),
 ];
 
+/// Its old page goes with Control Panel, and Windows Security has the new one.
+const FIREWALL: [&str; 2] = ["firewall.cpl", "windowsfirewall"];
+
 /// These also work without a window, if they are told what to do.
 const TALKATIVE: [&str; 3] = ["cleanmgr.exe", "msinfo32.exe", "rstrui.exe"];
 
@@ -95,6 +100,9 @@ fn name(program: &str) -> String {
 }
 
 fn page(pages: &[(&'static str, &[&str])], name: &str) -> Way {
+    if FIREWALL.contains(&name) {
+        return Way::Address("windowsdefender://network");
+    }
     pages.iter().find(|(_, names)| names.contains(&name)).map_or(Way::Original, |(page, _)| Way::Page(page))
 }
 
@@ -131,13 +139,20 @@ mod tests {
     }
 
     #[test]
+    fn the_firewall_is_found_by_its_old_names() {
+        let security = Way::Address("windowsdefender://network");
+        assert_eq!(go("control", &["firewall.cpl"]), security);
+        assert_eq!(go("control", &["/name", "Microsoft.WindowsFirewall"]), security);
+        assert_eq!(go(r"C:\Windows\System32\firewall.cpl", &[]), security);
+        assert_eq!(go(r"C:\Windows\System32\wf.msc", &[]), Way::Original);
+    }
+
+    #[test]
     fn what_only_windows_can_do_stays_with_it() {
         assert_eq!(go("cleanmgr.exe", &["/autoclean", "/d", "C:"]), Way::Original);
         assert_eq!(go("cleanmgr.exe", &[]), Way::Page("storage"));
         assert_eq!(go(r"C:\Windows\System32\gpedit.msc", &[]), Way::Original);
         assert_eq!(go("control", &["/name", "Microsoft.PhoneAndModem"]), Way::Original);
-        assert_eq!(go("control", &["firewall.cpl"]), Way::Original);
-        assert_eq!(go("control", &["/name", "Microsoft.WindowsFirewall"]), Way::Original);
     }
 
     /// Some windows share the name of a program that Windows cannot live without, and some programs also run

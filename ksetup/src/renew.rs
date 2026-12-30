@@ -8,6 +8,7 @@ use crate::bundle::Bundle;
 use kit::fetch;
 use crate::install::{self, Outcome};
 use crate::machine;
+use crate::notice;
 use crate::seal::{self, Release};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Error, Result};
@@ -19,19 +20,22 @@ use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::System::Threading::{CreateMutexW, CREATE_NO_WINDOW};
+use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, SetEvent, WaitForSingleObject, CREATE_NO_WINDOW};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::*;
 
+pub const RELEASES: &str = "https://github.com/orangeapple5021621/ksuite/releases";
 const NEWS: &str = "update.txt";
 const PROGRAM: &str = "K Suite.exe";
 /// When somebody last looked for a new version.
 const LOOKED: &str = "looked.txt";
 /// The version that did not start here.
 const FAILED: &str = "failed.txt";
+/// The version that the user has been told about.
+const TOLD: &str = "told.txt";
 /// For Settings: what is going on.
 const STATUS: &str = "status.txt";
 
@@ -73,20 +77,45 @@ fn place() -> String {
     #[cfg(feature = "rehearse")]
     return std::env::var("KSETUP_STAGE").expect("a rehearsal has a stage");
     #[cfg(not(feature = "rehearse"))]
-    "https://github.com/orangeapple5021621/ksuite/releases".into()
+    RELEASES.into()
 }
 
 fn folder() -> PathBuf {
     kit::settings::folder().join(install::UPDATE)
 }
 
+/// Reaches the run that is waiting for its moment when the user wants the new version right away.
+struct Hurry(Owned<HANDLE>);
+
+impl Hurry {
+    fn new() -> Result<Self> {
+        Ok(Self(unsafe { Owned::new(CreateEventW(None, true, false, w!("Local\\ksuite update now"))?) }))
+    }
+
+    fn call(&self) -> bool {
+        unsafe { SetEvent(*self.0).is_ok() }
+    }
+
+    fn is_on(&self) -> bool {
+        self.comes_within(Duration::ZERO)
+    }
+
+    fn comes_within(&self, time: Duration) -> bool {
+        unsafe { WaitForSingleObject(*self.0, time.as_millis() as u32) == WAIT_OBJECT_0 }
+    }
+}
+
 pub fn run(when: When) -> bool {
     let is_wanted = kit::settings::Settings::load().text("updates") != "no";
     let is_free = unsafe { CreateMutexW(None, false, w!("Local\\ksuite update")).is_ok_and(|_| GetLastError() != ERROR_ALREADY_EXISTS) };
+    let Ok(hurry) = Hurry::new() else { return false };
+    if when == When::Now {
+        hurry.call();
+    }
     if !(is_wanted || when.is_asked_for()) || !is_free || fs::create_dir_all(folder()).is_err() {
         return false;
     }
-    let said = work(when);
+    let said = work(when, &hurry);
     say(match &said {
         Ok(text) => text.clone(),
         Err(problem) => format!("failed|{problem}"),
@@ -95,7 +124,7 @@ pub fn run(when: When) -> bool {
 }
 
 /// Returns what Settings shows afterwards.
-fn work(when: When) -> Result<String> {
+fn work(when: When, hurry: &Hurry) -> Result<String> {
     let waiting = known().filter(|release| release.version > seal::own());
     if waiting.is_none() {
         tidy();
@@ -127,15 +156,19 @@ fn work(when: When) -> Result<String> {
     }
     let begin = Instant::now();
     if !is_there(&release) {
-        load(&release, when, begin)?;
+        load(&release, hurry, begin)?;
     }
     say(ready.clone());
     let home = kit::settings::folder();
-    while when != When::Now && !(is_away() && !install::is_the_browser_open(&home)) {
+    let is_the_moment = || hurry.is_on() || is_away() && !install::is_the_browser_open(&home);
+    if !is_the_moment() {
+        tell(&release);
+    }
+    while !is_the_moment() {
         if begin.elapsed() > PATIENCE {
             return Ok(if install::is_the_browser_open(&home) { format!("open|{}", seal::named(release.version)) } else { ready });
         }
-        std::thread::sleep(Duration::from_secs(10));
+        hurry.comes_within(Duration::from_secs(10));
     }
     apply(&release)
 }
@@ -180,7 +213,7 @@ fn note_the_time(file: &Path) -> Result<()> {
     fs::write(file, now.as_secs().to_string())
 }
 
-fn load(release: &Release, when: When, begin: Instant) -> Result<()> {
+fn load(release: &Release, hurry: &Hurry, begin: Instant) -> Result<()> {
     let (to, version) = (folder().join(PROGRAM), seal::named(release.version));
     let address = format!("{}/download/v{version}/{}", place(), PROGRAM.replace(' ', "."));
     let mut asked: Option<Instant> = None;
@@ -191,16 +224,16 @@ fn load(release: &Release, when: When, begin: Instant) -> Result<()> {
         }
         asked = Some(Instant::now());
         say(format!("loading|{version}|{:.3}", there as f64 / release.size as f64));
-        when == When::Now || is_calm() && !is_paid_by_size()
+        hurry.is_on() || is_calm() && !is_paid_by_size()
     };
     loop {
         if may_go_on(0) && fetch::file(&address, &to, release.size, &mut may_go_on).is_ok() {
             return Ok(());
         }
-        if when == When::Now || begin.elapsed() > PATIENCE {
+        if hurry.is_on() || begin.elapsed() > PATIENCE {
             return Err(Error::other("It could not be fetched. The next try goes on from here."));
         }
-        std::thread::sleep(Duration::from_secs(60));
+        hurry.comes_within(Duration::from_secs(60));
     }
 }
 
@@ -255,6 +288,17 @@ fn has_failed(release: &Release) -> bool {
     fs::read_to_string(folder().join(FAILED)).is_ok_and(|version| version == seal::named(release.version))
 }
 
+/// Says once that a version is there, however often it has to wait.
+fn tell(release: &Release) {
+    let (told, version) = (folder().join(TOLD), seal::named(release.version));
+    if fs::read_to_string(&told).is_ok_and(|before| before == version) {
+        return;
+    }
+    if notice::waits(release.version).is_ok() {
+        let _ = fs::write(told, version);
+    }
+}
+
 fn said() -> String {
     fs::read_to_string(folder().join(STATUS)).unwrap_or_default()
 }
@@ -300,6 +344,15 @@ pub fn refresh(user: &str) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whoever_waits_can_be_hurried() {
+        let waiting = Hurry::new().unwrap();
+        assert!(!waiting.is_on());
+        let asking = std::thread::spawn(|| Hurry::new().unwrap().call());
+        assert!(waiting.comes_within(Duration::from_secs(20)) && asking.join().unwrap());
+        assert!(waiting.is_on(), "it stays, for whatever is waited for next");
+    }
 
     #[test]
     fn looking_again_waits_six_hours() {

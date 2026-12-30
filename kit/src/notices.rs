@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use windows::Win32::Foundation::GENERIC_EXECUTE;
 
 pub const KEY: &str = r"Software\ksuite\Notifications";
+/// The name that the suite itself notifies under.
+pub const SUITE: &str = "KSuite";
 const WINDOWS: &str = r"Software\Microsoft\Windows\CurrentVersion\PushNotifications";
 const APPS: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
 
