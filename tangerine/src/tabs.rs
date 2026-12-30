@@ -1,9 +1,11 @@
 //! All open tabs, and what happens when somebody opens a link while Tangerine runs already.
 
 use crate::text::*;
-use crate::{again, guard, loading, motion};
+use crate::{again, bring, guard, loading, motion};
+use again::Begin;
 use cef::*;
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -26,7 +28,13 @@ struct Tabs {
     helper: Option<Browser>,
     /// The first tab is only there for the tabs of last time to come back, and leaves as well.
     awaits: bool,
+    /// What the start that is being served asked for.
+    asked: Vec<String>,
 }
+
+/// A window that was not only there to open a private one has been used since Tangerine started.
+static USED: AtomicBool = AtomicBool::new(false);
+static HELPED: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static TABS: RefCell<Tabs> = RefCell::default();
@@ -132,28 +140,60 @@ pub fn hosts() -> Vec<BrowserHost> {
     TABS.with_borrow(|tabs| tabs.open.iter().filter_map(Browser::host).collect())
 }
 
+pub fn is_empty() -> bool {
+    TABS.with_borrow(|tabs| tabs.open.is_empty())
+}
+
 pub fn close_all() {
     let open = TABS.with_borrow(|tabs| tabs.open.clone());
     open.iter().filter_map(|tab| tab.host()).for_each(|host| host.close_browser(1));
 }
 
 /// Opens a window for the tabs of last time to come back into.
-pub fn await_old(client: Option<&mut Client>) {
+fn await_old(client: Option<&mut Client>) {
     TABS.with_borrow_mut(|tabs| tabs.awaits = true);
     open_window(None, client);
 }
 
 /// Opens a window of its own.
-pub fn open_window(address: Option<String>, client: Option<&mut Client>) {
+fn open_window(address: Option<String>, client: Option<&mut Client>) {
     let info = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() }.set_as_popup(Default::default(), "Tangerine");
     let address = address.unwrap_or("chrome://newtab".into());
     browser_host_create_browser(Some(&info), client, Some(&string(address)), Some(&BrowserSettings::default()), None, None);
 }
 
-/// Tangerine was started again with these words. The engine would answer with a window that asks to become
-/// the default browser, so it is not left to it.
-pub fn relaunched(line: &CommandLine, client: Option<&mut Client>) {
-    let words: Vec<String> = split(&plain(&line.command_line_string())).into_iter().skip(1).collect();
+/// The first window since nothing was open: with the tabs of last time, the pages somebody wants to begin with,
+/// or what was brought along from another browser, and with what these words ask for.
+pub fn begin(words: Vec<String>, client: Option<&mut Client>) {
+    let is_private = words.iter().any(|word| word == PRIVATE);
+    if is_private && !USED.load(Relaxed) {
+        again::keep_old();
+    }
+    TABS.with_borrow_mut(|tabs| *tabs = Tabs { asked: words.clone(), ..Default::default() });
+    if is_private {
+        return open_window(None, client);
+    }
+    let begin = request_context_get_global_context().map_or(Begin::NewTab, |profile| again::begin(&profile));
+    let asked = wanted(words.into_iter());
+    let mut first = bring::next();
+    match begin {
+        Begin::Again if first.is_empty() => {
+            again::settle();
+            if asked.is_none() {
+                return await_old(client);
+            }
+        }
+        Begin::With(pages) if first.is_empty() => first = pages,
+        _ => {}
+    }
+    let mut all = first.into_iter().chain(asked);
+    open_window(all.next(), client);
+    add(all.collect());
+}
+
+/// Tangerine was started again with these words while it has windows. The engine would answer with a window that
+/// asks to become the default browser, so it is not left to it.
+pub fn relaunched(words: Vec<String>, client: Option<&mut Client>) {
     if words.iter().any(|word| word == PRIVATE) {
         if let Some(host) = last_used().and_then(|(tab, _)| tab.host()) {
             host.execute_chrome_command(NEW_PRIVATE_WINDOW, WindowOpenDisposition::NEW_WINDOW);
@@ -166,9 +206,19 @@ pub fn relaunched(line: &CommandLine, client: Option<&mut Client>) {
     }
 }
 
-/// Whether the first window is to leave nothing behind.
-pub fn starts_private() -> bool {
-    std::env::args().any(|word| word == PRIVATE)
+/// Whether the window that is opened first is to leave nothing behind.
+fn starts_private() -> bool {
+    TABS.with_borrow(|tabs| tabs.asked.iter().any(|word| word == PRIVATE))
+}
+
+/// Whether the only windows of the profile were there to open private ones, so that they left a list without tabs.
+pub fn only_helped() -> bool {
+    HELPED.load(Relaxed) && !USED.load(Relaxed)
+}
+
+/// What a program was started with, without its own name.
+pub fn words(line: &str) -> Vec<String> {
+    split(line).into_iter().skip(1).collect()
 }
 
 /// The words of a command line. Only spaces outside of quotes separate them.
@@ -251,17 +301,20 @@ wrap_life_span_handler! {
                 loading::has_window(window.0 as isize);
                 let _ = introduce(window);
             }
+            let is_private = starts_private();
             let is_helper = TABS.with_borrow_mut(|tabs| {
                 tabs.open.push(browser.clone());
-                !std::mem::replace(&mut tabs.started, true) && (starts_private() || tabs.awaits)
+                !std::mem::replace(&mut tabs.started, true) && (is_private || tabs.awaits)
             });
             if is_helper {
+                HELPED.fetch_or(is_private, Relaxed);
                 TABS.with_borrow_mut(|tabs| {
-                    tabs.wanted.extend(self::wanted(std::env::args().skip(1)));
+                    tabs.wanted.extend(self::wanted(tabs.asked.clone().into_iter()));
                     tabs.helper = Some(browser.clone());
                 });
                 return;
             }
+            USED.fetch_or(!self::is_private(browser), Relaxed);
             let (helper, wanted) = TABS.with_borrow_mut(|tabs| (tabs.helper.take(), tabs.wanted.pop()));
             if let Some(host) = helper.and_then(|helper| helper.host()) {
                 host.close_browser(1);
@@ -279,7 +332,8 @@ wrap_life_span_handler! {
                 tabs.open.len()
             });
             if left == 0 {
-                quit_message_loop();
+                again::had_windows(USED.load(Relaxed));
+                crate::leave_if_empty();
             }
         }
     }

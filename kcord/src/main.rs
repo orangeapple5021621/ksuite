@@ -26,6 +26,7 @@ mod page;
 mod panel;
 mod phone;
 mod picture;
+mod pipes;
 mod plugins;
 mod post;
 mod scene;

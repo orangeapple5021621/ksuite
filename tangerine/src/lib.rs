@@ -18,16 +18,12 @@ mod register;
 mod rest;
 mod tabs;
 mod text;
+mod turn;
 mod web;
 
 use cef::*;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
-use again::Begin;
 use text::*;
-use windows::core::HSTRING;
-use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
-use windows::Win32::System::Threading::CreateMutexW;
 
 /// Tells the process of a page where the shield's files are.
 const SHIELD: &str = "--shield=";
@@ -55,26 +51,6 @@ fn program_folder() -> PathBuf {
     std::env::current_exe().ok().and_then(|own| Some(own.parent()?.to_path_buf())).unwrap_or_default()
 }
 
-/// Whether Tangerine is not running yet. The mark that tells so lasts as long as this process.
-fn is_first() -> bool {
-    /// How long the one before may take to end.
-    const PATIENCE: Duration = Duration::from_secs(20);
-    let name = HSTRING::from(format!("Tangerine {}", home_folder().to_string_lossy().replace('\\', "/")));
-    let follows = std::env::args().any(|word| word == bring::SWITCH);
-    let began = Instant::now();
-    loop {
-        let Ok(mark) = (unsafe { CreateMutexW(None, false, &name) }) else { return false };
-        if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
-            return true;
-        }
-        let _ = unsafe { CloseHandle(mark) };
-        if !follows || began.elapsed() > PATIENCE {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
 /// # Safety
 /// Called by the engine's own program.
 #[no_mangle]
@@ -85,19 +61,30 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
         "--register" | "--unregister" => return !register::register(first == "--register") as i32,
         _ => {}
     }
-    let (door, web) = (door::asked(door::ASKED), web::wanted());
-    if door.is_none() && web.is_none() && !std::env::args().any(|argument| argument.starts_with("--type=")) && is_first() {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let door = door::asked(door::ASKED);
+    let is_part = words.iter().any(|word| word.starts_with("--type="));
+    let first = if door.is_none() && !is_part { turn::begin(words.iter().any(|word| word == bring::SWITCH)) } else { None };
+    if first.is_some() {
         let (moves, brings) = (move_in::is_due(), bring::is_due());
-        loading::show(moves || brings);
+        // Kcord shows that something is coming by itself.
+        if web::asked(&words).is_none() {
+            loading::show(moves || brings);
+        }
         if moves && !move_in::run() {
             return 0;
         }
         if brings {
             bring::run();
         }
+        web::forget_if_asked();
         again::look();
     }
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    #[cfg(feature = "rehearse")]
+    if !is_part {
+        windows::Win32::System::Diagnostics::Debug::AddVectoredExceptionHandler(1, Some(on_fault));
+    }
     let main = MainArgs { instance };
     let args = args::Args::from(main);
     // A page may open no files once it runs, so what it needs is opened before that.
@@ -112,9 +99,6 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
     if let Some(parent) = door {
         return door::run(args.as_main_args(), parent, sandbox);
     }
-    if let Some(parent) = web {
-        return web::run(args.as_main_args(), parent, sandbox);
-    }
     if is_real() {
         // Would write down the keys of every encrypted connection.
         std::env::remove_var("SSLKEYLOGFILE");
@@ -127,7 +111,13 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
     if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox) != 1 {
         return get_exit_code();
     }
+    match first {
+        Some(first) => first.done(),
+        // The one that ran has just gone, and this one took its place.
+        None => _ = turn::hold(0),
+    }
     run_message_loop();
+    turn::leave();
     shutdown();
     motion::finish();
     again::keep();
@@ -137,11 +127,13 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
 
 /// What the engine offers and nobody asked for: reports, field trials, sales talk and helpers that send
 /// what is on the screen to somebody.
-/// The first one opens a port, which makes Windows ask about its firewall; calls tell no local address anyway.
-const WITHOUT: &str = "WebRtcHideLocalIpsWithMdns,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,Translate,LensOverlay,LensStandalone,AiModeOmniboxEntryPoint,Glic,Compose,ChromeWhatsNewUI,PrivacySandboxSettings4,BrowsingTopics,Fledge,AttributionReportingCrossAppWeb,InterestFeedV2,NtpDriveModule,SidePanelCompanion,AutofillServerCommunication,NetworkTimeServiceQuerying,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,ContextualTasks,HistoryEmbeddings,OptimizationGuideModelExecution,OnDeviceModelExecution,AIPromptAPI,AISummarizationAPI,AIWriterAPI,AIRewriterAPI,AIProofreadingAPI,AIEmbeddingsAPI,AIDecisionModelAPI,Skills,WebUIOmniboxPopup,PreloadTopChromeWebUI";
+/// The first one opens a port, which makes Windows ask about its firewall; calls tell no local address anyway. The
+/// last two are for Kcord: its messages arrive on time while nobody looks, and no process waits for a page to come.
+const WITHOUT: &str = "IntensiveWakeUpThrottling,SpareRendererForSitePerProcess,WebRtcHideLocalIpsWithMdns,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,Translate,LensOverlay,LensStandalone,AiModeOmniboxEntryPoint,Glic,Compose,ChromeWhatsNewUI,PrivacySandboxSettings4,BrowsingTopics,Fledge,AttributionReportingCrossAppWeb,InterestFeedV2,NtpDriveModule,SidePanelCompanion,AutofillServerCommunication,NetworkTimeServiceQuerying,AimServerEligibilityEnabled,AimServerRequestOnStartupEnabled,AimServerRequestOnIdentityChangeEnabled,ContextualTasks,HistoryEmbeddings,OptimizationGuideModelExecution,OnDeviceModelExecution,AIPromptAPI,AISummarizationAPI,AIWriterAPI,AIRewriterAPI,AIProofreadingAPI,AIEmbeddingsAPI,AIDecisionModelAPI,Skills,WebUIOmniboxPopup,PreloadTopChromeWebUI";
 /// The databases store what pages keep the way current Chromiums do, so that it can be brought along. The last two
-/// clean up in tabs soon after they are left, and let those rest that were not looked at for long.
-const WITH: &str = "GlobalPrivacyControlApi,GlobalPrivacyControlForce,ParallelDownloading,DomStorageSqliteNewDatabases:DomStorageSqliteNewDatabasesStage/UseSqliteForNewDatabases,IdbSqliteOnDiskRollout:stage/UseSqliteForNewStores,MemoryPurgeInBackground:memory_purge_background_min_delay/15s/memory_purge_background_max_delay/30s,InfiniteTabsFreezing";
+/// clean up in tabs soon after they are left, and let those rest that were not looked at for long. With the first
+/// two the graphics card packs the streams of a call, and looking for cameras needs no process of its own.
+const WITH: &str = "WebRtcAV1HWEncode,RunVideoCaptureServiceInBrowserProcess,GlobalPrivacyControlApi,GlobalPrivacyControlForce,ParallelDownloading,DomStorageSqliteNewDatabases:DomStorageSqliteNewDatabasesStage/UseSqliteForNewDatabases,IdbSqliteOnDiskRollout:stage/UseSqliteForNewStores,MemoryPurgeInBackground:memory_purge_background_min_delay/15s/memory_purge_background_max_delay/30s,InfiniteTabsFreezing";
 /// Locks pages in a second time.
 const LOCK: &str = "RendererAppContainer";
 const SWITCHES: [&str; 12] = [
@@ -199,6 +191,62 @@ fn tidy(line: &mut CommandLine) {
     }
 }
 
+/// Switches to try out, as `name=value;;name=value` in `KCORD_TRY`. Features are added to those above.
+#[cfg(feature = "rehearse")]
+fn try_out(line: &CommandLine) {
+    for (name, value) in std::env::var("KCORD_TRY").unwrap_or_default().split(";;").filter_map(|one| one.split_once('=')) {
+        let had = if name.ends_with("-features") { plain(&line.switch_value(Some(&string(name)))) + "," } else { String::new() };
+        line.append_switch_with_value(Some(&string(name)), Some(&string(had + value)));
+    }
+    if let Ok(port) = std::env::var("KCORD_BUG") {
+        line.append_switch_with_value(Some(&string("remote-debugging-port")), Some(&string(port)));
+        // Nobody's real microphone takes part in a rehearsal, unless it is about just that.
+        if std::env::var_os("KCORD_REAL_MIC").is_none() {
+            line.append_switch(Some(&string("use-fake-device-for-media-stream")));
+        }
+    }
+}
+
+/// Tells where the engine fell over, which it keeps to itself otherwise.
+#[cfg(feature = "rehearse")]
+unsafe extern "system" fn on_fault(about: *mut windows::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> i32 {
+    use windows::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
+    use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS};
+    let record = &*(*about).ExceptionRecord;
+    let code = record.ExceptionCode.0 as u32;
+    if code & 0xF000_0000 == 0xC000_0000 || code == 0x8000_0003 {
+        let place = |at: usize| {
+            let mut module = windows::Win32::Foundation::HMODULE::default();
+            let _ = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, windows::core::PCWSTR(at as *const u16), &mut module);
+            let mut name = [0u16; 260];
+            let length = GetModuleFileNameW(Some(module), &mut name) as usize;
+            let name = String::from_utf16_lossy(&name[..length]);
+            format!("{} + {:#x}", name.rsplit('\\').next().unwrap_or_default(), at.wrapping_sub(module.0 as usize))
+        };
+        eprintln!("fault {code:#x} at {} with {:x?}", place(record.ExceptionAddress as usize), &record.ExceptionInformation[..2]);
+        let mut frames = [std::ptr::null_mut(); 40];
+        let count = RtlCaptureStackBackTrace(0, &mut frames, None) as usize;
+        frames[..count].iter().for_each(|frame| eprintln!("  {}", place(*frame as usize)));
+    }
+    0
+}
+
+/// Does what a start asks for: Kcord's page, or a window with what belongs into it.
+fn serve(words: Vec<String>, client: Option<&mut Client>) {
+    match web::asked(&words) {
+        Some(asked) => web::open(asked),
+        None if tabs::is_empty() => tabs::begin(words, client),
+        None => tabs::relaunched(words, client),
+    }
+}
+
+/// Ends once neither a window nor Kcord's page is left.
+fn leave_if_empty() {
+    if tabs::is_empty() && !web::is_open() {
+        quit_message_loop();
+    }
+}
+
 wrap_app! {
     pub struct Tangerine;
 
@@ -209,6 +257,8 @@ wrap_app! {
                     disarm(line);
                 }
                 tidy(line);
+                #[cfg(feature = "rehearse")]
+                try_out(line);
             }
         }
 
@@ -237,31 +287,13 @@ wrap_browser_process_handler! {
                 home::open(&profile);
             }
             rest::begin();
-            let mut client = self.default_client();
-            let begin = request_context_get_global_context().map_or(Begin::NewTab, |profile| again::begin(&profile));
-            if tabs::starts_private() {
-                return tabs::open_window(None, client.as_mut());
-            }
-            let asked = tabs::wanted(std::env::args().skip(1));
-            let mut first = bring::next();
-            match begin {
-                Begin::Again if first.is_empty() => {
-                    again::settle();
-                    if asked.is_none() {
-                        return tabs::await_old(client.as_mut());
-                    }
-                }
-                Begin::With(pages) if first.is_empty() => first = pages,
-                _ => {}
-            }
-            let mut all = first.into_iter().chain(asked);
-            tabs::open_window(all.next(), client.as_mut());
-            tabs::add(all.collect());
+            web::wake();
+            serve(std::env::args().skip(1).collect(), self.default_client().as_mut());
         }
 
         fn on_already_running_app_relaunch(&self, line: Option<&mut CommandLine>, _folder: Option<&CefString>) -> i32 {
             if let Some(line) = line {
-                tabs::relaunched(line, self.default_client().as_mut());
+                serve(tabs::words(&plain(&line.command_line_string())), self.default_client().as_mut());
             }
             1
         }

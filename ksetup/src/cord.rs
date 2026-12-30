@@ -1,4 +1,4 @@
-//! Kcord may show Discord's own app with Tangerine's engine, also while its window is closed. So that the engine
+//! Kcord may show Discord's own app as a page of Tangerine, also while its window is closed. So that Tangerine
 //! can be exchanged, Kcord ends for a moment and comes back as it was.
 
 use crate::running::{self, Program};
@@ -30,19 +30,14 @@ pub fn is_busy() -> bool {
     all().any(|cord| is_calling(&cord))
 }
 
-/// Those of `programs` that would be in the way. Kcord's engine is not, as long as nobody sees or hears it.
-pub fn without_quiet(programs: Vec<Program>) -> Vec<Program> {
-    let quiet: Vec<u32> = all().filter(|cord| !cord.has_window() && !is_calling(cord)).map(|cord| cord.id).collect();
-    left_after(programs, &quiet)
+/// Whether Kcord runs and nobody sees or hears it, so that nobody would miss it for a moment.
+pub fn is_quiet() -> bool {
+    are_quiet(&all().map(|cord| (cord.has_window(), is_calling(&cord))).collect::<Vec<_>>())
 }
 
-/// `programs` without what the processes in `starters` have started, directly or not.
-fn left_after(programs: Vec<Program>, starters: &[u32]) -> Vec<Program> {
-    let mut gone = starters.to_vec();
-    while let Some(next) = programs.iter().find(|program| gone.contains(&program.parent) && !gone.contains(&program.id)) {
-        gone.push(next.id);
-    }
-    programs.into_iter().filter(|program| !gone.contains(&program.id)).collect()
+/// `cords` tells of each Kcord whether it shows a window and whether somebody is in a call.
+fn are_quiet(cords: &[(bool, bool)]) -> bool {
+    !cords.is_empty() && cords.iter().all(|(is_shown, calls)| !is_shown && !calls)
 }
 
 /// Ends Kcord and tells how to bring it back.
@@ -72,12 +67,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_what_others_started_is_in_the_way() {
-        let program = |id, parent| Program { id, parent, path: PathBuf::new() };
-        // 10 is Kcord, 20 its engine with two processes, and 30 the browser.
-        let all = || vec![program(21, 20), program(20, 10), program(22, 21), program(30, 1), program(31, 30)];
-        let ids = |programs: Vec<Program>| programs.iter().map(|program| program.id).collect::<Vec<_>>();
-        assert_eq!(ids(left_after(all(), &[10])), [30, 31]);
-        assert_eq!(ids(left_after(all(), &[])), [21, 20, 22, 30, 31]);
+    fn only_a_kcord_that_nobody_sees_or_hears_is_quiet() {
+        assert!(are_quiet(&[(false, false)]));
+        // Without Kcord, whatever runs of Tangerine is somebody's browser.
+        assert!(!are_quiet(&[]) && !are_quiet(&[(true, false)]) && !are_quiet(&[(false, true)]) && !are_quiet(&[(false, false), (true, false)]));
     }
 }

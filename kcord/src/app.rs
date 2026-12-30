@@ -38,6 +38,10 @@ pub enum Then {
     Nothing,
     Saved(PathBuf),
     Close,
+    /// The page may rest now, or may not any more.
+    Rests,
+    /// Another page is on its way.
+    Coming,
 }
 
 pub struct App {
@@ -47,6 +51,8 @@ pub struct App {
     is_inside: bool,
     is_calling: bool,
     is_away: bool,
+    /// Nobody has touched the page for a while.
+    is_quiet: bool,
     is_light: bool,
     /// The colours that the page was told last.
     worn: String,
@@ -58,7 +64,7 @@ pub struct App {
 impl App {
     pub fn open(win: Win, post: Post) -> Self {
         let is_away = !win.visible();
-        let mut app = Self { page: None, state: State::Coming, back: native::app_colour().map_or_else(theme::page, rgb), is_inside: false, is_calling: false, is_away, is_light: false, worn: String::new(), latest: None, before: None };
+        let mut app = Self { page: None, state: State::Coming, back: native::app_colour().map_or_else(theme::page, rgb), is_inside: false, is_calling: false, is_away, is_quiet: false, is_light: false, worn: String::new(), latest: None, before: None };
         app.load(win, post);
         app
     }
@@ -66,7 +72,7 @@ impl App {
     pub fn load(&mut self, win: Win, post: Post) {
         // The engine itself may be what stopped, so it starts afresh too.
         self.page = None;
-        self.state = State::Coming;
+        (self.state, self.is_quiet) = (State::Coming, false);
         let page = Page::open(win, self.area(win), post, What::Whole);
         page.away(self.is_away);
         self.page = Some(page);
@@ -112,7 +118,7 @@ impl App {
     }
 
     pub fn lost(&mut self) {
-        (self.page, self.state, self.is_calling) = (None, State::Lost, false);
+        (self.page, self.state, self.is_calling, self.is_quiet) = (None, State::Lost, false, false);
     }
 
     pub fn focus(&mut self) {
@@ -121,8 +127,8 @@ impl App {
         }
     }
 
-    fn order(&mut self, words: &str) {
-        self.page.iter_mut().for_each(|page| page.order(words));
+    fn order(&self, words: &str) {
+        self.page.iter().for_each(|page| page.order(words));
     }
 
     pub fn is_calling(&self) -> bool {
@@ -143,23 +149,31 @@ impl App {
         self.state == State::There && self.is_inside
     }
 
-    /// Nobody sees the window, or somebody does again. Says whether that is new.
+    /// Whether nobody would notice the page giving back what it doesn't need: no one sees it, or no one has touched
+    /// it for a while.
+    pub fn rests(&self) -> bool {
+        self.is_away || self.is_quiet
+    }
+
+    /// Nobody sees the window, or somebody does again. Says whether the page may rest now, or may not any more.
     pub fn away(&mut self, is_away: bool) -> bool {
+        let rested = self.rests();
         self.page.iter().for_each(|page| page.away(is_away));
-        std::mem::replace(&mut self.is_away, is_away) != is_away
+        self.is_away = is_away;
+        self.rests() != rested
     }
 
     /// Lets the page throw away what it only keeps to be quicker. Nobody hears that in a call.
-    pub fn tidy(&mut self) {
-        if self.is_away {
+    pub fn tidy(&self) {
+        if self.rests() {
             self.order("tidy");
         }
     }
 
-    /// Gives back what the engine doesn't need right now. A call goes on behind the scenes and needs what it has.
+    /// Gives back what the page doesn't need right now. A call goes on behind the scenes and needs what it has.
     pub fn rest(&self) {
-        if self.is_away && !self.is_calling {
-            self.page.iter().for_each(Page::trim);
+        if self.rests() && !self.is_calling {
+            self.order("rest");
         }
     }
 
@@ -197,6 +211,15 @@ impl App {
             }
             Said::Saved(path) => return Then::Saved(path),
             Said::Close => return Then::Close,
+            Said::Quiet(is_quiet) => {
+                let rested = self.rests();
+                self.is_quiet = is_quiet;
+                return if self.rests() == rested { Then::Nothing } else { Then::Rests };
+            }
+            Said::Gone => {
+                (self.state, self.is_calling, self.is_quiet) = (State::Coming, false, false);
+                return Then::Coming;
+            }
         }
         Then::Nothing
     }

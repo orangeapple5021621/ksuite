@@ -179,6 +179,10 @@ without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen
 - When none of its windows can be seen for two minutes, minimised or behind a game, every page throws away what it only keeps to be quicker
   (`rest.rs`), and again every quarter of an hour: 763 MB with four pages became 644 MB, 233 MB of them in RAM. Sound goes on meanwhile.
 - `TANGERINE_HOME` is another folder for everything it keeps, for trying things out.
+- **One engine for the browser and for Kcord.** Discord's own app in Kcord is one more page of the Tangerine that is running (`web.rs`), in
+  a folder of its own beside the browser's (`User Data\Kcord`). Whichever of the two starts first runs the engine (`turn.rs`), the other
+  one joins it, and it ends when the last window and Kcord's page are gone. Kcord and Tangerine talk through two pipes that Kcord makes
+  for this account alone, and Tangerine only takes them from the program that owns the window.
 
 ## Kcord
 
@@ -193,8 +197,12 @@ how Discord should be shown, and nothing is sent to Discord before that.
   allow changed apps either, so "Look > Discord's own" in the menu leaves the colours as Discord made them. If you switch it on,
   Ctrl+Shift+M and Ctrl+Shift+D mute and deafen you during calls while another program is in front. Reports on what people do are not let
   out. Films in MP4 don't play in it. Its sign-in
-  lies in `%LOCALAPPDATA%\ksuite\discord app`, and "Forget this sign-in" in its menu deletes it. The next point is about this view too, everything after it about Kcord's own.
-- **What it needs:** far more memory than Kcord's own view, because it is a whole browser. So it saves where nobody notices. In the background,
+  lies in `%LOCALAPPDATA%\Tangerine\User Data\Kcord`, and "Forget this sign-in" in its menu deletes it. If Tangerine ends, Kcord asks for
+  the page again by itself (`page.rs`, `pipes.rs`). The next point is about this view too, everything after it about Kcord's own.
+- **What it needs:** far more memory than Kcord's own view, because it is a page in a browser. While Tangerine is open it shares the
+  browser's engine: Discord's page before the sign-in then cost 245 MB more, instead of 511 MB for an engine of its own. And it saves
+  where nobody notices. After nobody has touched it for half a minute it tidies up, also while it can be seen: 362 MB in RAM became
+  less than 50 with a test page, which kept drawing. In the background,
   minimised, or behind a game that covers it (`kit/src/sight.rs`), the page draws nothing, and after 20 seconds it throws away what it only keeps
   to be quicker: 442 MB became 341 MB with Discord's page before the sign-in, 163 MB of them in RAM. In a test call without a person no sound was
   lost by that. Next to another window it draws 30 pictures a second instead of as many as the screen shows, which took a third of the processor's

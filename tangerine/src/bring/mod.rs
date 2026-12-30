@@ -11,7 +11,7 @@ mod past;
 mod session;
 mod store;
 
-pub use session::{forget_unused, windows};
+pub use session::{addresses, forget_unused, windows};
 
 use crate::{home, home_folder, tabs};
 use cef::*;

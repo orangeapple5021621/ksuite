@@ -66,6 +66,7 @@ fn refusal(answer: &Answer) -> String {
         (_, 50013 | 50001) => "You are not allowed to do that here.".into(),
         (_, 40005) | (413, _) => "This file is too large for Discord.".into(),
         (429, _) => "Too fast for Discord. Wait a moment.".into(),
+        (401, _) => "Discord has ended this sign-in. Sign in again to go on.".into(),
         _ if String::from_utf8_lossy(&answer.body).contains("captcha") => "Discord wants to see that you are human. Do this once in Discord's own app.".into(),
         _ if !no.message.is_empty() => format!("Discord says: {}", no.message),
         (status, _) => format!("Discord refused this ({status})."),
@@ -303,6 +304,7 @@ mod tests {
         assert_eq!(say(403, r#"{"code":50007,"message":"Cannot send messages to this user"}"#), "This person doesn't take messages from you.");
         assert_eq!(say(400, r#"{"code":1,"message":"Odd."}"#), "Discord says: Odd.");
         assert_eq!(say(500, "<html>"), "Discord refused this (500).");
+        assert_eq!(say(401, r#"{"code":0,"message":"401: Unauthorized"}"#), "Discord has ended this sign-in. Sign in again to go on.");
         assert!(say(400, r#"{"captcha_key":["captcha-required"]}"#).contains("human"));
     }
 

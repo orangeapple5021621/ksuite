@@ -34,6 +34,7 @@ fn follow_once() {
         let (kind, colour) = (profile.chrome_color_scheme_variant(), profile.chrome_color_scheme_color());
         profile.set_chrome_color_scheme(look, colour);
         profile.set_chrome_color_scheme(kind, colour);
+        crate::web::follow(look);
         let _ = std::fs::write(note, name);
     }
 }

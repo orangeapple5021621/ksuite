@@ -9,8 +9,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub struct Program {
     pub id: u32,
-    /// What started it.
-    pub parent: u32,
     pub path: PathBuf,
 }
 
@@ -31,7 +29,7 @@ pub fn all() -> Vec<Program> {
         while more {
             let path = kit::program::path_of(entry.th32ProcessID);
             if !path.is_empty() {
-                found.push(Program { id: entry.th32ProcessID, parent: entry.th32ParentProcessID, path: path.into() });
+                found.push(Program { id: entry.th32ProcessID, path: path.into() });
             }
             more = Process32NextW(*all, &mut entry).is_ok();
         }

@@ -1,6 +1,6 @@
 //! Lets the browser rest while nobody can see any of its windows: they are minimised, or a game lies over them.
 
-use crate::tabs;
+use crate::{page, tabs, web};
 use crate::text::*;
 use cef::*;
 use std::time::Duration;
@@ -25,9 +25,14 @@ pub fn begin() {
             std::thread::sleep(LOOK);
             looks = if is_seen() { 0 } else { looks + 1 };
             if is_time(looks) {
-                post_task(ThreadId::UI, Some(&mut Tidy::new()));
+                post_task(ThreadId::UI, Some(&mut Tidy::new(false)));
                 std::thread::sleep(TIDY);
-                give_back();
+                // Kcord's page lives in the same engine, and somebody may be looking at it or talking through it.
+                if web::is_awake() {
+                    post_task(ThreadId::UI, Some(&mut Tidy::new(true)));
+                } else {
+                    give_back();
+                }
             }
         }
     });
@@ -47,18 +52,28 @@ pub fn clean(host: &BrowserHost) {
     host.execute_dev_tools_method(0, Some(&string("HeapProfiler.collectGarbage")), None);
 }
 
+// With `gives_back`, each tab's own process takes out of memory what it doesn't use, instead of all of them at once.
 wrap_task! {
-    struct Tidy;
+    struct Tidy {
+        gives_back: bool,
+    }
 
     impl Task {
         fn execute(&self) {
-            tabs::hosts().iter().for_each(clean);
+            if !self.gives_back {
+                return tabs::hosts().iter().for_each(clean);
+            }
+            for frame in tabs::hosts().iter().filter_map(|host| host.browser()?.main_frame()) {
+                if let Some(mut rests) = process_message_create(Some(&string(page::REST))) {
+                    frame.send_process_message(ProcessId::RENDERER, Some(&mut rests));
+                }
+            }
         }
     }
 }
 
 /// Whether a part of one of the browser's windows can be seen.
-fn is_seen() -> bool {
+pub fn is_seen() -> bool {
     unsafe extern "system" fn look(window: HWND, seen: LPARAM) -> BOOL {
         let mut owner = 0;
         GetWindowThreadProcessId(window, Some(&mut owner));
@@ -72,7 +87,7 @@ fn is_seen() -> bool {
 }
 
 /// Takes what is not in use out of memory in every process of the browser. What is still needed comes straight back.
-fn give_back() {
+pub fn give_back() {
     for id in family(&processes(), unsafe { GetCurrentProcessId() }) {
         unsafe {
             if let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, false, id) {

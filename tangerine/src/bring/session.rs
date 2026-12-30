@@ -48,6 +48,12 @@ fn windows_in(list: &Path) -> usize {
     used.map(|tab| tab.window).collect::<BTreeSet<_>>().len()
 }
 
+/// What was open in this browser's own newest list.
+pub fn addresses(profile: &Path) -> Vec<String> {
+    let newest = lists(profile).last().and_then(|list| std::fs::read(list).ok()).unwrap_or_default();
+    tabs(&newest).into_iter().filter_map(|tab| tab.address).collect()
+}
+
 /// Takes the newest list away if nothing is in it, so that the one before counts.
 pub fn forget_unused(profile: &Path) {
     if let [_, .., last] = &lists(profile)[..] {

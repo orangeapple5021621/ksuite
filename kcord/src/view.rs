@@ -236,7 +236,21 @@ impl Chat {
         match self.app.as_mut().map(|app| app.told(win, said)) {
             Some(Leaves::Saved(path)) => self.has_saved(win, path),
             Some(Leaves::Close) => win.post(WM_CLOSE, 0, 0),
+            Some(Leaves::Rests) => self.rest_or_wake(win),
+            Some(Leaves::Coming) => {
+                self.app.iter().for_each(|app| app.hear_keys(win));
+                self.rest_or_wake(win);
+                win.timer(WAVES, 33, 0);
+            }
             _ => {}
+        }
+    }
+
+    /// Discord's app gives back what it doesn't need a while after nobody sees or touches it, and then now and again.
+    fn rest_or_wake(&mut self, win: Win) {
+        match self.app.as_ref().is_some_and(App::rests) {
+            true => win.timer(REST, 20_000, 2000),
+            false => [REST, TRIM].into_iter().for_each(|timer| win.stop_timer(timer)),
         }
     }
 
@@ -1393,10 +1407,7 @@ impl Chat {
     /// Nobody sees Discord's app, or somebody does again.
     fn away(&mut self, win: Win, is_away: bool) {
         if self.app.as_mut().is_some_and(|app| app.away(is_away)) {
-            match is_away {
-                true => win.timer(REST, 20_000, 2000),
-                false => [REST, TRIM].into_iter().for_each(|timer| win.stop_timer(timer)),
-            }
+            self.rest_or_wake(win);
         }
     }
 
@@ -1897,7 +1908,7 @@ impl kit::View for Chat {
                 }
             }
             Event::Timer(REST) => {
-                self.app.iter_mut().for_each(App::tidy);
+                self.app.iter().for_each(App::tidy);
                 win.timer(TRIM, 4000, 1000);
                 return win.timer(REST, 600_000, 60_000);
             }

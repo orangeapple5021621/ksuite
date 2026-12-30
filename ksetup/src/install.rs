@@ -231,7 +231,7 @@ pub fn renew(bundle: &Bundle) -> Outcome {
 
 fn swap(bundle: &Bundle, home: &Path, fresh: &Path) -> Outcome {
     let messenger = if uses_the_engine(home) { cord::end() } else { None };
-    let outcome = swap_files(bundle, home, fresh);
+    let outcome = if has_the_engine_ended(home) { swap_files(bundle, home, fresh) } else { Outcome::InTheWay };
     messenger.iter().map(cord::Cord::back).for_each(|(cord, how)| start_with(cord, how));
     outcome
 }
@@ -239,6 +239,19 @@ fn swap(bundle: &Bundle, home: &Path, fresh: &Path) -> Outcome {
 /// Whether the browser or Kcord holds on to the engine.
 fn uses_the_engine(home: &Path) -> bool {
     !running::below(&home.join("Tangerine")).is_empty()
+}
+
+/// Tangerine goes on for a moment after Kcord, to write down what Discord's app keeps. It stays if somebody has
+/// opened the browser just now.
+fn has_the_engine_ended(home: &Path) -> bool {
+    const PATIENCE: usize = 100;
+    (0..PATIENCE).any(|_| {
+        let has_ended = !uses_the_engine(home);
+        if !has_ended {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        has_ended
+    })
 }
 
 fn swap_files(bundle: &Bundle, home: &Path, fresh: &Path) -> Outcome {
@@ -270,8 +283,11 @@ fn introduce(home: &Path) {
     run(home, BAR, &["--index"]);
 }
 
+/// Whether somebody may be busy with the browser, or with Discord's app in Kcord, which Tangerine shows as well.
+/// A Tangerine that only keeps a Kcord going which nobody sees or hears is not in the way.
 pub fn is_the_browser_open(home: &Path) -> bool {
-    !cord::without_quiet(running::below(&home.join("Tangerine"))).is_empty()
+    let engine = running::below(&home.join("Tangerine"));
+    !engine.is_empty() && (engine.iter().any(running::Program::has_window) || !cord::is_quiet())
 }
 
 fn bars(home: &Path) -> Vec<running::Program> {

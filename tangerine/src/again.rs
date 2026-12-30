@@ -6,6 +6,7 @@ use crate::{bring, home_folder};
 use cef::*;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::Mutex;
 
 const SETTING: &str = "session.restore_on_startup";
 const PAGES: &str = "session.startup_urls";
@@ -15,6 +16,8 @@ const CERTAIN_PAGES: i32 = 4;
 const NEW_TAB: i32 = 5;
 
 static WINDOWS: AtomicUsize = AtomicUsize::new(0);
+/// The tabs of last time, kept for when the engine's own list of them gets lost.
+static OLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[derive(Debug, PartialEq)]
 pub enum Begin {
@@ -45,8 +48,25 @@ fn chosen() -> i32 {
     known(&std::fs::read_to_string(note()).unwrap_or_default())
 }
 
+/// The last window has closed while Tangerine goes on for Kcord. What was in it counts as last time from now on.
+pub fn had_windows(any_used: bool) {
+    if any_used {
+        WINDOWS.fetch_max(1, Relaxed);
+    }
+}
+
+/// A private window is about to open from a helper, which begins a new list in a running engine. Then the tabs of
+/// last time can only come back by hand.
+pub fn keep_old() {
+    if let (true, Ok(mut old)) = (WINDOWS.load(Relaxed) > 0, OLD.lock()) {
+        *old = bring::addresses(&profile_folder());
+    }
+}
+
 pub fn begin(profile: &RequestContext) -> Begin {
+    let old = OLD.lock().map(|mut old| std::mem::take(&mut *old)).unwrap_or_default();
     match (chosen(), WINDOWS.load(Relaxed)) {
+        (GO_ON, _) if !old.is_empty() => Begin::With(old),
         (GO_ON, windows) if windows > 0 => Begin::Again,
         (CERTAIN_PAGES, _) => Begin::With(pages(profile)),
         _ => Begin::NewTab,
@@ -68,7 +88,7 @@ pub fn settle() {
 
 /// Who only had private windows still finds the tabs from before them next time. The engine has ended.
 pub fn keep() {
-    if crate::tabs::starts_private() && WINDOWS.load(Relaxed) > 0 {
+    if crate::tabs::only_helped() && WINDOWS.load(Relaxed) > 0 {
         bring::forget_unused(&profile_folder());
     }
 }

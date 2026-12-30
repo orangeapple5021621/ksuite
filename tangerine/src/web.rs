@@ -1,33 +1,55 @@
 //! Discord's own app inside the window of Kcord, for accounts that Discord only lets in there. Nothing about it is
-//! disguised: it is Discord's page in a browser, in the colours that Kcord wants. The browser keeps the sign-in in a folder of its own, tells Kcord
-//! about messages and calls, and doesn't let out the page's reports about people.
+//! disguised: it is Discord's page in a browser, in the colours that Kcord wants. Tangerine shows it as one more page
+//! beside its own windows, so that one engine does for both. The page keeps its sign-in in a folder of its own, tells
+//! Kcord about messages and calls, and doesn't let out the page's reports about people.
 
-use crate::door::{asked, discord, tell};
+use crate::door::discord;
 use crate::text::*;
-use crate::{home, home_folder, look, rest, tidy};
+use crate::{home_folder, page, rest};
 use cef::*;
 use std::cell::RefCell;
 use std::collections::hash_map::RandomState;
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
-use std::io::BufRead;
+use std::io::{BufRead, BufReader, Write};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
+use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_F4;
 use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindowVisible};
 
-pub const ASKED: &str = "--discord=";
+/// The window of Kcord that the page is to appear in.
+const ASKED: &str = "--discord=";
+/// The name of the two pipes that lead to Kcord.
+const LINE: &str = "--line=";
+/// The folder of the sign-in, beside the browser's own.
+const PROFILE: &str = "Kcord";
+const BLANK: &str = "about:blank";
 /// Reload, larger, as it was and smaller are the only commands of a browser that make sense here.
 const COMMANDS: [i32; 5] = [33002, 33007, 38001, 38002, 38003];
 /// What the script in the page may say. Everything else Kcord hears from the browser itself.
-const WORDS: [&str; 5] = ["shown", "colour", "light", "notice", "calm"];
-/// The graphics card packs streams instead of the processor, and looking for cameras needs no process of its own.
-const WITH: &str = "WebRtcAV1HWEncode,RunVideoCaptureServiceInBrowserProcess";
-/// Messages arrive on time while the window is away, and no process waits for a second page.
-const WITHOUT: &str = "IntensiveWakeUpThrottling,SpareRendererForSitePerProcess";
-const DISK: &str = "134217728";
+const WORDS: [&str; 6] = ["shown", "colour", "light", "notice", "calm", "quiet"];
+/// After this many thousandths of a second without a key or the pointer, the page counts as left alone.
+const UNTOUCHED: u32 = 30_000;
+/// The engine's setting for drawing less often, and what it is called when that is always wanted.
+const SAVER: &str = "performance_tuning.battery_saver_mode.state";
+const ALWAYS: i32 = 3;
+/// This long the engine may take to throw away what a sign-in kept.
+const FORGETTING: i64 = 3000;
+/// Offers to fill something in open in a small window of their own, and the engine falls over when the page under
+/// one of them goes away. Discord's sign-in asks for such an offer by itself, so here there are none.
+const NO_OFFERS: [&str; 4] = ["credentials_enable_service", "credentials_enable_autosignin", "autofill.profile_enabled", "autofill.credit_card_enabled"];
+/// The server may not act for the browser with what it learns from the pipe.
+const ONLY_KNOW: u32 = 0x0001_0000;
 /// Hands notifications to Kcord, puts its colours on, tells the colour of the page's upper edge, when there is something to
-/// see, and when nobody would notice fewer pictures a second.
+/// see, when nobody would notice fewer pictures a second, and when nobody has touched it for a while.
 const SCRIPT: &str = r"(() => {
     if (window.kcord) return;
     const say = console.debug.bind(console), tell = words => say('MARK' + words);
@@ -103,14 +125,16 @@ const SCRIPT: &str = r"(() => {
     root.addEventListener('pointerenter', () => calm(!(isPointed = true)));
     root.addEventListener('pointerleave', () => isPointed = false);
     addEventListener('focus', () => calm(false));
-})()";
 
-thread_local! {
-    /// Only the main thread deals with it.
-    static BROWSER: RefCell<Option<Browser>> = const { RefCell::new(None) };
-    /// The colours that Kcord wants, for every page that is loaded.
-    static WORN: RefCell<String> = const { RefCell::new(String::new()) };
-}
+    let touched = Date.now(), wasQuiet = false;
+    const quiet = isQuiet => isQuiet === wasQuiet || tell('quiet ' + +(wasQuiet = isQuiet));
+    const touch = () => {
+        touched = Date.now();
+        quiet(false);
+    };
+    for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) addEventListener(what, touch, { capture: true, passive: true });
+    setInterval(() => quiet(Date.now() - touched > UNTOUCHED), 5000);
+})()";
 
 /// What the script says begins with this. It is another one every time, so that pages inside the page, which
 /// anybody can put there, can't imitate it.
@@ -124,25 +148,202 @@ fn heard(line: &str) -> Option<&str> {
     line.strip_prefix(mark()).filter(|words| WORDS.contains(&words.split(' ').next().unwrap_or_default()))
 }
 
-pub fn run(main: &MainArgs, parent: isize, sandbox: *mut u8) -> i32 {
-    let data = home_folder().join("User Data");
-    let settings = Settings { root_cache_path: string(data.to_string_lossy()), cache_path: string(data.join("Default").to_string_lossy()), ..Default::default() };
-    if initialize(Some(main), Some(&settings), Some(&mut Web::new(parent)), sandbox) != 1 {
-        return get_exit_code();
-    }
-    std::thread::spawn(|| {
-        std::io::stdin().lock().lines().map_while(Result::ok).for_each(|line| _ = post_task(ThreadId::UI, Some(&mut Order::new(line))));
-        // Without Kcord there is nobody left to show it to.
-        post_task(ThreadId::UI, Some(&mut Order::new("quit".into())));
-    });
-    run_message_loop();
-    shutdown();
-    0
+/// The way to one Kcord. Whatever the page has to say goes through it.
+struct Line {
+    id: u32,
+    to: Mutex<Option<File>>,
 }
 
-/// The window that asked for it.
-pub fn wanted() -> Option<isize> {
-    asked(ASKED)
+impl Line {
+    fn tell(&self, what: &str) {
+        let Ok(mut to) = self.to.lock() else { return };
+        if to.as_mut().is_some_and(|to| to.write_all(format!("{what}\n").as_bytes()).is_err()) {
+            *to = None;
+            // Without Kcord there is nobody left to show it to.
+            post_task(ThreadId::UI, Some(&mut Order::new(self.id, "quit".into())));
+        }
+    }
+
+    /// Links lead to the person's browser. Kcord looks at them once more.
+    fn lead_out(&self, address: &str) {
+        if address.starts_with("https://") || address.starts_with("http://") {
+            self.tell(&format!("open {}", address.replace(['\n', '\r'], "")));
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Forgets {
+    #[default]
+    Nothing,
+    /// Before the page loads, because it was asked for while the browser held the folder.
+    First,
+    /// And then the page closes.
+    Last,
+}
+
+/// One page of Kcord's.
+#[derive(Default)]
+struct Guest {
+    parent: isize,
+    browser: Option<Browser>,
+    /// The colours that Kcord wants, for every page that is loaded.
+    worn: String,
+    forgets: Forgets,
+    /// What the engine was told to throw away and has not answered yet.
+    clears: Vec<i32>,
+    watch: Option<Registration>,
+}
+
+thread_local! {
+    /// Only the main thread deals with them. A page that is leaving and the one after it can be there together.
+    static GUESTS: RefCell<HashMap<u32, Guest>> = RefCell::default();
+    /// Where the sign-in is kept, and whether it is ready.
+    static KEPT: RefCell<Option<(RequestContext, bool)>> = const { RefCell::new(None) };
+    static WAITING: RefCell<Vec<Arc<Line>>> = const { RefCell::new(Vec::new()) };
+}
+
+static LINES: AtomicU32 = AtomicU32::new(1);
+/// The window of the newest page.
+static VIEW: AtomicIsize = AtomicIsize::new(0);
+static CALLS: AtomicBool = AtomicBool::new(false);
+/// The page says that nobody would notice fewer pictures a second.
+static WANTS_CALM: AtomicBool = AtomicBool::new(false);
+static IS_CALM: AtomicBool = AtomicBool::new(false);
+static SETTLES: AtomicBool = AtomicBool::new(false);
+
+/// What Kcord asked for.
+pub struct Asked {
+    parent: isize,
+    line: String,
+}
+
+/// Whether these words of a start ask for Kcord's page.
+pub fn asked(words: &[String]) -> Option<Asked> {
+    let value = |name: &str| words.iter().find_map(|word| word.strip_prefix(name));
+    let (parent, line) = (value(ASKED)?.parse().ok()?, value(LINE)?);
+    let is_plain = !line.is_empty() && line.bytes().all(|letter| letter.is_ascii_alphanumeric() || letter == b'-');
+    is_plain.then(|| Asked { parent, line: line.into() })
+}
+
+pub fn is_open() -> bool {
+    GUESTS.with_borrow(|guests| !guests.is_empty())
+}
+
+/// Whether somebody looks at the page or talks through it, so that it needs what it has.
+pub fn is_awake() -> bool {
+    CALLS.load(Relaxed) || unsafe { IsWindowVisible(HWND(VIEW.load(Relaxed) as *mut _)) }.as_bool()
+}
+
+fn folder() -> PathBuf {
+    home_folder().join("User Data").join(PROFILE)
+}
+
+/// Kcord leaves this when a sign-in is to be forgotten and it couldn't take the folder away itself.
+fn wish() -> PathBuf {
+    home_folder().join("Kcord forgets")
+}
+
+/// Takes the folder of a forgotten sign-in away. Only before the engine runs.
+pub fn forget_if_asked() {
+    if wish().exists() && (std::fs::remove_dir_all(folder()).is_ok() || !folder().exists()) {
+        let _ = std::fs::remove_file(wish());
+    }
+}
+
+/// The pipes that Kcord made, if they and the window belong to the same program.
+fn connect(asked: &Asked) -> Option<(File, File)> {
+    let pipe = |end: &str| format!(r"\\.\pipe\{}.{end}", asked.line);
+    let to = OpenOptions::new().write(true).security_qos_flags(ONLY_KNOW).open(pipe("words")).ok()?;
+    let from = OpenOptions::new().read(true).security_qos_flags(ONLY_KNOW).open(pipe("orders")).ok()?;
+    let (mut server, mut owner) = (0, 0);
+    unsafe {
+        let _ = GetNamedPipeServerProcessId(HANDLE(to.as_raw_handle()), &mut server);
+        GetWindowThreadProcessId(HWND(asked.parent as *mut _), Some(&mut owner));
+    }
+    (server != 0 && server == owner).then_some((to, from))
+}
+
+/// Shows Discord's app in the window that asked for it.
+pub fn open(asked: Asked) {
+    let Some((to, from)) = connect(&asked) else { return crate::leave_if_empty() };
+    let line = Arc::new(Line { id: LINES.fetch_add(1, Relaxed), to: Mutex::new(Some(to)) });
+    let id = line.id;
+    std::thread::spawn(move || {
+        BufReader::new(from).lines().map_while(Result::ok).for_each(|words| _ = post_task(ThreadId::UI, Some(&mut Order::new(id, words))));
+        post_task(ThreadId::UI, Some(&mut Order::new(id, "quit".into())));
+    });
+    let forgets = if wish().exists() { Forgets::First } else { Forgets::Nothing };
+    GUESTS.with_borrow_mut(|guests| guests.insert(id, Guest { parent: asked.parent, forgets, ..Default::default() }));
+    match KEPT.with_borrow(Clone::clone) {
+        Some((kept, true)) => show(&line, kept),
+        Some(_) => WAITING.with_borrow_mut(|waiting| waiting.push(line)),
+        None => {
+            WAITING.with_borrow_mut(|waiting| waiting.push(line));
+            let about = RequestContextSettings { cache_path: string(folder().to_string_lossy()), ..Default::default() };
+            KEPT.set(request_context_create_context(Some(&about), Some(&mut Ready::new())).map(|kept| (kept, false)));
+        }
+    }
+}
+
+wrap_request_context_handler! {
+    struct Ready;
+
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, kept: Option<&mut RequestContext>) {
+            let Some(kept) = kept else { return };
+            permit(kept);
+            let set = |name: &str, to: &dyn Fn(&Value)| {
+                if let Some(mut value) = value_create() {
+                    to(&value);
+                    kept.set_preference(Some(&string(name)), Some(&mut value), Some(&mut string(" ")));
+                }
+            };
+            NO_OFFERS.iter().for_each(|offer| set(offer, &|no| _ = no.set_bool(0)));
+            // The browser lists its folders by name, and this one would be "Person 1".
+            set("profile.name", &|name| _ = name.set_string(Some(&string(PROFILE))));
+            kept.set_chrome_color_scheme(if kit::theme::is_dark() { ColorVariant::DARK } else { ColorVariant::LIGHT }, 0);
+            KEPT.set(Some((kept.clone(), true)));
+            WAITING.take().iter().for_each(|line| show(line, kept.clone()));
+        }
+    }
+}
+
+/// Light or dark like the rest of the suite.
+pub fn follow(look: ColorVariant) {
+    if let Some((kept, true)) = KEPT.with_borrow(Clone::clone) {
+        kept.set_chrome_color_scheme(look, 0);
+    }
+}
+
+fn show(line: &Arc<Line>, mut kept: RequestContext) {
+    let Some((parent, forgets)) = GUESTS.with_borrow(|guests| guests.get(&line.id).map(|guest| (guest.parent, guest.forgets))) else { return };
+    // Kcord gives it its place. Until then it is too small to be seen.
+    let info = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() }.set_as_child(sys::HWND(parent as *mut _), &Rect { x: 0, y: 0, width: 1, height: 1 });
+    let rules = BrowserSettings { chrome_status_bubble: State::DISABLED, ..Default::default() };
+    // Tells the page's process that the shield has nothing to do here.
+    let mut mark = dictionary_value_create();
+    if let Some(mark) = &mark {
+        mark.set_bool(Some(&string(page::GUEST)), 1);
+    }
+    let address = if forgets == Forgets::First { BLANK.into() } else { home() };
+    if browser_host_create_browser(Some(&info), Some(&mut Visitor::new(line.clone())), Some(&string(address)), Some(&rules), mark.as_mut(), Some(&mut kept)) != 1 {
+        gone(line.id);
+    }
+}
+
+fn home() -> String {
+    format!("{}app", discord())
+}
+
+/// A page is no more. Without any other and without a window, Tangerine has nothing left to do.
+fn gone(id: u32) {
+    let is_last = GUESTS.with_borrow_mut(|guests| guests.remove(&id).is_some() && guests.is_empty());
+    if is_last {
+        CALLS.store(false, Relaxed);
+        calm(false);
+    }
+    crate::leave_if_empty();
 }
 
 fn is_home(address: &str) -> bool {
@@ -170,27 +371,75 @@ fn place_for(name: &str) -> Option<PathBuf> {
     (0..1000).map(|i| folder.join(if i == 0 { name.clone() } else { format!("{stem} ({i}){end}") })).find(|path| !path.exists())
 }
 
-/// Links lead to the person's browser. Kcord looks at them once more.
-fn lead_out(address: &str) {
-    if address.starts_with("https://") || address.starts_with("http://") {
-        tell(&format!("open {}", address.replace(['\n', '\r'], "")));
-    }
-}
-
 /// Puts Kcord's colours on. Whatever could end the text in the script isn't let in.
-fn wear(frame: &Frame) {
-    let style = WORN.with_borrow(Clone::clone);
+fn wear(frame: &Frame, style: &str) {
     if style.chars().all(|c| c.is_ascii_alphanumeric() || " -:;{}(),.%*/".contains(c)) {
         frame.execute_java_script(Some(&string(format!("window.kcord?.wear('{style}')"))), None, 0);
     }
 }
 
-/// Draws thirty pictures a second instead of as many as the screen can show.
-fn calm(on: bool) {
-    const ALWAYS: i32 = 3;
-    let (Some(program), Some(mut value)) = (preference_manager_get_global(), value_create()) else { return };
-    value.set_int(if on { ALWAYS } else { 0 });
-    program.set_preference(Some(&string("performance_tuning.battery_saver_mode.state")), Some(&mut value), Some(&mut string(" ")));
+fn saver_note() -> PathBuf {
+    home_folder().join("User Data").join("Tangerine calm")
+}
+
+/// Draws thirty pictures a second instead of as many as the screen can show, or goes back to what was set before.
+/// That is written down, because the engine keeps the setting and the last time may have ended with it on.
+fn draw_less(on: bool) {
+    let (Some(program), Some(mut value), name) = (preference_manager_get_global(), value_create(), string(SAVER)) else { return };
+    let before = if on {
+        let before = program.preference(Some(&name)).map_or(0, |before| before.int());
+        std::fs::write(saver_note(), before.to_string()).ok().map(|()| ALWAYS)
+    } else {
+        let before = std::fs::read_to_string(saver_note()).ok().and_then(|before| before.trim().parse().ok());
+        let _ = std::fs::remove_file(saver_note());
+        before
+    };
+    if let Some(state) = before {
+        value.set_int(state);
+        program.set_preference(Some(&name), Some(&mut value), Some(&mut string(" ")));
+    }
+}
+
+/// Ends what an earlier Tangerine may have left on.
+pub fn wake() {
+    draw_less(false);
+}
+
+fn calm(wants: bool) {
+    WANTS_CALM.store(wants, Relaxed);
+    settle();
+}
+
+/// The setting is one for the whole engine, so the browser's windows have a say: while one of them can be seen,
+/// everything is drawn as often as usual.
+fn settle() {
+    let wants = WANTS_CALM.load(Relaxed);
+    let on = wants && !rest::is_seen();
+    if IS_CALM.swap(on, Relaxed) != on {
+        draw_less(on);
+    }
+    if wants && !SETTLES.swap(true, Relaxed) {
+        post_delayed_task(ThreadId::UI, Some(&mut Settle::new()), 1000);
+    }
+}
+
+wrap_task! {
+    struct Settle;
+
+    impl Task {
+        fn execute(&self) {
+            SETTLES.store(false, Relaxed);
+            settle();
+        }
+    }
+}
+
+/// Counts as a click of the person, so that calls ring and messages sound before anybody has touched the page.
+fn let_sound(host: &BrowserHost) {
+    let Some(mut about) = dictionary_value_create() else { return };
+    about.set_string(Some(&string("expression")), Some(&string("0")));
+    about.set_bool(Some(&string("userGesture")), 1);
+    host.execute_dev_tools_method(0, Some(&string("Runtime.evaluate")), Some(&mut about));
 }
 
 /// Presses a key together with Ctrl and Shift, as if somebody had done it in the page.
@@ -207,27 +456,121 @@ fn press(host: &BrowserHost, key: char) {
     }
 }
 
+/// Takes what is not in use right now out of memory. A call needs what it has. The browser's own windows are only
+/// left out of it while somebody can see one.
+fn give_back(browser: &Browser) {
+    if CALLS.load(Relaxed) {
+        return;
+    }
+    if let (Some(frame), Some(mut rests)) = (browser.main_frame(), process_message_create(Some(&string(page::REST)))) {
+        frame.send_process_message(ProcessId::RENDERER, Some(&mut rests));
+    }
+    if !rest::is_seen() {
+        std::thread::spawn(rest::give_back);
+    }
+}
+
+/// Throws away everything that Discord's site kept here: the sign-in, what it stored, and what was fetched.
+fn forget(id: u32, host: &BrowserHost) {
+    let Some(mut site) = dictionary_value_create() else { return };
+    site.set_string(Some(&string("origin")), Some(&string(discord().trim_end_matches('/'))));
+    site.set_string(Some(&string("storageTypes")), Some(&string("all")));
+    let watch = host.add_dev_tools_message_observer(Some(&mut Cleared::new(id)));
+    let clears = vec![
+        host.execute_dev_tools_method(0, Some(&string("Network.clearBrowserCookies")), None),
+        host.execute_dev_tools_method(0, Some(&string("Network.clearBrowserCache")), None),
+        host.execute_dev_tools_method(0, Some(&string("Storage.clearDataForOrigin")), Some(&mut site)),
+    ];
+    GUESTS.with_borrow_mut(|guests| {
+        if let Some(guest) = guests.get_mut(&id) {
+            (guest.clears, guest.watch) = (clears, watch);
+        }
+    });
+    post_delayed_task(ThreadId::UI, Some(&mut Forgotten::new(id)), FORGETTING);
+}
+
+/// Everything is thrown away, or the engine took too long to say so.
+fn forgotten(id: u32) {
+    let found = GUESTS.with_borrow_mut(|guests| {
+        let guest = guests.get_mut(&id)?;
+        (guest.clears, guest.watch) = (Vec::new(), None);
+        Some((guest.browser.clone()?, std::mem::take(&mut guest.forgets)))
+    });
+    match found {
+        Some((browser, Forgets::Last)) => browser.host().iter().for_each(|host| host.close_browser(1)),
+        Some((browser, Forgets::First)) => {
+            let _ = std::fs::remove_file(wish());
+            browser.main_frame().iter().for_each(|frame| frame.load_url(Some(&string(home()))));
+        }
+        _ => {}
+    }
+}
+
+wrap_dev_tools_message_observer! {
+    struct Cleared {
+        id: u32,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message: i32, _is_done: i32, _result: Option<&[u8]>) {
+            let is_all = GUESTS.with_borrow_mut(|guests| {
+                guests.get_mut(&self.id).is_some_and(|guest| {
+                    guest.clears.retain(|waiting| *waiting != message);
+                    guest.clears.is_empty() && guest.forgets != Forgets::Nothing
+                })
+            });
+            if is_all {
+                forgotten(self.id);
+            }
+        }
+    }
+}
+
+wrap_task! {
+    struct Forgotten {
+        id: u32,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            forgotten(self.id);
+        }
+    }
+}
+
 wrap_task! {
     struct Order {
+        id: u32,
         words: String,
     }
 
     impl Task {
         fn execute(&self) {
-            if let Some(style) = self.words.strip_prefix("wear ") {
-                WORN.set(style.into());
-            }
-            let Some(browser) = BROWSER.with_borrow(Clone::clone) else {
-                return if self.words == "quit" { quit_message_loop() };
+            let (what, more) = self.words.split_once(' ').unwrap_or((&self.words, ""));
+            let known = GUESTS.with_borrow_mut(|guests| {
+                let guest = guests.get_mut(&self.id)?;
+                match what {
+                    "wear" => guest.worn = more.into(),
+                    "forget" => guest.forgets = Forgets::Last,
+                    _ => {}
+                }
+                Some(guest.browser.clone())
+            });
+            let Some(browser) = known else { return };
+            let Some(browser) = browser else {
+                // The page isn't there yet. When it comes, nobody is waiting for it.
+                return if what == "quit" { gone(self.id) };
             };
             let Some(host) = browser.host() else { return };
-            match self.words.split_once(' ').unwrap_or((&self.words, "")) {
+            match (what, more) {
                 ("quit", _) => host.close_browser(1),
                 ("reload", _) => browser.reload(),
                 ("focus", _) => host.set_focus(1),
-                ("wear", _) => browser.main_frame().iter().for_each(wear),
+                ("wear", style) => browser.main_frame().iter().for_each(|frame| wear(frame, style)),
                 ("press", key @ ("M" | "D")) => key.chars().for_each(|key| press(&host, key)),
                 ("tidy", _) => rest::clean(&host),
+                ("rest", _) => give_back(&browser),
+                ("forget", _) => browser.main_frame().iter().for_each(|frame| frame.load_url(Some(&string(BLANK)))),
                 ("click", id) if id.parse::<u32>().is_ok() => {
                     if let Some(frame) = browser.main_frame() {
                         frame.execute_java_script(Some(&string(format!("window.kcord?.click({id})"))), None, 0);
@@ -239,71 +582,10 @@ wrap_task! {
     }
 }
 
-wrap_app! {
-    struct Web {
-        parent: isize,
-    }
-
-    impl App {
-        fn on_before_command_line_processing(&self, _process: Option<&CefString>, line: Option<&mut CommandLine>) {
-            let Some(line) = line else { return };
-            #[cfg(not(feature = "rehearse"))]
-            crate::disarm(line);
-            tidy(line);
-            for (name, more) in [("enable-features", WITH), ("disable-features", WITHOUT)] {
-                let all = format!("{},{more}", plain(&line.switch_value(Some(&string(name)))));
-                line.append_switch_with_value(Some(&string(name)), Some(&string(all)));
-            }
-            // Calls ring without a click before.
-            line.append_switch_with_value(Some(&string("autoplay-policy")), Some(&string("no-user-gesture-required")));
-            line.append_switch_with_value(Some(&string("disk-cache-size")), Some(&string(DISK)));
-            // Switches to try out, as `name=value;;name=value`. Features are added to those above.
-            #[cfg(feature = "rehearse")]
-            for (name, value) in std::env::var("KCORD_TRY").unwrap_or_default().split(";;").filter_map(|one| one.split_once('=')) {
-                let had = if name.ends_with("-features") { plain(&line.switch_value(Some(&string(name)))) + "," } else { String::new() };
-                line.append_switch_with_value(Some(&string(name)), Some(&string(had + value)));
-            }
-            #[cfg(feature = "rehearse")]
-            if let Ok(port) = std::env::var("KCORD_BUG") {
-                line.append_switch_with_value(Some(&string("remote-debugging-port")), Some(&string(port)));
-                // Nobody's real microphone takes part in a rehearsal, unless it is about just that.
-                if std::env::var_os("KCORD_REAL_MIC").is_none() {
-                    line.append_switch(Some(&string("use-fake-device-for-media-stream")));
-                }
-            }
-        }
-
-        fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
-            home::register(registrar);
-        }
-
-        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
-            Some(Start::new(self.parent))
-        }
-    }
-}
-
-wrap_browser_process_handler! {
-    struct Start {
-        parent: isize,
-    }
-
-    impl BrowserProcessHandler {
-        fn on_context_initialized(&self) {
-            look::follow();
-            permit();
-            // It is written down, and the last time may have ended with it on.
-            calm(false);
-            // Kcord gives it its place. Until then it is too small to be seen.
-            let info = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() }.set_as_child(sys::HWND(self.parent as *mut _), &Rect { x: 0, y: 0, width: 1, height: 1 });
-            let rules = BrowserSettings { chrome_status_bubble: State::DISABLED, ..Default::default() };
-            browser_host_create_browser(Some(&info), Some(&mut Visitor::new()), Some(&string(format!("{}app", discord()))), Some(&rules), None, None);
-        }
-    }
-}
-
 wrap_client! {
-    struct Visitor;
+    struct Visitor {
+        line: Arc<Line>,
+    }
 
     impl Client {
         fn command_handler(&self) -> Option<CommandHandler> {
@@ -315,23 +597,27 @@ wrap_client! {
         }
 
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(Words::new())
+            Some(Words::new(self.line.clone()))
         }
 
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(Downloads::new())
+            Some(Downloads::new(self.line.clone()))
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(Leaves::new())
         }
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
-            Some(Keys::new())
+            Some(Keys::new(self.line.clone()))
         }
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(Life::new())
+            Some(Life::new(self.line.clone()))
         }
 
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(Load::new())
+            Some(Load::new(self.line.clone()))
         }
 
         fn permission_handler(&self) -> Option<PermissionHandler> {
@@ -339,7 +625,7 @@ wrap_client! {
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(Asks::new())
+            Some(Asks::new(self.line.clone()))
         }
     }
 }
@@ -370,38 +656,43 @@ wrap_context_menu_handler! {
 }
 
 wrap_display_handler! {
-    struct Words;
+    struct Words {
+        line: Arc<Line>,
+    }
 
     impl DisplayHandler {
         fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, address: Option<&CefString>) {
             if let (true, Some(address)) = (frame.is_some_and(|frame| frame.is_main() == 1), address.map(CefString::to_string)) {
                 let page = address.strip_prefix(&discord()).unwrap_or_default();
-                tell(if page.starts_with("channels") || page.starts_with("app") { "inside" } else { "outside" });
+                self.line.tell(if page.starts_with("channels") || page.starts_with("app") { "inside" } else { "outside" });
             }
         }
 
         fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, is_full: i32) {
-            tell(&format!("full {is_full}"));
+            self.line.tell(&format!("full {is_full}"));
         }
 
         fn on_console_message(&self, _browser: Option<&mut Browser>, _level: LogSeverity, message: Option<&CefString>, _source: Option<&CefString>, _line: i32) -> i32 {
             match message.map(CefString::to_string).as_deref().and_then(heard) {
                 Some("calm 1") => calm(true),
                 Some("calm 0") => calm(false),
-                Some(words) => tell(&words.replace(['\n', '\r'], " ")),
+                Some(words) => self.line.tell(&words.replace(['\n', '\r'], " ")),
                 None => {}
             }
             1
         }
 
         fn on_media_access_change(&self, _browser: Option<&mut Browser>, _sees: i32, hears: i32) {
-            tell(&format!("call {hears}"));
+            CALLS.store(hears == 1, Relaxed);
+            self.line.tell(&format!("call {hears}"));
         }
     }
 }
 
 wrap_download_handler! {
-    struct Downloads;
+    struct Downloads {
+        line: Arc<Line>,
+    }
 
     impl DownloadHandler {
         fn can_download(&self, _browser: Option<&mut Browser>, _address: Option<&CefString>, _how: Option<&CefString>) -> i32 {
@@ -418,21 +709,37 @@ wrap_download_handler! {
 
         fn on_download_updated(&self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, _callback: Option<&mut DownloadItemCallback>) {
             if let Some(item) = item.filter(|item| item.is_complete() == 1) {
-                tell(&format!("saved {}", plain(&item.full_path())));
+                self.line.tell(&format!("saved {}", plain(&item.full_path())));
             }
         }
     }
 }
 
+wrap_jsdialog_handler! {
+    struct Leaves;
+
+    impl JsdialogHandler {
+        /// Kcord loads the page again when somebody asked it to. The page's own question would only stand in the way.
+        fn on_before_unload_dialog(&self, _browser: Option<&mut Browser>, _text: Option<&CefString>, _is_reload: i32, callback: Option<&mut JsdialogCallback>) -> i32 {
+            if let Some(callback) = callback {
+                callback.cont(1, None);
+            }
+            1
+        }
+    }
+}
+
 wrap_keyboard_handler! {
-    struct Keys;
+    struct Keys {
+        line: Arc<Line>,
+    }
 
     impl KeyboardHandler {
         fn on_pre_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, _own: Option<&mut sys::MSG>, _is_shortcut: Option<&mut i32>) -> i32 {
             const ALT: u32 = 1 << 3;
             let closes = event.is_some_and(|event| event.windows_key_code == VK_F4.0 as i32 && event.modifiers & ALT != 0 && event.type_ == KeyEventType::RAWKEYDOWN);
             if closes {
-                tell("close");
+                self.line.tell("close");
             }
             closes as i32
         }
@@ -440,7 +747,9 @@ wrap_keyboard_handler! {
 }
 
 wrap_life_span_handler! {
-    struct Life;
+    struct Life {
+        line: Arc<Line>,
+    }
 
     impl LifeSpanHandler {
         fn on_before_popup(
@@ -461,51 +770,64 @@ wrap_life_span_handler! {
         ) -> i32 {
             let address = address.map(CefString::to_string).unwrap_or_default();
             // The page fills such an empty window itself, for a call beside the main one.
-            if address.is_empty() || address == "about:blank" {
+            if address.is_empty() || address == BLANK {
                 return 0;
             }
-            lead_out(&address);
+            self.line.lead_out(&address);
             1
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            if let Some(browser) = browser.filter(|browser| browser.is_popup() == 0) {
-                if let Some(host) = browser.host() {
-                    tell(&format!("window {}", host.window_handle().0 as isize));
-                }
-                BROWSER.set(Some(browser.clone()));
+            let Some(browser) = browser.filter(|browser| browser.is_popup() == 0) else { return };
+            let Some(host) = browser.host() else { return };
+            let is_awaited = GUESTS.with_borrow_mut(|guests| guests.get_mut(&self.line.id).map(|guest| guest.browser = Some(browser.clone())).is_some());
+            if !is_awaited {
+                return host.close_browser(1);
             }
+            let window = host.window_handle().0 as isize;
+            VIEW.store(window, Relaxed);
+            self.line.tell(&format!("window {window}"));
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             if browser.is_none_or(|browser| browser.is_popup() == 0) {
-                BROWSER.set(None);
-                quit_message_loop();
+                gone(self.line.id);
             }
         }
     }
 }
 
 wrap_load_handler! {
-    struct Load;
+    struct Load {
+        line: Arc<Line>,
+    }
 
     impl LoadHandler {
-        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _how: TransitionType) {
-            if let Some(frame) = frame.filter(|frame| frame.is_main() == 1 && is_home(&plain(&frame.url()))) {
-                frame.execute_java_script(Some(&string(SCRIPT.replace("MARK", mark()))), None, 0);
-                wear(frame);
-            }
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _how: TransitionType) {
+            let Some(frame) = frame.filter(|frame| frame.is_main() == 1 && is_home(&plain(&frame.url()))) else { return };
+            frame.execute_java_script(Some(&string(SCRIPT.replace("MARK", mark()).replace("UNTOUCHED", &UNTOUCHED.to_string()))), None, 0);
+            let worn = GUESTS.with_borrow(|guests| guests.get(&self.line.id).map(|guest| guest.worn.clone())).unwrap_or_default();
+            wear(frame, &worn);
+            browser.and_then(|browser| browser.host()).iter().for_each(let_sound);
         }
 
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _status: i32) {
-            if frame.is_some_and(|frame| frame.is_main() == 1) && browser.is_some_and(|browser| browser.is_popup() == 0) {
-                tell("there");
+            let (Some(browser), Some(frame)) = (browser, frame.filter(|frame| frame.is_main() == 1)) else { return };
+            let Some(host) = browser.host() else { return };
+            if browser.is_popup() == 1 {
+                return let_sound(&host);
             }
+            let forgets = GUESTS.with_borrow(|guests| guests.get(&self.line.id).is_some_and(|guest| guest.forgets != Forgets::Nothing));
+            if forgets && plain(&frame.url()) == BLANK {
+                return forget(self.line.id, &host);
+            }
+            let_sound(&host);
+            self.line.tell("there");
         }
 
         fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, code: Errorcode, _text: Option<&CefString>, _address: Option<&CefString>) {
             if frame.is_some_and(|frame| frame.is_main() == 1) && code != Errorcode::ABORTED {
-                tell("away");
+                self.line.tell("away");
             }
         }
     }
@@ -513,11 +835,10 @@ wrap_load_handler! {
 
 /// Lets Discord's page use the microphone and the camera for good. Asked each time instead, the engine gives it a list
 /// without names and numbers, so it can't open what somebody has picked, and nobody hears them.
-fn permit() {
-    let Some(context) = request_context_get_global_context() else { return };
+fn permit(kept: &RequestContext) {
     let page = string(discord());
     for device in [ContentSettingTypes::MEDIASTREAM_MIC, ContentSettingTypes::MEDIASTREAM_CAMERA] {
-        context.set_content_setting(Some(&page), Some(&page), device, ContentSettingValues::ALLOW);
+        kept.set_content_setting(Some(&page), Some(&page), device, ContentSettingValues::ALLOW);
     }
 }
 
@@ -551,17 +872,20 @@ wrap_permission_handler! {
 }
 
 wrap_request_handler! {
-    struct Asks;
+    struct Asks {
+        line: Arc<Line>,
+    }
 
     impl RequestHandler {
-        /// Only Discord's own pages may stand here.
+        /// Only Discord's own pages may stand here, and an empty one while a sign-in is being forgotten.
         fn on_before_browse(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _by_hand: i32, _is_redirect: i32) -> i32 {
             let address = request.map(|request| plain(&request.url())).unwrap_or_default();
-            let is_ours = frame.is_none_or(|frame| frame.is_main() == 0) || browser.is_some_and(|browser| browser.is_popup() == 1 && address == "about:blank");
-            if is_ours || is_home(&address) {
+            let is_ours = frame.is_none_or(|frame| frame.is_main() == 0) || browser.is_some_and(|browser| browser.is_popup() == 1 && address == BLANK);
+            let forgets = || address == BLANK && GUESTS.with_borrow(|guests| guests.get(&self.line.id).is_some_and(|guest| guest.forgets != Forgets::Nothing));
+            if is_ours || is_home(&address) || forgets() {
                 return 0;
             }
-            lead_out(&address);
+            self.line.lead_out(&address);
             1
         }
 
@@ -614,7 +938,16 @@ mod tests {
     fn only_the_script_is_heard() {
         assert_eq!(heard(&format!("{}colour 5", mark())), Some("colour 5"));
         assert!(heard("colour 5").is_none() && heard(&format!("{}close", mark())).is_none() && heard(&format!("{}key abc", mark())).is_none());
-        assert!(mark().len() == 32 && SCRIPT.matches("MARK").count() == 1);
+        assert!(mark().len() == 32 && SCRIPT.matches("MARK").count() == 1 && SCRIPT.matches("UNTOUCHED").count() == 1);
+    }
+
+    #[test]
+    fn only_a_window_with_a_plain_line_is_asked_for() {
+        let of = |words: &[&str]| asked(&words.iter().map(|word| word.to_string()).collect::<Vec<_>>()).map(|asked| (asked.parent, asked.line));
+        assert_eq!(of(&["--no-first-run", "--discord=4242", "--line=kcord-12-ab3"]), Some((4242, "kcord-12-ab3".into())));
+        for other in [&["--discord=4242"][..], &["--discord=x", "--line=a"], &["--discord=1", "--line="], &["--discord=1", r"--line=..\other"], &["https://discord.com/"]] {
+            assert!(of(other).is_none(), "{other:?}");
+        }
     }
 
     #[test]

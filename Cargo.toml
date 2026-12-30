@@ -8,7 +8,7 @@ default-members = ["kit", "kshell", "ktask", "ksettings", "kfiles", "knote", "kt
 
 # One number for everything. An installed suite takes a release for new if this is higher than its own.
 [workspace.package]
-version = "1.4.1"
+version = "1.5.0"
 
 [workspace.dependencies]
 kit = { path = "kit" }
