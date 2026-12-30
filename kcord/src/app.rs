@@ -1,8 +1,9 @@
 //! Discord's own app in the window, for accounts that Discord doesn't let in anywhere else. Kcord adds the window's
-//! upper edge, notifications, and rest while nobody looks.
+//! upper edge, its colours, notifications, and rest while nobody looks.
 
 use crate::brush::{Brush, Hot};
 use crate::cover::waves;
+use crate::dress;
 use crate::native;
 use crate::page::{self, Page, Said, What};
 use crate::post::Post;
@@ -46,6 +47,9 @@ pub struct App {
     is_inside: bool,
     is_calling: bool,
     is_away: bool,
+    is_light: bool,
+    /// The colours that the page was told last.
+    worn: String,
     latest: Option<(u32, Instant)>,
     /// How the window was before something took the whole screen.
     before: Option<WINDOWPLACEMENT>,
@@ -54,7 +58,7 @@ pub struct App {
 impl App {
     pub fn open(win: Win, post: Post) -> Self {
         let is_away = !win.visible();
-        let mut app = Self { page: None, state: State::Coming, back: native::app_colour().map_or_else(theme::page, rgb), is_inside: false, is_calling: false, is_away, latest: None, before: None };
+        let mut app = Self { page: None, state: State::Coming, back: native::app_colour().map_or_else(theme::page, rgb), is_inside: false, is_calling: false, is_away, is_light: false, worn: String::new(), latest: None, before: None };
         app.load(win, post);
         app
     }
@@ -66,6 +70,26 @@ impl App {
         let page = Page::open(win, self.area(win), post, What::Whole);
         page.away(self.is_away);
         self.page = Some(page);
+        self.worn.clear();
+        self.wear();
+    }
+
+    /// Tells the page its colours if they are others than before: another look, or light, dark or a highlight of the suite.
+    pub fn wear(&mut self) {
+        let style = dress::style(native::app_look());
+        if style != self.worn {
+            self.order(&format!("wear {style}"));
+            self.worn = style;
+        }
+    }
+
+    /// A key that was pressed while another program was in front.
+    pub fn key(&mut self, id: usize) {
+        match id {
+            native::MUTE => self.order("press M"),
+            native::DEAFEN => self.order("press D"),
+            _ => {}
+        }
     }
 
     /// The part of the window that is the page's, in real pixels.
@@ -105,6 +129,11 @@ impl App {
         self.is_calling
     }
 
+    /// Takes the keys for muting and deafening from every program, but only as long as they are of use.
+    pub fn hear_keys(&self, win: Win) {
+        native::hear_keys(win, self.is_calling && native::hears_keys());
+    }
+
     pub fn is_coming(&self) -> bool {
         self.state == State::Coming
     }
@@ -142,6 +171,7 @@ impl App {
         match said {
             Said::Inside(is_inside) => self.is_inside = is_inside,
             Said::Call(is_calling) => self.is_calling = is_calling,
+            Said::Light(is_light) => self.is_light = is_light,
             Said::Colour(colour) => {
                 self.back = rgb(colour);
                 native::set_app_colour(colour);
@@ -181,11 +211,21 @@ impl App {
         const NATIVE: u32 = 5;
         const FORGET: u32 = 6;
         const QUIT: u32 = 7;
+        const KEYS: u32 = 8;
+        const LOOKS: u32 = 100;
         let tick = |id, name: &str, on| Item::new(id, name).mark(Mark::Tick, on);
+        let worn = native::app_look();
+        let looks = dress::names().enumerate().map(|(i, name)| Item::new(LOOKS + i as u32, name).mark(Mark::Dot, i == worn).off(self.is_light && i > dress::SUITES));
+        let mut looks: Vec<_> = looks.collect();
+        if self.is_light {
+            looks.extend([Item::line(), Item::new(0, "The others need Discord's dark theme").off(true)]);
+        }
         let items = vec![
+            Item::new(0, "Look").glyph("\u{E790}").with(looks),
             tick(NOTICES, "Notifications", native::may_notify()),
             tick(STAYS, "Stay when the window is closed", native::stays()),
             tick(HIDDEN, "Hide from screen sharing", native::is_hidden()),
+            tick(KEYS, "Mute and deafen from other programs too", native::hears_keys()).keys("Ctrl+Shift+M, D"),
             Item::line(),
             Item::new(AGAIN, "Load again").glyph("\u{E72C}").keys("Ctrl+R"),
             Item::new(NATIVE, "Use Kcord's own view\u{2026}").glyph("\u{E8A7}"),
@@ -199,6 +239,14 @@ impl App {
             HIDDEN => {
                 native::set_hidden(!native::is_hidden());
                 native::hide_from_screens(win);
+            }
+            KEYS => {
+                native::set_hears_keys(!native::hears_keys());
+                self.hear_keys(win);
+            }
+            look if look >= LOOKS => {
+                native::set_app_look((look - LOOKS) as usize);
+                self.wear();
             }
             AGAIN => self.order("reload"),
             NATIVE => return Some(Wish::Native),

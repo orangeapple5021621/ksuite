@@ -11,6 +11,7 @@ use std::sync::Mutex;
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
@@ -241,6 +242,36 @@ pub fn set_uses_app(on: bool) {
     set_number(KEY, "Discord's app", on as u32);
 }
 
+/// The look of Discord's own app, which begins with the suite's.
+pub fn app_look() -> usize {
+    number(USER, KEY, "App look").map_or(crate::dress::SUITES, |look| look as usize)
+}
+
+pub fn set_app_look(look: usize) {
+    set_number(KEY, "App look", look as u32);
+}
+
+/// Whether the keys for muting and deafening also work while another program is in front.
+pub fn hears_keys() -> bool {
+    is_wanted("Keys")
+}
+
+pub fn set_hears_keys(on: bool) {
+    set_number(KEY, "Keys", on as u32);
+}
+
+/// The same keys that Discord has for it. Windows hands them to this window, whoever else is in front.
+pub fn hear_keys(win: Win, on: bool) {
+    for (id, key) in [(MUTE, b'M'), (DEAFEN, b'D')] {
+        let _ = unsafe {
+            match on {
+                true => RegisterHotKey(Some(win.hwnd), id as i32, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, key as u32),
+                false => UnregisterHotKey(Some(win.hwnd), id as i32),
+            }
+        };
+    }
+}
+
 /// Which colour the upper edge of Discord's app had last, so that the window opens with it.
 pub fn app_colour() -> Option<u32> {
     number(USER, KEY, "App colour").filter(|colour| *colour <= 0xFF_FFFF)
@@ -258,6 +289,10 @@ pub fn was_refused() -> bool {
 pub fn set_refused(on: bool) {
     set_number(KEY, "Refused", on as u32);
 }
+
+/// What `WM_HOTKEY` brings.
+pub const MUTE: usize = 1;
+pub const DEAFEN: usize = 2;
 
 /// Marks the window during calls, so that no update comes in between.
 pub fn mark_busy(win: Win, on: bool) {

@@ -186,7 +186,7 @@ impl Chat {
             _ if native::uses_app() => self.open_app(win),
             Some(key) => self.enter(key),
             None if native::was_refused() => self.door = Some(Door::Refused),
-            None => self.ask_in(win),
+            None => self.door = Some(Door::Choice),
         }
     }
 
@@ -209,6 +209,7 @@ impl Chat {
         if let Some(app) = self.app.take().filter(|_| forgets) {
             app.forget();
         }
+        native::hear_keys(win, false);
         native::set_uses_app(false);
         self.codes = 0;
         if native::was_refused() { self.door = Some(Door::Refused) } else { self.ask_in(win) }
@@ -1720,6 +1721,7 @@ impl kit::View for Chat {
                 let is_busy = self.phone.is_calling() || self.app.as_ref().is_some_and(App::is_calling);
                 if is_busy != std::mem::replace(&mut self.is_busy, is_busy) {
                     native::mark_busy(win, is_busy);
+                    self.app.iter().for_each(|app| app.hear_keys(win));
                 }
                 if !is_seen {
                     return;
@@ -1729,6 +1731,7 @@ impl kit::View for Chat {
                 }
             }
             Event::User(START, ..) => self.begin(win),
+            Event::User(WM_HOTKEY, id, _) => return self.app.iter_mut().for_each(|app| app.key(id)),
             Event::User(END, ..) => return self.close(),
             Event::User(WM_COPYDATA, _, l) => match kit::window::handed(l) {
                 Some(files) => self.wake(win, &files),
@@ -1835,6 +1838,8 @@ impl kit::View for Chat {
                 if let Some(app) = self.app.as_mut().filter(|_| on) {
                     app.away(false);
                     app.forget_latest();
+                    kit::settings::Settings::load();
+                    app.wear();
                     app.focus();
                 }
                 if on {
@@ -1953,6 +1958,7 @@ pub fn shot(layout: &str, w: &str, h: &str, out: &str) {
     chat.open(if layout == "chat" { crate::demo::CHAT } else { crate::demo::TALK });
     match layout {
         "refused" => chat.door = Some(Door::Refused),
+        "choice" => chat.door = Some(Door::Choice),
         "door" => chat.door = Some(Door::Code("https://discord.com/ra/a-code-that-leads-nowhere-1234567890abc".into())),
         "find" => chat.over.show(Cover::Find { input: Input::new("", 0), chosen: 0 }),
         "emoji" => chat.over.show(Cover::Emoji { whose: For::Text, x: 1000.0, y: 600.0, own: Vec::new() }),

@@ -11,6 +11,7 @@ mod cover;
 mod crowd;
 mod demo;
 mod door;
+mod dress;
 mod friends;
 mod home;
 mod key;

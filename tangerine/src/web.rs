@@ -1,5 +1,5 @@
 //! Discord's own app inside the window of Kcord, for accounts that Discord only lets in there. Nothing about it is
-//! disguised: it is Discord's page in a browser. The browser keeps the sign-in in a folder of its own, tells Kcord
+//! disguised: it is Discord's page in a browser, in the colours that Kcord wants. The browser keeps the sign-in in a folder of its own, tells Kcord
 //! about messages and calls, and doesn't let out the page's reports about people.
 
 use crate::door::{asked, discord, tell};
@@ -20,8 +20,8 @@ pub const ASKED: &str = "--discord=";
 /// Reload, larger, as it was and smaller are the only commands of a browser that make sense here.
 const COMMANDS: [i32; 5] = [33002, 33007, 38001, 38002, 38003];
 /// What the script in the page may say. Everything else Kcord hears from the browser itself.
-const WORDS: [&str; 3] = ["shown", "colour", "notice"];
-/// Hands notifications to Kcord, tells the colour of the page's upper edge, and when there is something to see.
+const WORDS: [&str; 4] = ["shown", "colour", "light", "notice"];
+/// Hands notifications to Kcord, puts its colours on, tells the colour of the page's upper edge, and when there is something to see.
 const SCRIPT: &str = r"(() => {
     if (window.kcord) return;
     const say = console.debug.bind(console), tell = words => say('MARK' + words);
@@ -52,11 +52,21 @@ const SCRIPT: &str = r"(() => {
     };
     Object.defineProperty(Notice, 'name', { value: 'Notification' });
     window.Notification = Notice;
-    window.kcord = { click: id => open.has(id) && happen(open.get(id), 'click') };
+    const worn = new CSSStyleSheet();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, worn];
+    window.kcord = {
+        click: id => open.has(id) && happen(open.get(id), 'click'),
+        wear: style => {
+            worn.replaceSync(style);
+            setTimeout(look, 50);
+        },
+    };
 
     const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
-    let known;
+    let known, wasLight;
     const look = () => {
+        const isLight = document.documentElement.classList.contains('theme-light');
+        if (isLight !== wasLight) tell('light ' + +(wasLight = isLight));
         for (let part = document.elementFromPoint(innerWidth / 2, 2); part; part = part.parentElement) {
             pen.clearRect(0, 0, 1, 1);
             pen.fillStyle = getComputedStyle(part).backgroundColor;
@@ -83,6 +93,8 @@ const SCRIPT: &str = r"(() => {
 thread_local! {
     /// Only the main thread deals with it.
     static BROWSER: RefCell<Option<Browser>> = const { RefCell::new(None) };
+    /// The colours that Kcord wants, for every page that is loaded.
+    static WORN: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 /// What the script says begins with this. It is another one every time, so that pages inside the page, which
@@ -150,6 +162,28 @@ fn lead_out(address: &str) {
     }
 }
 
+/// Puts Kcord's colours on. Whatever could end the text in the script isn't let in.
+fn wear(frame: &Frame) {
+    let style = WORN.with_borrow(Clone::clone);
+    if style.chars().all(|c| c.is_ascii_alphanumeric() || " -:;{}(),.%*/".contains(c)) {
+        frame.execute_java_script(Some(&string(format!("window.kcord?.wear('{style}')"))), None, 0);
+    }
+}
+
+/// Presses a key together with Ctrl and Shift, as if somebody had done it in the page.
+fn press(host: &BrowserHost, key: char) {
+    const CTRL_AND_SHIFT: i32 = 2 | 8;
+    for how in ["rawKeyDown", "keyUp"] {
+        let Some(mut about) = dictionary_value_create() else { return };
+        for (name, value) in [("type", how.to_string()), ("key", key.to_string()), ("code", format!("Key{key}"))] {
+            about.set_string(Some(&string(name)), Some(&string(value)));
+        }
+        about.set_int(Some(&string("modifiers")), CTRL_AND_SHIFT);
+        about.set_int(Some(&string("windowsVirtualKeyCode")), key as i32);
+        host.execute_dev_tools_method(0, Some(&string("Input.dispatchKeyEvent")), Some(&mut about));
+    }
+}
+
 wrap_task! {
     struct Order {
         words: String,
@@ -157,6 +191,9 @@ wrap_task! {
 
     impl Task {
         fn execute(&self) {
+            if let Some(style) = self.words.strip_prefix("wear ") {
+                WORN.set(style.into());
+            }
             let Some(browser) = BROWSER.with_borrow(Clone::clone) else {
                 return if self.words == "quit" { quit_message_loop() };
             };
@@ -165,6 +202,8 @@ wrap_task! {
                 ("quit", _) => host.close_browser(1),
                 ("reload", _) => browser.reload(),
                 ("focus", _) => host.set_focus(1),
+                ("wear", _) => browser.main_frame().iter().for_each(wear),
+                ("press", key @ ("M" | "D")) => key.chars().for_each(|key| press(&host, key)),
                 ("click", id) if id.parse::<u32>().is_ok() => {
                     if let Some(frame) = browser.main_frame() {
                         frame.execute_java_script(Some(&string(format!("window.kcord?.click({id})"))), None, 0);
@@ -413,6 +452,7 @@ wrap_load_handler! {
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _how: TransitionType) {
             if let Some(frame) = frame.filter(|frame| frame.is_main() == 1 && is_home(&plain(&frame.url()))) {
                 frame.execute_java_script(Some(&string(SCRIPT.replace("MARK", mark()))), None, 0);
+                wear(frame);
             }
         }
 

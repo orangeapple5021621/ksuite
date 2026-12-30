@@ -182,12 +182,15 @@ without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen
 
 **Kcord is not Discord's app, and Discord neither made nor allows it.** Discord's terms forbid other apps. It can sign an account out or
 close it for using one, so use Kcord at your own risk, and best with a second account. Kcord says so too before it is used for the first time.
-In our first real try, Discord ended the session after nine seconds and took the key back.
+Both times we really signed in to its own view, Discord ended the session within ten seconds and took the key back. So the first page asks
+how Discord should be shown, and nothing is sent to Discord before that.
 
 - **Discord's own app in the window** (`app.rs`, `page.rs`, Tangerine's `web.rs`) is the way for an account that matters. It is Discord's
-  page, unchanged, in Tangerine's engine, and it says honestly that it is a browser. Kcord adds notifications, downloads, links that open
-  in your browser, screen sharing, and rest while nobody looks; reports on what people do are not let out. It needs far more memory than
-  Kcord's own view: about 330 MB before anything is loaded and about 700 MB with Discord's page. Films in MP4 don't play in it. Its sign-in
+  page in Tangerine's engine, and it says honestly that it is a browser. Kcord adds notifications, downloads, links that open
+  in your browser, screen sharing, and rest while nobody looks. It also gives the page its own colours (`dress.rs`). Discord's rules don't
+  allow changed apps either, so "Look > Discord's own" in the menu leaves the colours as Discord made them. If you switch it on,
+  Ctrl+Shift+M and Ctrl+Shift+D mute and deafen you during calls while another program is in front. Reports on what people do are not let
+  out. It needs far more memory than Kcord's own view: about 330 MB before anything is loaded and about 700 MB with Discord's page. Films in MP4 don't play in it. Its sign-in
   lies in `%LOCALAPPDATA%\ksuite\discord app`, and "Forget this sign-in" in its menu deletes it. Everything below is about Kcord's own view.
 - It says who it is (`Kcord/1.0`) and does nothing a person wouldn't do by hand. If Discord wants to see that somebody is
   human, that person answers on Discord's own page.

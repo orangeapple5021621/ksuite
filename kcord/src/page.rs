@@ -38,6 +38,8 @@ pub enum Said {
     /// The colour of the page's upper edge.
     Colour(u32),
     Notice { id: u32, title: String, text: String },
+    /// Whether Discord is set to light.
+    Light(bool),
     Saved(PathBuf),
     /// Whether the microphone is in use.
     Call(bool),
@@ -129,6 +131,7 @@ fn said(word: &str, rest: &str) -> Option<Said> {
             Said::Notice { id, title, text }
         }
         "saved" => Said::Saved(rest.into()),
+        "light" => Said::Light(rest == "1"),
         "close" => Said::Close,
         _ => return None,
     })

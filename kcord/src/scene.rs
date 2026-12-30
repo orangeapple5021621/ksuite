@@ -30,6 +30,12 @@ const fn own(sheet: u32, side: u32, raised: u32, muted: u32, faint: u32, accent:
     Some(Look { is_dark: true, colours: Some(Colours { sheet: rgb(sheet), side: rgb(side), raised: rgb(raised), muted: rgb(muted), faint: rgb(faint), accent: rgb(accent) }) })
 }
 
+impl Theme {
+    pub fn colours(&self) -> Option<&Colours> {
+        self.look.as_ref()?.colours.as_ref()
+    }
+}
+
 /// The looks came with Akeno, and so did their colours.
 pub static THEMES: [Theme; 8] = [
     Theme { name: "K Suite", look: None, ground: None, air: Air::Still },
@@ -46,7 +52,7 @@ pub static THEMES: [Theme; 8] = [
 pub fn samples(chosen: usize) -> Vec<(&'static str, [Color; 3], bool)> {
     let sample = |(i, theme): (usize, &Theme)| {
         let is_dark = theme.look.as_ref().map_or_else(kit::theme::is_dark, |look| look.is_dark);
-        let own = theme.look.as_ref().and_then(|look| look.colours.as_ref());
+        let own = theme.colours();
         let ground = own.map_or(if is_dark { rgb(0x000000) } else { theme::WHITE }, |own| own.sheet);
         (theme.name, [ground, if is_dark { rgb(0xF5F5F7) } else { rgb(0x1D1D1F) }, own.map_or_else(kit::settings::accent, |own| own.accent)], i == chosen)
     };
@@ -181,25 +187,12 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// How well two colours can be told apart, from 1 to 21.
-    fn contrast(a: Color, b: Color) -> f32 {
-        let light = |color: Color| {
-            let part = |x: u8| {
-                let x = x as f32 / 255.0;
-                if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
-            };
-            let [r, g, b] = [16, 8, 0].map(|shift| part((color.premultiply(1.0) >> shift) as u8));
-            0.2126 * r + 0.7152 * g + 0.0722 * b
-        };
-        let (a, b) = (light(a), light(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
+    use crate::dress::contrast;
 
     #[test]
     fn every_look_can_be_read() {
         for theme in THEMES.iter() {
-            let (Some(own), Some(ground)) = (theme.look.as_ref().and_then(|look| look.colours.as_ref()), theme.ground) else { continue };
+            let (Some(own), Some(ground)) = (theme.colours(), theme.ground) else { continue };
             for ground in ground.into_iter().chain([own.sheet, own.side, own.raised]) {
                 assert!(contrast(rgb(0xF5F5F7), ground) > 7.0, "{}: ink", theme.name);
                 assert!(contrast(own.muted, ground) > 4.5, "{}: muted, {}", theme.name, contrast(own.muted, ground));

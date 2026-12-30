@@ -37,6 +37,8 @@ pub const NAMES: [&str; 56] = [
 pub enum Door {
     #[default]
     Waiting,
+    /// Nobody has said yet how Discord is to be shown.
+    Choice,
     Code(String),
     Seen(String),
     Old,
@@ -227,13 +229,20 @@ pub fn door(b: &mut Brush, door: &Door, w: f32, h: f32) {
         Door::Seen(name) => (format!("Hello {name}"), "Now confirm on your phone."),
         Door::Entering => ("Signing in".into(), "Getting your conversations."),
         Door::Failed(_) => ("That didn't work".into(), ""),
+        Door::Choice => ("Discord in Kcord".into(), "How should it be shown? You can change that later."),
         Door::Refused => ("Discord ended the session".into(), "It took back the key that Kcord had, most likely because Kcord isn't its own app."),
         _ => ("Sign in with your phone".into(), "Open Discord on your phone, tap your picture, then Scan QR Code."),
     };
     b.middle(&title, Style::ui(24.0, 700), (x, y), theme::ink());
     b.middle(if let Door::Failed(why) = door { why } else { line }, Style::ui(13.5, 400), (x, y + 30.0), theme::muted());
-    if let Door::Refused = door {
-        return refused(b, x, y + 30.0);
+    match door {
+        Door::Choice => return ways(b, x, y + 30.0, "Discord ended every sign-in we tried in it. Only for an account that you can do without."),
+        Door::Refused => {
+            let warning = "That doesn't mean your password is wrong. Signing in here again and again can cost you the account.";
+            b.middle(warning, Style::ui(13.5, 400), (x, y + 50.0), theme::muted());
+            return ways(b, x, y + 50.0, "Only with an account that you can do without.");
+        }
+        _ => {}
     }
     let card = Rect::around(x, y + 170.0, 224.0, 224.0);
     b.c.shadow(card, 22.0, 24.0, theme::shadow(26));
@@ -264,14 +273,13 @@ pub fn door(b: &mut Brush, door: &Door, w: f32, h: f32) {
     b.middle("Use Discord's own app for an account that matters to you.", style, (x, card.bottom() + 107.0), theme::muted());
 }
 
-/// Two ways to go on after Discord didn't want this program.
-fn refused(b: &mut Brush, x: f32, y: f32) {
-    let style = Style::ui(13.5, 400);
-    b.middle("That doesn't mean your password is wrong. Signing in here again and again can cost you the account.", style, (x, y + 20.0), theme::muted());
-    choice(b, Rect::around(x, y + 86.0, 264.0, 44.0), "Use Discord's own app here", true, Hot::App);
-    b.middle("The same window, and you stay signed in. It needs more memory.", Style::ui(12.5, 400), (x, y + 124.0), theme::muted());
-    choice(b, Rect::around(x, y + 178.0, 264.0, 40.0), "Try Kcord's own view again", false, Hot::Door);
-    b.middle("Only with an account that you can do without.", Style::ui(12.5, 400), (x, y + 214.0), theme::muted());
+/// The two ways to have Discord in this window, the one that Discord allows first.
+fn ways(b: &mut Brush, x: f32, y: f32, warning: &str) {
+    let style = Style::ui(12.5, 400);
+    choice(b, Rect::around(x, y + 66.0, 264.0, 44.0), "Use Discord's own app here", true, Hot::App);
+    b.middle("Servers, calls and streams, in Kcord's window and look. It needs more memory.", style, (x, y + 104.0), theme::muted());
+    choice(b, Rect::around(x, y + 158.0, 264.0, 40.0), "Use Kcord's own view", false, Hot::Door);
+    b.middle(warning, style, (x, y + 194.0), theme::muted());
 }
 
 fn choice(b: &mut Brush, area: Rect, words: &str, is_first: bool, hot: Hot) {
