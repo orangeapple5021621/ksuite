@@ -11,7 +11,7 @@ use windows::core::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Variant::VARIANT;
 
-const STORAGE: &str = r"root\Microsoft\Windows\Storage";
+pub const STORAGE: &str = r"root\Microsoft\Windows\Storage";
 const GIGA: f64 = (1u64 << 30) as f64;
 /// Less than this between two parts is only there for alignment.
 const WORTH_USING: u64 = 1 << 30;
@@ -162,7 +162,7 @@ pub fn set_disk(number: &str, what: &str) -> Result<()> {
 }
 
 /// Makes a drive out of the free space of a disk.
-fn use_rest(storage: &Directory, disk: &Thing) -> Result<()> {
+pub fn use_rest(storage: &Directory, disk: &Thing) -> Result<()> {
     let letters = || -> Result<Vec<char>> { Ok(storage.find("SELECT DriveLetter FROM MSFT_Partition")?.iter().filter_map(|part| part.letter("DriveLetter")).collect()) };
     let before = letters()?;
     storage.have(disk, "CreatePartition", &[("UseMaximumSize", VARIANT::from(true)), ("AssignDriveLetter", VARIANT::from(true))])?;

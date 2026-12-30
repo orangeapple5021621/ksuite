@@ -3,7 +3,8 @@
 use windows::core::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
-use windows::Win32::System::Variant::{VariantGetElementCount, VariantGetStringElem, VARIANT};
+use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayPutElement};
+use windows::Win32::System::Variant::*;
 use windows::Win32::System::Wmi::*;
 
 const PATIENCE: i32 = 15_000;
@@ -62,12 +63,16 @@ impl Directory {
             self.0.ExecMethod(&BSTR::from(thing.text("__PATH")), &does, WBEM_GENERIC_FLAG_TYPE(0), None, form.as_ref(), Some(&mut answer), None)?;
             let answer = Thing(answer.ok_or_else(Error::empty)?);
             match answer.number("ReturnValue") {
-                0 => Ok(answer),
+                DONE | STARTED => Ok(answer),
                 _ => Err(Error::empty()),
             }
         }
     }
 }
+
+/// What Windows answers when something is done, and when it goes on by itself.
+const DONE: u64 = 0;
+const STARTED: u64 = 4096;
 
 impl Thing {
     fn value(&self, name: &str) -> VARIANT {
@@ -103,6 +108,24 @@ impl Thing {
     pub fn letter(&self, name: &str) -> Option<char> {
         char::from_u32(self.number(name) as u32).filter(char::is_ascii_alphabetic)
     }
+}
+
+/// Several things for a method that takes a list of them.
+pub fn several(things: &[&Thing]) -> Result<VARIANT> {
+    let list = unsafe { SafeArrayCreateVector(VT_UNKNOWN, 0, things.len() as u32) };
+    if list.is_null() {
+        return Err(Error::from_thread());
+    }
+    let mut value = VARIANT::default();
+    unsafe {
+        let inside = &mut value.Anonymous.Anonymous;
+        inside.vt = VARENUM(VT_ARRAY.0 | VT_UNKNOWN.0);
+        inside.Anonymous.parray = list;
+        for (i, thing) in things.iter().enumerate() {
+            SafeArrayPutElement(list, &(i as i32), thing.0.as_raw())?;
+        }
+    }
+    Ok(value)
 }
 
 /// Large numbers go there as text, too.

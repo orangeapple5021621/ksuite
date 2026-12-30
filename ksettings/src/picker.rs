@@ -11,6 +11,7 @@ pub const POINTERS: (PCWSTR, PCWSTR) = (w!("Pointers"), w!("*.cur;*.ani"));
 pub const DRIVERS: (PCWSTR, PCWSTR) = (w!("Drivers"), w!("*.inf"));
 pub const SOUNDS: (PCWSTR, PCWSTR) = (w!("Sounds"), w!("*.wav"));
 pub const PROFILES: (PCWSTR, PCWSTR) = (w!("Colour profiles"), w!("*.icc;*.icm"));
+pub const REGISTRY: (PCWSTR, PCWSTR) = (w!("Files for the registry"), w!("*.reg"));
 pub const FONTS: (PCWSTR, PCWSTR) = (w!("Fonts"), w!("*.ttf;*.otf;*.ttc"));
 
 /// The window of the dialog needs a thread of its own kind, so it gets one.

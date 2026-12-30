@@ -1,0 +1,1073 @@
+# Signs
+“ left double quotation mark|quotes left double
+” right double quotation mark|quotes right double
+„ double low-9 quotation mark|quotes german low
+‘ left single quotation mark
+’ right single quotation mark
+‚ single low-9 quotation mark
+« left-pointing double angle quotation mark|guillemet quotes
+» right-pointing double angle quotation mark|guillemet quotes
+‹ single left-pointing angle quotation mark
+› single right-pointing angle quotation mark
+– en dash|dash minus
+— em dash|long dash
+… horizontal ellipsis|dots ellipsis
+· middle dot|dot
+• bullet|dot list
+‰ per mille sign
+° degree sign|degrees temperature
+′ prime
+″ double prime
+© copyright sign|copyright c
+® registered sign|registered r
+™ trade mark sign|tm trademark
+§ section sign|law paragraph
+¶ pilcrow sign|paragraph
+† dagger
+‡ double dagger
+¡ inverted exclamation mark|spanish
+¿ inverted question mark|spanish
+№ numero sign|number
+ª feminine ordinal indicator
+º masculine ordinal indicator
+¦ broken bar
+¬ not sign
+‽ interrobang
+※ reference mark
+℃ degree celsius
+℉ degree fahrenheit
+℮ estimated symbol
+℗ sound recording copyright
+℠ service mark
+Ω greek capital letter omega|ohm resistance
+℧ inverted ohm sign|siemens
+⌘ place of interest sign|command mac
+⌥ option key|option mac alt
+⏎ return symbol|enter return
+⌫ erase to the left|backspace
+␣ open box|space
+# Currency
+€ euro sign|eur
+$ dollar sign
+£ pound sign|gbp
+¥ yen sign|yuan cny jpy
+¢ cent sign|cents
+₹ indian rupee sign|inr
+₽ ruble sign|rub
+₩ won sign|krw
+₪ new sheqel sign|ils
+₫ dong sign
+₱ peso sign
+₺ turkish lira sign
+₴ hryvnia sign
+₦ naira sign
+₿ bitcoin sign|btc
+ƒ latin small letter f with hook
+₡ colon sign
+₣ french franc sign
+₤ lira sign
+₭ kip sign
+₮ tugrik sign
+₲ guarani sign
+₵ cedi sign
+₸ tenge sign
+₼ manat sign
+₾ lari sign
+¤ currency sign
+# Letters
+à latin small letter a with grave
+À latin capital letter a with grave
+á latin small letter a with acute
+Á latin capital letter a with acute
+â latin small letter a with circumflex
+Â latin capital letter a with circumflex
+ã latin small letter a with tilde
+Ã latin capital letter a with tilde
+ä latin small letter a with diaeresis
+Ä latin capital letter a with diaeresis
+å latin small letter a with ring above
+Å latin capital letter a with ring above
+æ latin small letter ae
+Æ latin capital letter ae
+ç latin small letter c with cedilla
+Ç latin capital letter c with cedilla
+è latin small letter e with grave
+È latin capital letter e with grave
+é latin small letter e with acute
+É latin capital letter e with acute
+ê latin small letter e with circumflex
+Ê latin capital letter e with circumflex
+ë latin small letter e with diaeresis
+Ë latin capital letter e with diaeresis
+ì latin small letter i with grave
+Ì latin capital letter i with grave
+í latin small letter i with acute
+Í latin capital letter i with acute
+î latin small letter i with circumflex
+Î latin capital letter i with circumflex
+ï latin small letter i with diaeresis
+Ï latin capital letter i with diaeresis
+ð latin small letter eth
+Ð latin capital letter eth
+ñ latin small letter n with tilde
+Ñ latin capital letter n with tilde
+ò latin small letter o with grave
+Ò latin capital letter o with grave
+ó latin small letter o with acute
+Ó latin capital letter o with acute
+ô latin small letter o with circumflex
+Ô latin capital letter o with circumflex
+õ latin small letter o with tilde
+Õ latin capital letter o with tilde
+ö latin small letter o with diaeresis
+Ö latin capital letter o with diaeresis
+ø latin small letter o with stroke
+Ø latin capital letter o with stroke
+ù latin small letter u with grave
+Ù latin capital letter u with grave
+ú latin small letter u with acute
+Ú latin capital letter u with acute
+û latin small letter u with circumflex
+Û latin capital letter u with circumflex
+ü latin small letter u with diaeresis
+Ü latin capital letter u with diaeresis
+ý latin small letter y with acute
+Ý latin capital letter y with acute
+þ latin small letter thorn
+Þ latin capital letter thorn
+ß latin small letter sharp s|eszett sz german
+ÿ latin small letter y with diaeresis
+Ÿ latin capital letter y with diaeresis
+ā latin small letter a with macron
+Ā latin capital letter a with macron
+ă latin small letter a with breve
+Ă latin capital letter a with breve
+ą latin small letter a with ogonek
+Ą latin capital letter a with ogonek
+ć latin small letter c with acute
+Ć latin capital letter c with acute
+ĉ latin small letter c with circumflex
+Ĉ latin capital letter c with circumflex
+ċ latin small letter c with dot above
+Ċ latin capital letter c with dot above
+č latin small letter c with caron
+Č latin capital letter c with caron
+ď latin small letter d with caron
+Ď latin capital letter d with caron
+đ latin small letter d with stroke
+Đ latin capital letter d with stroke
+ē latin small letter e with macron
+Ē latin capital letter e with macron
+ĕ latin small letter e with breve
+Ĕ latin capital letter e with breve
+ė latin small letter e with dot above
+Ė latin capital letter e with dot above
+ę latin small letter e with ogonek
+Ę latin capital letter e with ogonek
+ě latin small letter e with caron
+Ě latin capital letter e with caron
+ĝ latin small letter g with circumflex
+Ĝ latin capital letter g with circumflex
+ğ latin small letter g with breve
+Ğ latin capital letter g with breve
+ġ latin small letter g with dot above
+Ġ latin capital letter g with dot above
+ģ latin small letter g with cedilla
+Ģ latin capital letter g with cedilla
+ĥ latin small letter h with circumflex
+Ĥ latin capital letter h with circumflex
+ħ latin small letter h with stroke
+Ħ latin capital letter h with stroke
+ĩ latin small letter i with tilde
+Ĩ latin capital letter i with tilde
+ī latin small letter i with macron
+Ī latin capital letter i with macron
+ĭ latin small letter i with breve
+Ĭ latin capital letter i with breve
+į latin small letter i with ogonek
+Į latin capital letter i with ogonek
+İ latin capital letter i with dot above
+ı latin small letter dotless i
+ĳ latin small ligature ij
+Ĳ latin capital ligature ij
+ĵ latin small letter j with circumflex
+Ĵ latin capital letter j with circumflex
+ķ latin small letter k with cedilla
+Ķ latin capital letter k with cedilla
+ĸ latin small letter kra
+ĺ latin small letter l with acute
+Ĺ latin capital letter l with acute
+ļ latin small letter l with cedilla
+Ļ latin capital letter l with cedilla
+ľ latin small letter l with caron
+Ľ latin capital letter l with caron
+ŀ latin small letter l with middle dot
+Ŀ latin capital letter l with middle dot
+ł latin small letter l with stroke
+Ł latin capital letter l with stroke
+ń latin small letter n with acute
+Ń latin capital letter n with acute
+ņ latin small letter n with cedilla
+Ņ latin capital letter n with cedilla
+ň latin small letter n with caron
+Ň latin capital letter n with caron
+ŋ latin small letter eng
+Ŋ latin capital letter eng
+ō latin small letter o with macron
+Ō latin capital letter o with macron
+ŏ latin small letter o with breve
+Ŏ latin capital letter o with breve
+ő latin small letter o with double acute
+Ő latin capital letter o with double acute
+œ latin small ligature oe
+Œ latin capital ligature oe
+ŕ latin small letter r with acute
+Ŕ latin capital letter r with acute
+ŗ latin small letter r with cedilla
+Ŗ latin capital letter r with cedilla
+ř latin small letter r with caron
+Ř latin capital letter r with caron
+ś latin small letter s with acute
+Ś latin capital letter s with acute
+ŝ latin small letter s with circumflex
+Ŝ latin capital letter s with circumflex
+ş latin small letter s with cedilla
+Ş latin capital letter s with cedilla
+š latin small letter s with caron
+Š latin capital letter s with caron
+ţ latin small letter t with cedilla
+Ţ latin capital letter t with cedilla
+ť latin small letter t with caron
+Ť latin capital letter t with caron
+ŧ latin small letter t with stroke
+Ŧ latin capital letter t with stroke
+ũ latin small letter u with tilde
+Ũ latin capital letter u with tilde
+ū latin small letter u with macron
+Ū latin capital letter u with macron
+ŭ latin small letter u with breve
+Ŭ latin capital letter u with breve
+ů latin small letter u with ring above
+Ů latin capital letter u with ring above
+ű latin small letter u with double acute
+Ű latin capital letter u with double acute
+ų latin small letter u with ogonek
+Ų latin capital letter u with ogonek
+ŵ latin small letter w with circumflex
+Ŵ latin capital letter w with circumflex
+ŷ latin small letter y with circumflex
+Ŷ latin capital letter y with circumflex
+ź latin small letter z with acute
+Ź latin capital letter z with acute
+ż latin small letter z with dot above
+Ż latin capital letter z with dot above
+ž latin small letter z with caron
+Ž latin capital letter z with caron
+ẞ latin capital letter sharp s
+ə latin small letter schwa|unstressed
+Ə latin capital letter schwa
+ș latin small letter s with comma below
+Ș latin capital letter s with comma below
+ț latin small letter t with comma below
+Ț latin capital letter t with comma below
+ǎ latin small letter a with caron
+Ǎ latin capital letter a with caron
+ǐ latin small letter i with caron
+Ǐ latin capital letter i with caron
+ǒ latin small letter o with caron
+Ǒ latin capital letter o with caron
+ǔ latin small letter u with caron
+Ǔ latin capital letter u with caron
+ạ latin small letter a with dot below
+Ạ latin capital letter a with dot below
+ả latin small letter a with hook above
+Ả latin capital letter a with hook above
+ấ latin small letter a with circumflex and acute
+Ấ latin capital letter a with circumflex and acute
+ầ latin small letter a with circumflex and grave
+Ầ latin capital letter a with circumflex and grave
+ẩ latin small letter a with circumflex and hook above
+Ẩ latin capital letter a with circumflex and hook above
+ẫ latin small letter a with circumflex and tilde
+Ẫ latin capital letter a with circumflex and tilde
+ậ latin small letter a with circumflex and dot below
+Ậ latin capital letter a with circumflex and dot below
+ắ latin small letter a with breve and acute
+Ắ latin capital letter a with breve and acute
+ằ latin small letter a with breve and grave
+Ằ latin capital letter a with breve and grave
+ẳ latin small letter a with breve and hook above
+Ẳ latin capital letter a with breve and hook above
+ẵ latin small letter a with breve and tilde
+Ẵ latin capital letter a with breve and tilde
+ặ latin small letter a with breve and dot below
+Ặ latin capital letter a with breve and dot below
+ẹ latin small letter e with dot below
+Ẹ latin capital letter e with dot below
+ẻ latin small letter e with hook above
+Ẻ latin capital letter e with hook above
+ẽ latin small letter e with tilde
+Ẽ latin capital letter e with tilde
+ế latin small letter e with circumflex and acute
+Ế latin capital letter e with circumflex and acute
+ề latin small letter e with circumflex and grave
+Ề latin capital letter e with circumflex and grave
+ể latin small letter e with circumflex and hook above
+Ể latin capital letter e with circumflex and hook above
+ễ latin small letter e with circumflex and tilde
+Ễ latin capital letter e with circumflex and tilde
+ệ latin small letter e with circumflex and dot below
+Ệ latin capital letter e with circumflex and dot below
+ỉ latin small letter i with hook above
+Ỉ latin capital letter i with hook above
+ị latin small letter i with dot below
+Ị latin capital letter i with dot below
+ọ latin small letter o with dot below
+Ọ latin capital letter o with dot below
+ỏ latin small letter o with hook above
+Ỏ latin capital letter o with hook above
+ố latin small letter o with circumflex and acute
+Ố latin capital letter o with circumflex and acute
+ồ latin small letter o with circumflex and grave
+Ồ latin capital letter o with circumflex and grave
+ổ latin small letter o with circumflex and hook above
+Ổ latin capital letter o with circumflex and hook above
+ỗ latin small letter o with circumflex and tilde
+Ỗ latin capital letter o with circumflex and tilde
+ộ latin small letter o with circumflex and dot below
+Ộ latin capital letter o with circumflex and dot below
+ớ latin small letter o with horn and acute
+Ớ latin capital letter o with horn and acute
+ờ latin small letter o with horn and grave
+Ờ latin capital letter o with horn and grave
+ở latin small letter o with horn and hook above
+Ở latin capital letter o with horn and hook above
+ỡ latin small letter o with horn and tilde
+Ỡ latin capital letter o with horn and tilde
+ợ latin small letter o with horn and dot below
+Ợ latin capital letter o with horn and dot below
+ụ latin small letter u with dot below
+Ụ latin capital letter u with dot below
+ủ latin small letter u with hook above
+Ủ latin capital letter u with hook above
+ứ latin small letter u with horn and acute
+Ứ latin capital letter u with horn and acute
+ừ latin small letter u with horn and grave
+Ừ latin capital letter u with horn and grave
+ử latin small letter u with horn and hook above
+Ử latin capital letter u with horn and hook above
+ữ latin small letter u with horn and tilde
+Ữ latin capital letter u with horn and tilde
+ự latin small letter u with horn and dot below
+Ự latin capital letter u with horn and dot below
+ỳ latin small letter y with grave
+Ỳ latin capital letter y with grave
+ỵ latin small letter y with dot below
+Ỵ latin capital letter y with dot below
+ỷ latin small letter y with hook above
+Ỷ latin capital letter y with hook above
+ỹ latin small letter y with tilde
+Ỹ latin capital letter y with tilde
+# Greek
+ά greek small letter alpha with tonos
+Ά greek capital letter alpha with tonos
+έ greek small letter epsilon with tonos
+Έ greek capital letter epsilon with tonos
+ή greek small letter eta with tonos
+Ή greek capital letter eta with tonos
+ί greek small letter iota with tonos
+Ί greek capital letter iota with tonos
+ό greek small letter omicron with tonos
+Ό greek capital letter omicron with tonos
+ύ greek small letter upsilon with tonos
+Ύ greek capital letter upsilon with tonos
+ώ greek small letter omega with tonos
+Ώ greek capital letter omega with tonos
+ΐ greek small letter iota with dialytika and tonos
+α greek small letter alpha
+Α greek capital letter alpha
+β greek small letter beta
+Β greek capital letter beta
+γ greek small letter gamma
+Γ greek capital letter gamma
+δ greek small letter delta
+Δ greek capital letter delta
+ε greek small letter epsilon
+Ε greek capital letter epsilon
+ζ greek small letter zeta
+Ζ greek capital letter zeta
+η greek small letter eta
+Η greek capital letter eta
+θ greek small letter theta
+Θ greek capital letter theta
+ι greek small letter iota
+Ι greek capital letter iota
+κ greek small letter kappa
+Κ greek capital letter kappa
+λ greek small letter lamda
+Λ greek capital letter lamda
+μ greek small letter mu
+Μ greek capital letter mu
+ν greek small letter nu
+Ν greek capital letter nu
+ξ greek small letter xi
+Ξ greek capital letter xi
+ο greek small letter omicron
+Ο greek capital letter omicron
+π greek small letter pi
+Π greek capital letter pi
+ρ greek small letter rho
+Ρ greek capital letter rho
+σ greek small letter sigma
+Σ greek capital letter sigma
+τ greek small letter tau
+Τ greek capital letter tau
+υ greek small letter upsilon
+Υ greek capital letter upsilon
+φ greek small letter phi
+Φ greek capital letter phi
+χ greek small letter chi
+Χ greek capital letter chi
+ψ greek small letter psi
+Ψ greek capital letter psi
+ϊ greek small letter iota with dialytika
+Ϊ greek capital letter iota with dialytika
+ϋ greek small letter upsilon with dialytika
+Ϋ greek capital letter upsilon with dialytika
+ΰ greek small letter upsilon with dialytika and tonos
+ς greek small letter final sigma
+ω greek small letter omega
+# Cyrillic
+а cyrillic small letter a
+А cyrillic capital letter a
+б cyrillic small letter be
+Б cyrillic capital letter be
+в cyrillic small letter ve
+В cyrillic capital letter ve
+г cyrillic small letter ghe
+Г cyrillic capital letter ghe
+д cyrillic small letter de
+Д cyrillic capital letter de
+е cyrillic small letter ie
+Е cyrillic capital letter ie
+ж cyrillic small letter zhe
+Ж cyrillic capital letter zhe
+з cyrillic small letter ze
+З cyrillic capital letter ze
+и cyrillic small letter i
+И cyrillic capital letter i
+й cyrillic small letter short i
+Й cyrillic capital letter short i
+к cyrillic small letter ka
+К cyrillic capital letter ka
+л cyrillic small letter el
+Л cyrillic capital letter el
+м cyrillic small letter em
+М cyrillic capital letter em
+н cyrillic small letter en
+Н cyrillic capital letter en
+о cyrillic small letter o
+О cyrillic capital letter o
+п cyrillic small letter pe
+П cyrillic capital letter pe
+р cyrillic small letter er
+Р cyrillic capital letter er
+с cyrillic small letter es
+С cyrillic capital letter es
+т cyrillic small letter te
+Т cyrillic capital letter te
+у cyrillic small letter u
+У cyrillic capital letter u
+ф cyrillic small letter ef
+Ф cyrillic capital letter ef
+х cyrillic small letter ha
+Х cyrillic capital letter ha
+ц cyrillic small letter tse
+Ц cyrillic capital letter tse
+ч cyrillic small letter che
+Ч cyrillic capital letter che
+ш cyrillic small letter sha
+Ш cyrillic capital letter sha
+щ cyrillic small letter shcha
+Щ cyrillic capital letter shcha
+ъ cyrillic small letter hard sign
+Ъ cyrillic capital letter hard sign
+ы cyrillic small letter yeru
+Ы cyrillic capital letter yeru
+ь cyrillic small letter soft sign
+Ь cyrillic capital letter soft sign
+э cyrillic small letter e
+Э cyrillic capital letter e
+ю cyrillic small letter yu
+Ю cyrillic capital letter yu
+я cyrillic small letter ya
+Я cyrillic capital letter ya
+ё cyrillic small letter io
+Ё cyrillic capital letter io
+ђ cyrillic small letter dje
+Ђ cyrillic capital letter dje
+ѓ cyrillic small letter gje
+Ѓ cyrillic capital letter gje
+є cyrillic small letter ukrainian ie
+Є cyrillic capital letter ukrainian ie
+ѕ cyrillic small letter dze
+Ѕ cyrillic capital letter dze
+і cyrillic small letter byelorussian-ukrainian i
+І cyrillic capital letter byelorussian-ukrainian i
+ї cyrillic small letter yi
+Ї cyrillic capital letter yi
+ј cyrillic small letter je
+Ј cyrillic capital letter je
+љ cyrillic small letter lje
+Љ cyrillic capital letter lje
+њ cyrillic small letter nje
+Њ cyrillic capital letter nje
+ћ cyrillic small letter tshe
+Ћ cyrillic capital letter tshe
+ќ cyrillic small letter kje
+Ќ cyrillic capital letter kje
+ў cyrillic small letter short u
+Ў cyrillic capital letter short u
+џ cyrillic small letter dzhe
+Џ cyrillic capital letter dzhe
+ґ cyrillic small letter ghe with upturn
+Ґ cyrillic capital letter ghe with upturn
+# Mathematics
+× multiplication sign|times multiply x
+÷ division sign|divide
+± plus-minus sign|plus minus
+∓ minus-or-plus sign
+− minus sign|minus
+∕ division slash
+∗ asterisk operator
+√ square root|root
+∛ cube root
+∜ fourth root
+∞ infinity|endless
+≈ almost equal to|about approximately
+≠ not equal to
+≡ identical to
+≤ less-than or equal to
+≥ greater-than or equal to
+≪ much less-than
+≫ much greater-than
+≺ precedes
+≻ succeeds
+∝ proportional to
+∼ tilde operator
+≅ approximately equal to
+∑ n-ary summation|sum
+∏ n-ary product|product
+∐ n-ary coproduct
+∫ integral
+∬ double integral
+∮ contour integral
+∂ partial differential
+∇ nabla
+∆ increment|delta
+∈ element of
+∉ not an element of
+∋ contains as member
+⊂ subset of
+⊃ superset of
+⊆ subset of or equal to
+⊇ superset of or equal to
+⊄ not a subset of
+∪ union
+∩ intersection
+∅ empty set|nothing
+∀ for all
+∃ there exists
+∄ there does not exist
+∧ logical and
+∨ logical or
+⊕ circled plus
+⊗ circled times
+⊥ up tack
+∥ parallel to
+∠ angle
+∟ right angle
+⊢ right tack
+⊨ true
+∴ therefore
+∵ because
+∘ ring operator
+⌊ left floor
+⌋ right floor
+⌈ left ceiling
+⌉ right ceiling
+ℕ double-struck capital n
+ℤ double-struck capital z
+ℚ double-struck capital q
+ℝ double-struck capital r
+ℂ double-struck capital c
+ℵ alef symbol
+ℏ planck constant over two pi
+ℓ script small l
+# Numbers
+½ vulgar fraction one half|half 1/2
+⅓ vulgar fraction one third
+⅔ vulgar fraction two thirds
+¼ vulgar fraction one quarter|quarter 1/4
+¾ vulgar fraction three quarters|3/4
+⅕ vulgar fraction one fifth
+⅖ vulgar fraction two fifths
+⅗ vulgar fraction three fifths
+⅘ vulgar fraction four fifths
+⅙ vulgar fraction one sixth
+⅚ vulgar fraction five sixths
+⅛ vulgar fraction one eighth
+⅜ vulgar fraction three eighths
+⅝ vulgar fraction five eighths
+⅞ vulgar fraction seven eighths
+⁰ superscript zero
+¹ superscript one|power
+² superscript two|squared power square metres
+³ superscript three|cubed power cubic
+⁴ superscript four
+⁵ superscript five
+⁶ superscript six
+⁷ superscript seven
+⁸ superscript eight
+⁹ superscript nine
+⁺ superscript plus sign
+⁻ superscript minus
+⁼ superscript equals sign
+⁽ superscript left parenthesis
+⁾ superscript right parenthesis
+ⁿ superscript latin small letter n
+₀ subscript zero
+₁ subscript one
+₂ subscript two
+₃ subscript three
+₄ subscript four
+₅ subscript five
+₆ subscript six
+₇ subscript seven
+₈ subscript eight
+₉ subscript nine
+₊ subscript plus sign
+₋ subscript minus
+₌ subscript equals sign
+₍ subscript left parenthesis
+₎ subscript right parenthesis
+Ⅰ roman numeral one
+Ⅱ roman numeral two
+Ⅲ roman numeral three
+Ⅳ roman numeral four
+Ⅴ roman numeral five
+Ⅵ roman numeral six
+Ⅶ roman numeral seven
+Ⅷ roman numeral eight
+Ⅸ roman numeral nine
+Ⅹ roman numeral ten
+Ⅺ roman numeral eleven
+Ⅻ roman numeral twelve
+① circled digit one
+② circled digit two
+③ circled digit three
+④ circled digit four
+⑤ circled digit five
+⑥ circled digit six
+⑦ circled digit seven
+⑧ circled digit eight
+⑨ circled digit nine
+⑩ circled number ten
+⑪ circled number eleven
+⑫ circled number twelve
+⑬ circled number thirteen
+⑭ circled number fourteen
+⑮ circled number fifteen
+⑯ circled number sixteen
+⑰ circled number seventeen
+⑱ circled number eighteen
+⑲ circled number nineteen
+⑳ circled number twenty
+# Arrows
+← leftwards arrow
+↑ upwards arrow
+→ rightwards arrow
+↓ downwards arrow
+↔ left right arrow
+↕ up down arrow
+↖ north west arrow
+↗ north east arrow
+↘ south east arrow
+↙ south west arrow
+⇐ leftwards double arrow
+⇑ upwards double arrow
+⇒ rightwards double arrow
+⇓ downwards double arrow
+⇔ left right double arrow
+⇕ up down double arrow
+↩ leftwards arrow with hook
+↪ rightwards arrow with hook
+↰ upwards arrow with tip leftwards
+↱ upwards arrow with tip rightwards
+↲ downwards arrow with tip leftwards
+↳ downwards arrow with tip rightwards
+↵ downwards arrow with corner leftwards|enter return
+↺ anticlockwise open circle arrow
+↻ clockwise open circle arrow
+⇄ rightwards arrow over leftwards arrow
+⇅ upwards arrow leftwards of downwards arrow
+⇆ leftwards arrow over rightwards arrow
+⇤ leftwards arrow to bar
+⇥ rightwards arrow to bar|tab
+⇧ upwards white arrow|shift
+⇪ upwards white arrow from bar|caps lock
+↦ rightwards arrow from bar
+➔ heavy wide-headed rightwards arrow
+➜ heavy round-tipped rightwards arrow
+➤ black rightwards arrowhead
+⟵ long leftwards arrow
+⟶ long rightwards arrow
+⟷ long left right arrow
+⟸ long leftwards double arrow
+⟹ long rightwards double arrow
+⟺ long left right double arrow
+# Shapes
+■ black square
+□ white square
+▢ white square with rounded corners
+▣ white square containing black small square
+▪ black small square
+▫ white small square
+▬ black rectangle
+▭ white rectangle
+▲ black up-pointing triangle
+△ white up-pointing triangle
+▴ black up-pointing small triangle
+▵ white up-pointing small triangle
+▶ black right-pointing triangle
+▷ white right-pointing triangle
+▸ black right-pointing small triangle
+▹ white right-pointing small triangle
+► black right-pointing pointer
+▼ black down-pointing triangle
+▽ white down-pointing triangle
+▾ black down-pointing small triangle
+▿ white down-pointing small triangle
+◀ black left-pointing triangle
+◁ white left-pointing triangle
+◂ black left-pointing small triangle
+◃ white left-pointing small triangle
+◄ black left-pointing pointer
+◆ black diamond
+◇ white diamond
+◈ white diamond containing black small diamond
+◉ fisheye
+○ white circle
+◌ dotted circle
+◍ circle with vertical fill
+◎ bullseye
+● black circle
+◐ circle with left half black
+◑ circle with right half black
+◒ circle with lower half black
+◓ circle with upper half black
+◔ circle with upper right quadrant black
+◕ circle with all but upper left quadrant black
+◘ inverse bullet
+◙ inverse white circle
+◦ white bullet
+◯ large circle
+★ black star|favourite
+☆ white star
+✓ check mark|tick yes
+✔ heavy check mark|tick yes
+✕ multiplication x|cross close
+✖ heavy multiplication x|cross close
+✗ ballot x|cross no wrong
+✘ heavy ballot x|cross no wrong
+✚ heavy greek cross
+✦ black four pointed star
+✧ white four pointed star
+❖ black diamond minus white x
+☐ ballot box
+☑ ballot box with check
+☒ ballot box with x
+♠ black spade suit
+♣ black club suit
+♥ black heart suit
+♦ black diamond suit
+♩ quarter note
+♪ eighth note
+♫ beamed eighth notes
+♬ beamed sixteenth notes
+♭ music flat sign
+♮ music natural sign
+♯ music sharp sign
+☀ black sun with rays
+☁ cloud
+☂ umbrella
+☎ black telephone
+☏ white telephone
+☺ white smiling face
+☹ white frowning face
+♀ female sign
+♂ male sign
+⚠ warning sign
+⚡ high voltage sign
+# Lines and blocks
+─ box drawings light horizontal
+━ box drawings heavy horizontal
+│ box drawings light vertical
+┃ box drawings heavy vertical
+┄ box drawings light triple dash horizontal
+┅ box drawings heavy triple dash horizontal
+┆ box drawings light triple dash vertical
+┇ box drawings heavy triple dash vertical
+┈ box drawings light quadruple dash horizontal
+┉ box drawings heavy quadruple dash horizontal
+┊ box drawings light quadruple dash vertical
+┋ box drawings heavy quadruple dash vertical
+┌ box drawings light down and right
+┍ box drawings down light and right heavy
+┎ box drawings down heavy and right light
+┏ box drawings heavy down and right
+┐ box drawings light down and left
+┑ box drawings down light and left heavy
+┒ box drawings down heavy and left light
+┓ box drawings heavy down and left
+└ box drawings light up and right
+┕ box drawings up light and right heavy
+┖ box drawings up heavy and right light
+┗ box drawings heavy up and right
+┘ box drawings light up and left
+┙ box drawings up light and left heavy
+┚ box drawings up heavy and left light
+┛ box drawings heavy up and left
+├ box drawings light vertical and right
+┝ box drawings vertical light and right heavy
+┞ box drawings up heavy and right down light
+┟ box drawings down heavy and right up light
+┠ box drawings vertical heavy and right light
+┡ box drawings down light and right up heavy
+┢ box drawings up light and right down heavy
+┣ box drawings heavy vertical and right
+┤ box drawings light vertical and left
+┥ box drawings vertical light and left heavy
+┦ box drawings up heavy and left down light
+┧ box drawings down heavy and left up light
+┨ box drawings vertical heavy and left light
+┩ box drawings down light and left up heavy
+┪ box drawings up light and left down heavy
+┫ box drawings heavy vertical and left
+┬ box drawings light down and horizontal
+┭ box drawings left heavy and right down light
+┮ box drawings right heavy and left down light
+┯ box drawings down light and horizontal heavy
+┰ box drawings down heavy and horizontal light
+┱ box drawings right light and left down heavy
+┲ box drawings left light and right down heavy
+┳ box drawings heavy down and horizontal
+┴ box drawings light up and horizontal
+┵ box drawings left heavy and right up light
+┶ box drawings right heavy and left up light
+┷ box drawings up light and horizontal heavy
+┸ box drawings up heavy and horizontal light
+┹ box drawings right light and left up heavy
+┺ box drawings left light and right up heavy
+┻ box drawings heavy up and horizontal
+┼ box drawings light vertical and horizontal
+┽ box drawings left heavy and right vertical light
+┾ box drawings right heavy and left vertical light
+┿ box drawings vertical light and horizontal heavy
+╀ box drawings up heavy and down horizontal light
+╁ box drawings down heavy and up horizontal light
+╂ box drawings vertical heavy and horizontal light
+╃ box drawings left up heavy and right down light
+╄ box drawings right up heavy and left down light
+╅ box drawings left down heavy and right up light
+╆ box drawings right down heavy and left up light
+╇ box drawings down light and up horizontal heavy
+╈ box drawings up light and down horizontal heavy
+╉ box drawings right light and left vertical heavy
+╊ box drawings left light and right vertical heavy
+╋ box drawings heavy vertical and horizontal
+╌ box drawings light double dash horizontal
+╍ box drawings heavy double dash horizontal
+╎ box drawings light double dash vertical
+╏ box drawings heavy double dash vertical
+═ box drawings double horizontal
+║ box drawings double vertical
+╒ box drawings down single and right double
+╓ box drawings down double and right single
+╔ box drawings double down and right
+╕ box drawings down single and left double
+╖ box drawings down double and left single
+╗ box drawings double down and left
+╘ box drawings up single and right double
+╙ box drawings up double and right single
+╚ box drawings double up and right
+╛ box drawings up single and left double
+╜ box drawings up double and left single
+╝ box drawings double up and left
+╞ box drawings vertical single and right double
+╟ box drawings vertical double and right single
+╠ box drawings double vertical and right
+╡ box drawings vertical single and left double
+╢ box drawings vertical double and left single
+╣ box drawings double vertical and left
+╤ box drawings down single and horizontal double
+╥ box drawings down double and horizontal single
+╦ box drawings double down and horizontal
+╧ box drawings up single and horizontal double
+╨ box drawings up double and horizontal single
+╩ box drawings double up and horizontal
+╪ box drawings vertical single and horizontal double
+╫ box drawings vertical double and horizontal single
+╬ box drawings double vertical and horizontal
+╭ box drawings light arc down and right
+╮ box drawings light arc down and left
+╯ box drawings light arc up and left
+╰ box drawings light arc up and right
+╱ box drawings light diagonal upper right to lower left
+╲ box drawings light diagonal upper left to lower right
+╳ box drawings light diagonal cross
+╴ box drawings light left
+╵ box drawings light up
+╶ box drawings light right
+╷ box drawings light down
+╸ box drawings heavy left
+╹ box drawings heavy up
+╺ box drawings heavy right
+╻ box drawings heavy down
+╼ box drawings light left and heavy right
+╽ box drawings light up and heavy down
+╾ box drawings heavy left and light right
+╿ box drawings heavy up and light down
+▀ upper half block
+▁ lower one eighth block
+▂ lower one quarter block
+▃ lower three eighths block
+▄ lower half block
+▅ lower five eighths block
+▆ lower three quarters block
+▇ lower seven eighths block
+█ full block
+▉ left seven eighths block
+▊ left three quarters block
+▋ left five eighths block
+▌ left half block
+▍ left three eighths block
+▎ left one quarter block
+▏ left one eighth block
+▐ right half block
+░ light shade
+▒ medium shade
+▓ dark shade
+▔ upper one eighth block
+▕ right one eighth block
+▖ quadrant lower left
+▗ quadrant lower right
+▘ quadrant upper left
+▙ quadrant upper left and lower left and lower right
+▚ quadrant upper left and lower right
+▛ quadrant upper left and upper right and lower left
+▜ quadrant upper left and upper right and lower right
+▝ quadrant upper right
+▞ quadrant upper right and lower left
+▟ quadrant upper right and lower left and lower right
+# Sounds of speech
+ɐ latin small letter turned a
+ɑ latin small letter alpha
+ɒ latin small letter turned alpha
+ɓ latin small letter b with hook
+ɔ latin small letter open o
+ɕ latin small letter c with curl
+ɖ latin small letter d with tail
+ɗ latin small letter d with hook
+ɘ latin small letter reversed e
+ɚ latin small letter schwa with hook
+ɛ latin small letter open e
+ɜ latin small letter reversed open e
+ɝ latin small letter reversed open e with hook
+ɞ latin small letter closed reversed open e
+ɟ latin small letter dotless j with stroke
+ɠ latin small letter g with hook
+ɡ latin small letter script g
+ɢ latin letter small capital g
+ɣ latin small letter gamma
+ɤ latin small letter rams horn
+ɥ latin small letter turned h
+ɦ latin small letter h with hook
+ɧ latin small letter heng with hook
+ɨ latin small letter i with stroke
+ɩ latin small letter iota
+ɪ latin letter small capital i
+ɫ latin small letter l with middle tilde
+ɬ latin small letter l with belt
+ɭ latin small letter l with retroflex hook
+ɮ latin small letter lezh
+ɯ latin small letter turned m
+ɰ latin small letter turned m with long leg
+ɱ latin small letter m with hook
+ɲ latin small letter n with left hook
+ɳ latin small letter n with retroflex hook
+ɴ latin letter small capital n
+ɵ latin small letter barred o
+ɶ latin letter small capital oe
+ɷ latin small letter closed omega
+ɸ latin small letter phi
+ɹ latin small letter turned r
+ɺ latin small letter turned r with long leg
+ɻ latin small letter turned r with hook
+ɼ latin small letter r with long leg
+ɽ latin small letter r with tail
+ɾ latin small letter r with fishhook
+ɿ latin small letter reversed r with fishhook
+ʀ latin letter small capital r
+ʁ latin letter small capital inverted r
+ʂ latin small letter s with hook
+ʃ latin small letter esh
+ʄ latin small letter dotless j with stroke and hook
+ʅ latin small letter squat reversed esh
+ʆ latin small letter esh with curl
+ʇ latin small letter turned t
+ʈ latin small letter t with retroflex hook
+ʉ latin small letter u bar
+ʊ latin small letter upsilon
+ʋ latin small letter v with hook
+ʌ latin small letter turned v
+ʍ latin small letter turned w
+ʎ latin small letter turned y
+ʏ latin letter small capital y
+ʐ latin small letter z with retroflex hook
+ʑ latin small letter z with curl
+ʒ latin small letter ezh
+ʓ latin small letter ezh with curl
+ʔ latin letter glottal stop
+ʕ latin letter pharyngeal voiced fricative
+ʖ latin letter inverted glottal stop
+ʗ latin letter stretched c
+ʘ latin letter bilabial click
+ʙ latin letter small capital b
+ʚ latin small letter closed open e
+ʛ latin letter small capital g with hook
+ʜ latin letter small capital h
+ʝ latin small letter j with crossed-tail
+ʞ latin small letter turned k
+ʟ latin letter small capital l
+ʠ latin small letter q with hook
+ʡ latin letter glottal stop with stroke
+ʢ latin letter reversed glottal stop with stroke
+ʣ latin small letter dz digraph
+ʤ latin small letter dezh digraph
+ʥ latin small letter dz digraph with curl
+ʦ latin small letter ts digraph
+ʧ latin small letter tesh digraph
+ʨ latin small letter tc digraph with curl
+ʩ latin small letter feng digraph
+ʪ latin small letter ls digraph
+ʫ latin small letter lz digraph
+ʬ latin letter bilabial percussive
+ʭ latin letter bidental percussive
+ʮ latin small letter turned h with fishhook
+ʯ latin small letter turned h with fishhook and tail
+ˈ modifier letter vertical line
+ˌ modifier letter low vertical line
+ː modifier letter triangular colon
+ˑ modifier letter half triangular colon
+˘ breve

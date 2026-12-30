@@ -264,6 +264,12 @@ static OPENING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
 /// Opens a file with its program. Windows can take half a second for that, so it has a thread of its own.
 pub fn open(win: Win, path: &Path) {
+    // Settings says what is in it before anything of it is written.
+    if path.extension().is_some_and(|end| end.eq_ignore_ascii_case("reg")) {
+        if kit::sibling("ksettings.exe").is_some_and(|settings| std::process::Command::new(settings).arg("registry").arg(path).spawn().is_ok()) {
+            return;
+        }
+    }
     let (file, folder) = (HSTRING::from(path.as_os_str()), HSTRING::from(path.parent().unwrap_or(path).as_os_str()));
     let owner = win.hwnd.0 as isize;
     let work = std::thread::spawn(move || unsafe {

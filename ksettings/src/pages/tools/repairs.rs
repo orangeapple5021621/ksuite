@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 const RETURNS: &str = "Windows' own Settings come back with it. The next update of K Suite, or their switch under Look, removes them again";
+const MEMORY: &str = "Microsoft-Windows-MemoryDiagnostics-Results";
 const PLANNED: &str = "The memory is tested at the next start";
 
 /// What is being repaired right now, and what came out of it.
@@ -36,7 +37,7 @@ const WINDOWS: [Repair; 4] = [
     Repair { name: "clock", glyph: "\u{E823}", title: "The clock is wrong", note: "Asks the internet for the time", label: "Repair", is_careful: false, needs: "" },
     Repair { name: "updates", glyph: "\u{E895}", title: "Updates fail again and again", note: "Throws away what Windows has downloaded of them. Its list of earlier updates begins anew", label: "Repair", is_careful: true, needs: "wuauserv" },
     Repair { name: "windows", glyph: "\u{E7BA}", title: "Windows itself is damaged", note: "Checks all its files and gets whole ones for the broken ones. Takes 10 to 30 minutes, meanwhile the PC can be used", label: "Check", is_careful: false, needs: "" },
-    Repair { name: "memory", glyph: "\u{E950}", title: "The PC crashes for no reason", note: "Tests the memory at the next start, before Windows. Takes about 20 minutes, and what came out is among the events", label: "Plan it", is_careful: false, needs: "" },
+    Repair { name: "memory", glyph: "\u{E950}", title: "The PC crashes for no reason", note: "Tests the memory at the next start, before Windows. Takes about 20 minutes, and says here what came out", label: "Plan it", is_careful: false, needs: "" },
 ];
 
 pub fn read() -> Vec<Group> {
@@ -51,7 +52,8 @@ pub fn read() -> Vec<Group> {
             Some((_, words)) if words == PLANNED => Row::button(repair.glyph, repair.title, "Call it off", || start("no memory")).note(PLANNED),
             Some((_, words)) if words.ends_with('\u{2026}') => Row::value(repair.glyph, repair.title, words.clone()).note(about),
             state => {
-                let note = state.map_or(about, |(_, words)| words.clone());
+                let result = || (repair.name == "memory").then(|| super::events::last_words(MEMORY)).flatten().unwrap_or(about);
+                let note = state.map_or_else(result, |(_, words)| words.clone());
                 let make = if repair.is_careful { Row::careful } else { Row::button };
                 make(repair.glyph, repair.title, repair.label, || start(repair.name)).note(note)
             }

@@ -1,4 +1,4 @@
-//! The emoji, their names, and their pictures in colour.
+//! The emoji and other symbols, their names, and their pictures.
 
 use kit::Sprite;
 use std::path::PathBuf;
@@ -9,7 +9,18 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
 
-const ALL: &str = include_str!("emoji.txt");
+/// Letters that keyboards do not have. Each line has one and its name, and after a `|` what else people call it.
+pub struct Set {
+    all: &'static str,
+    /// Where the last ones that were used are kept.
+    file: &'static str,
+    font: &'static str,
+    /// How much wider than its size a letter can be.
+    wide: f32,
+}
+
+pub const EMOJI: Set = Set { all: include_str!("emoji.txt"), file: "emoji.txt", font: "Segoe UI Emoji", wide: 1.4 };
+pub const SYMBOLS: Set = Set { all: include_str!("symbols.txt"), file: "symbols.txt", font: "Segoe UI", wide: 1.6 };
 const RECENT: usize = 18;
 
 pub struct Group {
@@ -18,36 +29,48 @@ pub struct Group {
     pub letters: Vec<(&'static str, &'static str)>,
 }
 
-/// Those whose words begin with everything in `wanted`, or all of them.
-pub fn find(wanted: &str) -> Vec<Group> {
-    let wanted = wanted.to_lowercase();
-    let fits = |words: &str| wanted.split_whitespace().all(|start| words.split(' ').any(|word| word.starts_with(start)));
-    let mut groups: Vec<Group> = Vec::new();
-    for line in ALL.lines() {
-        match (line.strip_prefix("# "), line.split_once(' '), groups.last_mut()) {
-            (Some(name), ..) => groups.push(Group { name, letters: Vec::new() }),
-            (None, Some((letter, words)), Some(group)) if fits(words) => group.letters.push((letter, words)),
-            _ => {}
+impl Set {
+    /// Those whose words begin with everything in `wanted`, or all of them. The letter itself finds it as well.
+    pub fn find(&self, wanted: &str) -> Vec<Group> {
+        let wanted = wanted.to_lowercase();
+        let fits = |words: &str| wanted.split_whitespace().all(|start| words.split([' ', '|', '-']).any(|word| word.starts_with(start)));
+        let mut groups: Vec<Group> = Vec::new();
+        for line in self.all.lines() {
+            match (line.strip_prefix("# "), line.split_once(' '), groups.last_mut()) {
+                (Some(name), ..) => groups.push(Group { name, letters: Vec::new() }),
+                (None, Some((letter, words)), Some(group)) if fits(words) || letter == wanted => group.letters.push((letter, words)),
+                _ => {}
+            }
         }
+        groups.retain(|group| !group.letters.is_empty());
+        groups
     }
-    groups.retain(|group| !group.letters.is_empty());
-    groups
+
+    fn file(&self) -> PathBuf {
+        kit::settings::folder().join(self.file)
+    }
+
+    pub fn words(&self, letter: &str) -> Option<(&'static str, &'static str)> {
+        self.all.lines().filter(|line| !line.starts_with("# ")).filter_map(|line| line.split_once(' ')).find(|(known, _)| *known == letter)
+    }
+
+    /// The last ones that were used, the newest first.
+    pub fn recent(&self) -> Vec<(&'static str, &'static str)> {
+        std::fs::read_to_string(self.file()).unwrap_or_default().lines().filter_map(|letter| self.words(letter)).take(RECENT).collect()
+    }
+
+    pub fn remember(&self, letter: &str) {
+        let before = self.recent().into_iter().map(|(known, _)| known).filter(|known| *known != letter);
+        let lines: Vec<&str> = std::iter::once(letter).chain(before).take(RECENT).collect();
+        let _ = std::fs::write(self.file(), lines.join("\n"));
+    }
 }
 
-fn file() -> PathBuf {
-    kit::settings::folder().join("emoji.txt")
-}
-
-/// The last ones that were used, the newest first.
-pub fn recent() -> Vec<(&'static str, &'static str)> {
-    let known = |letter: &str| ALL.lines().filter(|line| !line.starts_with('#')).filter_map(|line| line.split_once(' ')).find(|(known, _)| *known == letter);
-    std::fs::read_to_string(file()).unwrap_or_default().lines().filter_map(known).take(RECENT).collect()
-}
-
-pub fn remember(letter: &str) {
-    let before = recent().into_iter().map(|(known, _)| known).filter(|known| *known != letter);
-    let lines: Vec<&str> = std::iter::once(letter).chain(before).take(RECENT).collect();
-    let _ = std::fs::write(file(), lines.join("\n"));
+/// What a letter is called, and its number in Unicode.
+pub fn about((letter, words): (&str, &str)) -> String {
+    let name = words.split('|').next().unwrap_or_default();
+    let name: String = name.chars().take(1).flat_map(char::to_uppercase).chain(name.chars().skip(1)).collect();
+    letter.chars().next().map_or(name.clone(), |letter| format!("{name}, U+{:04X}", letter as u32))
 }
 
 /// Draws letters in their own colours, which the text of the suite does not have.
@@ -61,16 +84,15 @@ pub struct Painter {
 
 impl Painter {
     /// For pictures of `side` real pixels.
-    pub fn new(side: usize) -> Result<Self> {
+    pub fn new(side: usize, set: &Set) -> Result<Self> {
         unsafe {
             let pictures: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
             let picture = pictures.CreateBitmap(side as u32, side as u32, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let target = factory.CreateWicBitmapRenderTarget(&picture, &D2D1_RENDER_TARGET_PROPERTIES::default())?;
             let fonts: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            // An emoji is as wide as 1.37 times its size.
-            let size = side as f32 / 1.4;
-            let format = fonts.CreateTextFormat(w!("Segoe UI Emoji"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
+            let size = side as f32 / set.wide;
+            let format = fonts.CreateTextFormat(&HSTRING::from(set.font), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
             format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
@@ -104,7 +126,7 @@ mod tests {
 
     #[test]
     fn emoji_are_found_by_what_people_call_them() {
-        let first = |wanted: &str| find(wanted).into_iter().flat_map(|group| group.letters).map(|(letter, _)| letter).collect::<Vec<_>>();
+        let first = |wanted: &str| EMOJI.find(wanted).into_iter().flat_map(|group| group.letters).map(|(letter, _)| letter).collect::<Vec<_>>();
         assert!(first("lol").contains(&"\u{1F602}"));
         assert!(first("thumbs up").contains(&"\u{1F44D}"));
         assert_eq!(first("red heart love"), ["\u{2764}\u{FE0F}"], "every word has to fit");
@@ -113,16 +135,40 @@ mod tests {
     }
 
     #[test]
-    fn every_emoji_is_listed_once() {
-        let all: Vec<&str> = find("").iter().flat_map(|group| &group.letters).map(|(letter, _)| *letter).collect();
-        assert!(all.len() > 1000);
-        assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), all.len());
+    fn symbols_are_found_by_their_names_and_by_what_else_they_are_called() {
+        let first = |wanted: &str| SYMBOLS.find(wanted).into_iter().flat_map(|group| group.letters).map(|(letter, _)| letter).next();
+        for (wanted, letter) in [("times", "\u{D7}"), ("small e acute", "\u{E9}"), ("euro", "\u{20AC}"), ("up arrow", "\u{2191}"), ("half", "\u{BD}"), ("eszett", "\u{DF}"), ("\u{2030}", "\u{2030}")] {
+            assert_eq!(first(wanted), Some(letter), "{wanted}");
+        }
+        assert_eq!(about(SYMBOLS.words("\u{D7}").unwrap()), "Multiplication sign, U+00D7");
+    }
+
+    #[test]
+    fn every_letter_is_listed_once() {
+        for set in [EMOJI, SYMBOLS] {
+            let all: Vec<&str> = set.find("").iter().flat_map(|group| &group.letters).map(|(letter, _)| *letter).collect();
+            assert!(all.len() > 1000);
+            assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), all.len());
+        }
+    }
+
+    #[test]
+    fn windows_can_draw_every_symbol() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let painter = Painter::new(40, &SYMBOLS).unwrap();
+        let missing = painter.paint("\u{10FFFF}").unwrap().px;
+        let groups = SYMBOLS.find("");
+        let bad: Vec<&str> = groups.iter().flat_map(|group| &group.letters).map(|(letter, _)| *letter).filter(|letter| {
+            let picture = painter.paint(letter).unwrap().px;
+            picture == missing || picture.iter().all(|pixel| *pixel == 0)
+        }).collect();
+        assert!(bad.is_empty(), "{bad:?}");
     }
 
     #[test]
     fn they_have_colours() {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let heart = Painter::new(40).and_then(|painter| painter.paint("\u{2764}\u{FE0F}")).unwrap();
+        let heart = Painter::new(40, &EMOJI).and_then(|painter| painter.paint("\u{2764}\u{FE0F}")).unwrap();
         let middle = heart.px[20 * 40 + 20];
         assert!(middle >> 24 == 255 && middle >> 16 & 255 > 2 * (middle >> 8 & 255), "{middle:08X}");
         assert_eq!(heart.px[0], 0);

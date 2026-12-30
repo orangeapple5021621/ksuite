@@ -171,10 +171,29 @@ fn start_explorer() {
 
 fn send_explorer_away() {
     const PATIENCE: Duration = Duration::from_secs(10);
-    let since = Instant::now();
+    let (since, mut process) = (Instant::now(), 0);
     while let Some(taskbar) = unsafe { FindWindowW(TASKBAR, None).ok() }.filter(|_| since.elapsed() < PATIENCE) {
-        let _ = unsafe { PostMessageW(Some(taskbar), LEAVE, WPARAM(0), LPARAM(0)) };
+        unsafe {
+            GetWindowThreadProcessId(taskbar, Some(&mut process));
+            let _ = PostMessageW(Some(taskbar), LEAVE, WPARAM(0), LPARAM(0));
+        }
         std::thread::sleep(Duration::from_millis(500));
+    }
+    if process != 0 {
+        let _ = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || end_leftover(process));
+    }
+}
+
+/// Explorer can stay for ever without its desktop and its taskbar, and nobody can see it then.
+fn end_leftover(id: u32) {
+    const PATIENCE: u32 = 6000;
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, id) else { return };
+        let is_explorer = kit::program::path_of(id).to_lowercase().ends_with(r"\explorer.exe");
+        if is_explorer && WaitForSingleObject(process, PATIENCE) == WAIT_TIMEOUT {
+            let _ = TerminateProcess(process, 0);
+        }
+        let _ = CloseHandle(process);
     }
 }
 
@@ -274,6 +293,10 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
             with(|host| host.edges.screens = kit::window::screens());
             share_out();
         }
+        WM_DEVICECHANGE if w.0 as u32 == DBT_DEVICEARRIVAL => {
+            crate::arrivals::letters(l.0 as *const u32).iter().for_each(|letter| crate::spawn(&["--arrived", &letter.to_string()]));
+            return LRESULT(1);
+        }
         GIVE_BACK => leave(window),
         END => _ = DestroyWindow(window),
         WM_DESTROY => PostQuitMessage(0),
@@ -358,10 +381,14 @@ fn look_for_games() {
 fn leave(window: HWND) {
     end_desktop(true);
     let _ = unsafe { DestroyWindow(window) };
-    // Windows notices that the desktop is gone and starts what belongs there. A second Explorer would open a folder.
+    // Windows notices that the desktop is gone and starts what belongs there. A second Explorer would open a folder,
+    // but one that runs without a taskbar is not the one that is needed.
+    const TO_START: Duration = Duration::from_secs(4);
+    const TO_BE_READY: Duration = Duration::from_secs(15);
     let since = Instant::now();
-    while !crate::status::is_running(w!("explorer.exe")) {
-        if since.elapsed() > Duration::from_secs(4) {
+    while unsafe { FindWindowW(TASKBAR, None) }.is_err() {
+        let patience = if crate::status::is_running(w!("explorer.exe")) { TO_BE_READY } else { TO_START };
+        if since.elapsed() > patience {
             return start_explorer();
         }
         std::thread::sleep(Duration::from_millis(100));

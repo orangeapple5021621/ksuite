@@ -78,6 +78,12 @@ fn when(time: u64) -> String {
     format!("{} {:02}:{:02}", dates::date(&parts, None), parts.wHour, parts.wMinute)
 }
 
+/// What a part of Windows said last, and when.
+pub fn last_words(source: &str) -> Option<String> {
+    let last = events("System", &format!("*[System[Provider[@Name='{source}']]]")).ok()?.into_iter().next()?;
+    Some(format!("{}: {}", when(last.at), last.words.lines().next()?))
+}
+
 /// The newest events, those of the same kind as one.
 fn events(log: &str, question: &str) -> Result<Vec<Event>> {
     unsafe {
@@ -152,6 +158,8 @@ mod tests {
         let kinds: std::collections::HashSet<_> = all.iter().map(|event| (&event.source, event.number)).collect();
         assert!(!all.is_empty() && kinds.len() == all.len() && all.iter().map(|event| event.count).sum::<usize>() >= all.len());
         assert!(all.iter().any(|event| !event.words.is_empty()) && all.windows(2).all(|two| two[0].at >= two[1].at));
+        let source = &all.iter().find(|event| !event.words.is_empty()).unwrap().source;
+        assert!(last_words(source).is_some() && last_words("no such source").is_none());
         assert!(events("no such log", "*").is_err() && !empty("no such log"));
     }
 }

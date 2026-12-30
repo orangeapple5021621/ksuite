@@ -9,15 +9,19 @@ use kit::registry::{number, MACHINE};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyExW, HKEY, KEY_WRITE, REG_OPTION_VOLATILE};
 use windows::Win32::System::TpmBaseServices::{Tbsi_GetDeviceInfo, TPM_DEVICE_INFO};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
 use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
+use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
 
 const PLACE: &str = r"root\cimv2\Security\MicrosoftVolumeEncryption";
 const SAFE_START: &str = r"SYSTEM\CurrentControlSet\Control\SecureBoot\State";
 /// How many letters Windows wants a password for a drive to have at least.
 const SHORTEST: usize = 8;
+/// What was seen the last time that somebody looked with administrator rights. It goes with the next restart.
+const SEEN: &str = r"SOFTWARE\K Suite\Drives";
 /// Windows' numbers for the state of a drive, and for the kind of a key.
 const DECRYPTED: u64 = 0;
 const RECOVERY_KEY: u32 = 3;
@@ -35,10 +39,32 @@ enum State {
     Impossible,
 }
 
+impl State {
+    /// Explorer's numbers.
+    fn of(number: u32) -> Self {
+        match number {
+            1 => Self::On,
+            2 => Self::Off,
+            3 => Self::Encrypting,
+            4 => Self::Decrypting,
+            5 => Self::Paused,
+            6 => Self::Locked,
+            8 => Self::Unfinished,
+            _ => Self::Impossible,
+        }
+    }
+}
+
 pub fn read() -> Vec<Group> {
     let drives = unsafe { GetLogicalDrives() };
     let letters = ('A'..='Z').enumerate().filter(|(at, _)| drives >> at & 1 == 1).map(|(_, letter)| letter);
-    let mut groups: Vec<Group> = letters.filter_map(|letter| Some(Group::new(format!("Drive {letter}"), drive(letter, state(letter)?)))).collect();
+    let told = is_told();
+    let state_of = |letter: char| if told { state(letter) } else { number(MACHINE, SEEN, &letter.to_string()).map(State::of) };
+    let mut groups: Vec<Group> = letters.filter_map(|letter| Some(Group::new(format!("Drive {letter}"), drive(letter, state_of(letter)?)))).collect();
+    if !told {
+        let title = if groups.is_empty() { "Is a drive encrypted?" } else { "Something else may have changed since" };
+        groups.push(Group::new("", vec![Row::button("\u{E72E}", title, "Look", || ask(&["encryption", "", "look", "", ""])).note("Without Explorer, Windows only tells that with administrator rights")]));
+    }
     groups.push(Group::new("What the PC brings along for it", vec![chip(), safe_start()]));
     groups
 }
@@ -113,24 +139,21 @@ fn home() -> char {
     std::env::var("SystemDrive").ok().and_then(|drive| drive.chars().next()).unwrap_or('C').to_ascii_uppercase()
 }
 
-/// Windows tells this much without administrator rights.
+/// Explorer keeps the state of all drives up to date. Without it, Windows tells an old one or none.
+fn is_told() -> bool {
+    let mut id = 0;
+    unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut id)) };
+    kit::program::path_of(id).to_lowercase().ends_with(r"\explorer.exe")
+}
+
+/// This much comes without administrator rights.
 fn state(letter: char) -> Option<State> {
-    let state = unsafe {
+    unsafe {
         let drive: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(format!(r"{letter}:\")), None).ok()?;
         let mut key = Default::default();
         PSGetPropertyKeyFromName(w!("System.Volume.BitLockerProtection"), &mut key).ok()?;
-        drive.GetUInt32(&key).ok()?
-    };
-    Some(match state {
-        1 => State::On,
-        2 => State::Off,
-        3 => State::Encrypting,
-        4 => State::Decrypting,
-        5 => State::Paused,
-        6 => State::Locked,
-        8 => State::Unfinished,
-        _ => State::Impossible,
-    })
+        drive.GetUInt32(&key).ok().map(State::of)
+    }
 }
 
 fn chip() -> Row {
@@ -151,11 +174,14 @@ fn safe_start() -> Row {
 
 /// This runs with administrator rights.
 pub fn set(letter: &str, what: &str, folder: &str, secret: &str) -> Result<()> {
-    let letter = letter.chars().next().filter(char::is_ascii_alphabetic).ok_or_else(Error::empty)?.to_ascii_uppercase();
     let directory = Directory::open(PLACE)?;
+    if what == "look" {
+        return look(&directory);
+    }
+    let letter = letter.chars().next().filter(char::is_ascii_alphabetic).ok_or_else(Error::empty)?.to_ascii_uppercase();
     let drive = directory.find(&format!("SELECT * FROM Win32_EncryptableVolume WHERE DriveLetter = '{letter}:'"))?.into_iter().next().ok_or_else(Error::empty)?;
     let have = |does: &str, with: &[(&str, VARIANT)]| directory.have(&drive, does, with);
-    match what {
+    let done = match what {
         "encrypt" => encrypt(&directory, &drive, letter, folder, secret),
         "save key" => save(&directory, &drive, letter, folder),
         "open" => {
@@ -170,6 +196,38 @@ pub fn set(letter: &str, what: &str, folder: &str, secret: &str) -> Result<()> {
         "lock" if letter != home() => have("Lock", &[("ForceDismount", VARIANT::from(true))]).map(drop),
         "decrypt" => have("Decrypt", &[]).map(drop),
         _ => Err(Error::empty()),
+    };
+    if !is_told() {
+        let _ = look(&directory);
+    }
+    done
+}
+
+/// Leaves the state of every drive where everybody may read it, and only administrators may write.
+fn look(directory: &Directory) -> Result<()> {
+    let drives = directory.find("SELECT * FROM Win32_EncryptableVolume")?;
+    let mut key = HKEY::default();
+    unsafe { RegCreateKeyExW(MACHINE, &HSTRING::from(SEEN), None, None, REG_OPTION_VOLATILE, KEY_WRITE, None, &mut key, None) }.ok()?;
+    let _ = unsafe { RegCloseKey(key) };
+    for drive in &drives {
+        let Some(letter) = drive.text("DriveLetter").chars().next() else { continue };
+        let ask = |does: &str, answer: &str| directory.have(drive, does, &[]).map(|said| said.number(answer)).ok();
+        let seen = numbers(ask("GetLockStatus", "LockStatus"), ask("GetConversionStatus", "ConversionStatus"), ask("GetProtectionStatus", "ProtectionStatus"));
+        admin::write_number(SEEN, &letter.to_string(), seen);
+    }
+    Ok(())
+}
+
+/// The three answers of a drive as the one number that Explorer would have for it.
+fn numbers(lock: Option<u64>, conversion: Option<u64>, protection: Option<u64>) -> u32 {
+    match (lock, conversion, protection) {
+        (Some(1), ..) => 6,
+        (_, Some(0), _) => 2,
+        (_, Some(2 | 4), _) => 3,
+        (_, Some(3 | 5), _) => 4,
+        (_, Some(1), Some(1)) => 1,
+        (_, Some(1), _) => 5,
+        _ => 0,
     }
 }
 
@@ -255,6 +313,16 @@ mod tests {
     #[test]
     fn this_pc_answers_without_administrator_rights() {
         crate::worker::prepare();
-        assert!(state(home()).is_some());
+        assert!(!is_told() || state(home()).is_some());
+    }
+
+    #[test]
+    fn three_answers_make_one_state() {
+        let of = |lock, conversion, protection| State::of(numbers(lock, conversion, protection));
+        assert_eq!(of(Some(1), None, Some(2)), State::Locked);
+        assert_eq!(of(Some(0), Some(0), Some(0)), State::Off);
+        assert_eq!((of(Some(0), Some(2), Some(0)), of(Some(0), Some(3), Some(0))), (State::Encrypting, State::Decrypting));
+        assert_eq!((of(Some(0), Some(1), Some(1)), of(Some(0), Some(1), Some(0))), (State::On, State::Paused));
+        assert_eq!(of(None, None, None), State::Impossible);
     }
 }

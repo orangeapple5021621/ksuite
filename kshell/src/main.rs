@@ -2,6 +2,7 @@
 
 mod adopt;
 mod apps;
+mod arrivals;
 mod autostart;
 mod bar;
 mod claims;
@@ -63,7 +64,7 @@ fn main() {
         ["--fill", window] => with_shell(|| dialogs::fill(HWND(window.parse::<isize>().unwrap_or(0) as *mut _))),
         ["--usurp", window] => usurp::usurp(HWND(window.parse::<isize>().unwrap_or(0) as *mut _)),
         ["--command"] => with_shell(command::show),
-        ["--insert", page] => insert::show(if page == "clips" { insert::Page::Clips } else { insert::Page::Emoji }),
+        ["--insert", page] => insert::show(insert::Page::named(page)),
         ["--shot-insert", page, path] => insert::shot(page, path).unwrap(),
         ["--shot-command", path] => command::shot(path).unwrap(),
         ["--run", target] => with_shell(|| apps::execute(target, "open")),
@@ -74,6 +75,7 @@ fn main() {
         ["--browser", program, option] => _ = std::process::Command::new(program).arg(option).spawn(),
         ["--warm"] => warm::browser(),
         ["--thumbnails"] => with_shell(|| _ = wallpaper::build()),
+        ["--arrived", letter] => with_shell(|| letter.chars().next().map_or((), arrivals::arrived)),
         ["--autostart"] => with_shell(autostart::run),
         ["--shell"] => host::run(),
         ["--desktop", "on"] => claims::take_shell(),

@@ -20,6 +20,8 @@ const KNOWN: [(&str, &str); 9] = [
     ("snippingtool", "ksnip.exe"), ("taskmgr", "ktask.exe"), ("wt", "kterm.exe"), ("write", "knote.exe"),
     ("calc", "kcalc.exe"),
 ];
+/// The same for pages of Settings. Windows Home has only the first of these programs.
+const PAGES: [(&str, &str); 3] = [("regedit", "registry"), ("gpedit.msc", "policies"), ("secpol.msc", "rules")];
 const MOST: usize = 26;
 const ROWS: usize = 5;
 const SHADE: f32 = 36.0;
@@ -230,6 +232,15 @@ fn run(line: &str, as_administrator: bool) -> bool {
         return true;
     }
     let name = target.to_lowercase();
+    if let Some((_, page)) = PAGES.iter().find(|(known, _)| words.is_empty() && *known == name.trim_end_matches(".exe")) {
+        if kit::sibling("ksettings.exe").is_some_and(|settings| std::process::Command::new(settings).arg(page).spawn().is_ok()) {
+            return true;
+        }
+    }
+    if words.is_empty() && name.trim_end_matches(".exe") == "charmap" {
+        crate::spawn(&["--insert", "symbols"]);
+        return true;
+    }
     let ours = KNOWN.iter().find(|(known, _)| *known == name.trim_end_matches(".exe")).and_then(|(_, program)| kit::sibling(program));
     let target = ours.unwrap_or(target);
     let is_site = !line.contains([' ', '\\']) && line.contains('.');

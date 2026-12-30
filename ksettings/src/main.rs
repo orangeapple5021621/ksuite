@@ -7,6 +7,8 @@ mod night;
 mod pages;
 mod picker;
 mod radio;
+mod policy;
+mod regfile;
 mod rows;
 mod setup;
 #[cfg(test)]
@@ -35,15 +37,20 @@ fn main() {
             worker::prepare();
             std::process::exit(!admin::run(change) as i32);
         }
-        [page, ..] => run(Page::named(page)),
-        [] => run(None),
+        ["registry", file] => {
+            pages::tools::registry::take_in(file);
+            run(Some(Page::Registry), false);
+        }
+        [page, ..] => run(Page::named(page), true),
+        [] => run(None, true),
     }
 }
 
-fn run(page: Option<Page>) {
+/// Goes on in the window that is there already, if it may.
+fn run(page: Option<Page>, may_share: bool) {
     kit::window::init();
     unsafe {
-        if let Ok(open) = FindWindowW(w!("ksuite"), w!("Settings")) {
+        if let Some(open) = FindWindowW(w!("ksuite"), w!("Settings")).ok().filter(|_| may_share) {
             if IsIconic(open).as_bool() {
                 let _ = ShowWindow(open, SW_RESTORE);
             }

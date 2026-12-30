@@ -73,6 +73,10 @@ pub enum Page {
     Indexing,
     Repairs,
     Backups,
+    Pools,
+    Registry,
+    Rules,
+    Policies,
 }
 
 pub const PAGES: [(Page, &str, &str); 19] = [
@@ -98,9 +102,10 @@ pub const PAGES: [(Page, &str, &str); 19] = [
 ];
 
 /// The pages behind "Tools": what they are called and for, and with which others they stand.
-pub const TOOLS: [(Page, &str, &str, &str, &str); 24] = [
+pub const TOOLS: [(Page, &str, &str, &str, &str); 28] = [
     (Page::Drivers, "Devices and drivers", "\u{E950}", "Every part of this PC, and what makes it work", "The PC"),
     (Page::Disks, "Disks", "\u{EDA2}", "Drives, their letters and sizes, checking and formatting", "The PC"),
+    (Page::Pools, "Storage pools", "\u{EDA2}", "Several drives as one, or everything kept twice", "The PC"),
     (Page::Adapters, "Network adapters and VPN", "\u{E839}", "Cables, Wi-Fi, fixed addresses and VPN connections", "The PC"),
     (Page::Sounds, "Sound devices", "\u{E7F5}", "Quality, effects and names of speakers and microphones", "The PC"),
     (Page::Controllers, "Game controllers", "\u{E7FC}", "What sticks and buttons say, and whether they shake", "The PC"),
@@ -111,6 +116,8 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 24] = [
     (Page::People, "People", "\u{E716}", "Who may use this PC, and what they may do", "The PC"),
     (Page::Backups, "Backups", "\u{E777}", "Copies of your files on another drive, again and again", "Safety"),
     (Page::Encryption, "Encryption", "\u{E72E}", "Whether a stolen drive can be read", "Safety"),
+    (Page::Rules, "Rules", "\u{E72E}", "For passwords and signing in, and what somebody set for the whole PC", "Safety"),
+    (Page::Policies, "All rules", "\u{E9F9}", "Everything that Windows and its programs can be told or forbidden", "Safety"),
     (Page::Secrets, "Saved passwords", "\u{E8D7}", "What Windows and programs sign in with by themselves", "Safety"),
     (Page::Certificates, "Certificates", "\u{EB95}", "Whom this PC believes, and what was added to that", "Safety"),
     (Page::Repairs, "Repairs", "\u{E90F}", "No internet, no sound, failing updates or a damaged Windows", "Windows"),
@@ -120,6 +127,7 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 24] = [
     (Page::Features, "Windows features", "\u{E9F5}", "Parts of Windows to switch on and off", "Windows"),
     (Page::Folders, "Files and folders", "\u{E8B7}", "Hidden files, endings of names, and what is remembered", "Windows"),
     (Page::Indexing, "Search index", "\u{E721}", "What Windows reads beforehand to find it faster", "Windows"),
+    (Page::Registry, "Registry", "\u{E8F1}", "Every setting of Windows and its programs as it is kept", "Windows"),
     (Page::Variables, "Variables", "\u{E943}", "Names and folders that every program can read", "Windows"),
     (Page::Effects, "Visual effects", "\u{E771}", "Shadows and movements of Windows and older programs", "Windows"),
     (Page::Events, "Events", "\u{E7BA}", "Errors and warnings that were written down", "Windows"),
@@ -282,6 +290,11 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Updates fail again and again", "windows update error stuck download", Page::Repairs),
     ("Windows itself is damaged", "sfc scannow dism restorehealth corrupt system files", Page::Repairs),
     ("The PC crashes for no reason", "memory diagnostic mdsched ram test blue screen bsod", Page::Repairs),
+    ("Storage pools", "storage spaces raid mirror parity several drives one", Page::Pools),
+    ("Registry", "regedit registry editor hkey hklm hkcu reg file", Page::Registry),
+    ("Rules", "secpol local security policy managed by your organization", Page::Rules),
+    ("All rules", "group policy gpedit local policies administrative templates admx rsop", Page::Policies),
+    ("A password needs at least", "password length complexity age lockout policy", Page::Rules),
     ("Backups", "file history backup copies restore versions old", Page::Backups),
     ("Visual effects", "performance options animations shadows smooth fonts", Page::Effects),
     ("More clocks", "time zone world additional other", Page::Time),
@@ -316,6 +329,7 @@ impl Page {
         match self {
             Self::Controllers => Some(50),
             Self::Encryption | Self::Indexing => Some(1500),
+            Self::Pools => Some(3000),
             _ => None,
         }
     }

@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Asks for a window between the wallpaper and the icons.
 const MAKE_ROOM: u32 = 0x052C;
 const DESKTOP: &str = r"Control Panel\Desktop";
+const CLAIM: usize = 1;
 
 thread_local! {
     static BOARD: Cell<Option<Win>> = const { Cell::new(None) };
@@ -34,13 +35,22 @@ pub fn lay(board: Win) -> Result<HWND> {
         let ground =
             CreateWindowExW(WS_EX_TOOLWINDOW, w!("Progman"), w!("Program Manager"), WS_POPUP, left, top, right - left, bottom - top, None, None, Some(instance), None)?;
         let _ = SetPropW(ground, kit::sight::OWN_DESKTOP, Some(HANDLE(ground.0)));
-        if GetShellWindow().is_invalid() {
-            kit::window::appoint(s!("SetShellWindow"), ground);
-            hide_minimised(ground);
+        if !become_the_desktop(ground) {
+            SetTimer(Some(ground), CLAIM, 300, None);
         }
         let _ = ShowWindow(ground, SW_SHOWNOACTIVATE);
         Ok(ground)
     }
+}
+
+/// There is only one place for it, and an Explorer that is still ending keeps that for a while.
+unsafe fn become_the_desktop(ground: HWND) -> bool {
+    let is_free = GetShellWindow().is_invalid();
+    if is_free {
+        kit::window::appoint(s!("SetShellWindow"), ground);
+        hide_minimised(ground);
+    }
+    is_free
 }
 
 /// Without this, Windows turns minimised windows into small title bars in the corner of the screen.
@@ -61,6 +71,11 @@ fn everything() -> RECT {
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
+        WM_TIMER if w.0 == CLAIM => {
+            if become_the_desktop(window) {
+                let _ = KillTimer(Some(window), CLAIM);
+            }
+        }
         WM_WINDOWPOSCHANGING => {
             let to = &mut *(l.0 as *mut WINDOWPOS);
             to.hwndInsertAfter = HWND_BOTTOM;

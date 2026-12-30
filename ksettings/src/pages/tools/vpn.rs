@@ -163,7 +163,7 @@ impl Entry {
     }
 
     fn set_kind(&mut self, kind: usize) {
-        const HOW_TO_SIGN_IN: u32 = RASEO_RequireEAP | RASEO_RequireMsCHAP2 | RASEO_RequireMsCHAP | RASEO_RequireCHAP | RASEO_RequirePAP;
+        const HOW_TO_SIGN_IN: u32 = RASEO_RequireEAP | RASEO_RequireMsCHAP2 | RASEO_RequireMsCHAP | RASEO_RequireCHAP | RASEO_RequirePAP | RASEO_RequireEncryptedPw;
         /// The number of "a name and a password" among the ways to sign in with IKEv2.
         const NAME_AND_PASSWORD: u32 = 26;
         let (_, number, adapter) = KINDS[kind];
@@ -172,7 +172,8 @@ impl Entry {
         entry.szDeviceName = [0; 129];
         fill(&mut entry.szDeviceName, adapter);
         let is_ikev2 = number == VS_Ikev2Only;
-        entry.dwfOptions = entry.dwfOptions & !HOW_TO_SIGN_IN | if is_ikev2 { RASEO_RequireEAP } else { RASEO_RequireMsCHAP2 };
+        // IKEv2 brings its own protection for the password, and Windows refuses to hear about it twice.
+        entry.dwfOptions = entry.dwfOptions & !HOW_TO_SIGN_IN | if is_ikev2 { RASEO_RequireEAP } else { RASEO_RequireMsCHAP2 | RASEO_RequireEncryptedPw };
         entry.dwCustomAuthKey = if is_ikev2 { NAME_AND_PASSWORD } else { 0 };
         entry.dwfOptions2 = entry.dwfOptions2 & !RASEO2_UsePreSharedKey | if kind == WITH_A_KEY { RASEO2_UsePreSharedKey } else { 0 };
     }
@@ -189,7 +190,7 @@ impl Entry {
     fn new(server: &str, kind: usize) -> Option<Self> {
         let mut own = Self::read("")?;
         let entry = &mut own.0;
-        entry.dwfOptions = RASEO_RequireDataEncryption | RASEO_RequireEncryptedPw | RASEO_PreviewUserPw;
+        entry.dwfOptions = RASEO_RequireDataEncryption | RASEO_PreviewUserPw;
         entry.dwfOptions2 = RASEO2_Internet | RASEO2_DontNegotiateMultilink | RASEO2_ReconnectIfDropped;
         entry.dwType = RASET_Vpn;
         entry.dwEncryptionType = ET_Require;
@@ -365,7 +366,11 @@ mod tests {
             entry.take_everything(false);
         });
         let made = Entry::read(&name).unwrap();
-        assert!(made.server() == "other.invalid" && made.kind() == 1 && !made.takes_everything() && lines(&name).is_empty());
+        assert_eq!((made.server().as_str(), made.kind(), made.takes_everything(), lines(&name)), ("other.invalid", 1, false, Vec::new()));
+        for kind in 0..KINDS.len() {
+            change(&name, |entry| entry.set_kind(kind));
+            assert_eq!(Entry::read(&name).map(|entry| entry.kind()), Some(kind));
+        }
         forget(&name);
         assert!(!names().contains(&name));
     }

@@ -539,7 +539,8 @@ fn lines_of(text: &mut Text, row: &Row, w: f32) -> Vec<String> {
     let starts: Vec<usize> = text.rows(&row.note, SMALL, room).into_iter().map(|start| start as usize).collect();
     let ends = starts.iter().skip(1).copied().chain([row.note.len()]);
     let mut lines: Vec<String> = starts.iter().zip(ends).map(|(from, to)| row.note[*from..to].trim_end().to_string()).collect();
-    if lines.len() > LINES {
+    let has_room = matches!(&row.control, Control::Value(value) if value.is_empty());
+    if lines.len() > LINES && !has_room {
         lines.truncate(LINES - 1);
         lines.push(text.fit(&row.note[starts[LINES - 1]..], SMALL, room));
     }
@@ -1394,8 +1395,9 @@ mod tests {
         let (mut view, mut canvas) = view(vec![
             Row::button("", "Short", "Press", || {}).note("One line"),
             Row::button("", "Long", "Press", || {}).note(long.clone()),
-            Row::value("", "Endless", "").note(endless),
+            Row::button("", "Endless", "Press", || {}).note(endless.clone()),
             Row::switch("", "Last", false, |_| {}),
+            Row::value("", "Only words", "").note(endless),
         ]);
         view.draw(&mut canvas, 0.0);
         let notes = view.rooms[0].notes.clone();
@@ -1403,6 +1405,7 @@ mod tests {
         assert!(notes[1].len() > 1 && notes[1].join(" ") == long.trim_end());
         assert_eq!(notes[2].len(), LINES);
         assert!(notes[3].is_empty());
+        assert!(notes[4].len() > LINES, "nothing is cut where nothing else is said");
         let rows = view.layout().1;
         for pair in rows.windows(2) {
             assert_eq!(pair[0].1.bottom(), pair[1].1.y);

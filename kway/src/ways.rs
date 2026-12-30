@@ -32,7 +32,10 @@ const PAGES: &[(&str, &[&str])] = &[
     ("network", &["inetcpl.cpl"]),
     ("people", &["lusrmgr.msc", "netplwiz.exe"]),
     ("power", &["powercfg.cpl"]),
+    ("registry", &["regedt32.exe"]),
     ("repairs", &["msdt.exe", "mdsched.exe"]),
+    ("policies", &["gpedit.msc", "rsop.msc"]),
+    ("rules", &["secpol.msc"]),
     ("secrets", &["credwiz.exe"]),
     ("services", &["services.msc"]),
     ("shares", &["fsmgmt.msc", "shrpubw.exe"]),
@@ -46,7 +49,7 @@ const PAGES: &[(&str, &[&str])] = &[
 ];
 
 /// Those that need more than a page.
-const OTHERS: [&str; 7] = ["calc.exe", "control.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe"];
+const OTHERS: [&str; 8] = ["calc.exe", "charmap.exe", "control.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe"];
 
 /// Every file of Windows whose work is done by ours.
 pub fn files() -> impl Iterator<Item = &'static str> {
@@ -63,7 +66,6 @@ const PANELS: &[(&str, &[&str])] = &[
     ("controllers", &["gamecontrollers"]),
     ("devices", &["devicesandprinters", "printers", "scannersandcameras", "bluetoothdevices"]),
     ("backups", &["filehistory", "backupandrestorecenter", "backupandrestore"]),
-    ("disks", &["storagespaces"]),
     ("display", &["display", "colormanagement"]),
     ("drivers", &["devicemanager"]),
     ("encryption", &["bitlockerdriveencryption"]),
@@ -75,6 +77,7 @@ const PANELS: &[(&str, &[&str])] = &[
     ("notifications", &["notificationareaicons"]),
     ("people", &["userpasswords2"]),
     ("plugged", &["autoplay"]),
+    ("pools", &["storagespaces"]),
     ("power", &["poweroptions"]),
     ("repairs", &["troubleshooting"]),
     ("secrets", &["credentialmanager"]),
@@ -99,6 +102,7 @@ pub fn lead(program: &str, words: &[String]) -> Way {
         "taskmgr.exe" | "resmon.exe" | "perfmon.exe" | "perfmon.msc" => Way::Program("ktask.exe", Vec::new()),
         "notepad.exe" => Way::Program("knote.exe", words.into()),
         "calc.exe" => Way::Program("kcalc.exe", Vec::new()),
+        "charmap.exe" => Way::Program("kshell.exe", vec!["--insert".into(), "symbols".into()]),
         name if TALKATIVE.contains(&name) && first.starts_with(['/', '-']) => Way::Original,
         name => page(PAGES, name),
     }
@@ -142,6 +146,7 @@ mod tests {
         assert_eq!(go(r"C:\Windows\System32\SndVol.exe", &["-f", "123"]), Way::Page("sound"));
         assert_eq!(go(r"C:\Windows\System32\devmgmt.msc", &[]), Way::Page("drivers"));
         assert_eq!(go("sysdm.cpl,,3", &[]), Way::Page("system"));
+        assert_eq!(go(r"C:\Windows\System32\gpedit.msc", &[]), Way::Page("policies"));
         assert_eq!(go("control.exe", &[]), Way::Page("tools"));
         assert_eq!(go("control", &["mmsys.cpl,,1"]), Way::Page("sounds"));
         assert_eq!(go("control", &["/name", "Microsoft.PowerOptions"]), Way::Page("power"));
@@ -163,7 +168,7 @@ mod tests {
     fn what_only_windows_can_do_stays_with_it() {
         assert_eq!(go("cleanmgr.exe", &["/autoclean", "/d", "C:"]), Way::Original);
         assert_eq!(go("cleanmgr.exe", &[]), Way::Page("storage"));
-        assert_eq!(go(r"C:\Windows\System32\gpedit.msc", &[]), Way::Original);
+        assert_eq!(go(r"C:\Windows\System32\comexp.msc", &[]), Way::Original);
         assert_eq!(go("control", &["/name", "Microsoft.PhoneAndModem"]), Way::Original);
     }
 

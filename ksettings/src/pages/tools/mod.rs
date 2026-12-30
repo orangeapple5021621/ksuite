@@ -15,7 +15,11 @@ mod indexing;
 pub mod people;
 mod plan;
 mod plugged;
+mod policies;
+mod pools;
+pub mod registry;
 mod repairs;
+mod rules;
 mod secrets;
 pub mod services;
 mod shares;
@@ -86,6 +90,20 @@ impl List {
         sought.split_whitespace().all(|part| words.contains(part))
     }
 
+    pub fn is_searched(&self) -> bool {
+        !self.sought.lock().unwrap().is_empty()
+    }
+
+    /// Forgets what was looked for and what is open.
+    pub fn reset(&self) {
+        self.open("");
+        self.sought.lock().unwrap().clear();
+    }
+
+    pub fn open(&self, id: &str) {
+        *self.open.lock().unwrap() = id.into();
+    }
+
     pub fn is_open(&self, id: &str) -> bool {
         *self.open.lock().unwrap() == id
     }
@@ -137,6 +155,9 @@ pub fn run(arguments: &[&str]) -> bool {
         ["index again"] => indexing::start_again().is_ok(),
         ["encryption", letter, what, folder, secret] => encryption::set(letter, what, folder, secret).is_ok(),
         ["repair", what] => repairs::run(what),
+        ["pool", what, which, drives] => pools::set(what, which, drives).is_ok(),
+        ["rule", what, to] => rules::set(what, to),
+        ["registry", file, sum] => registry::run(file, sum),
         ["look for devices"] => admin::quietly("pnputil.exe", &["/scan-devices"]),
         _ => false,
     }
@@ -168,6 +189,10 @@ pub fn read_one(page: Page) -> Vec<Group> {
         Page::Indexing => indexing::read(),
         Page::Repairs => repairs::read(),
         Page::Backups => backups::read(),
+        Page::Pools => pools::read(),
+        Page::Registry => registry::read(),
+        Page::Rules => rules::read(),
+        Page::Policies => policies::read(),
         _ => Vec::new(),
     })
 }

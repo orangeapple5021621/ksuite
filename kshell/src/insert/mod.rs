@@ -1,10 +1,11 @@
-//! Win+. and Win+V without Explorer: a small panel with emoji and with what was copied before. What is chosen goes
+//! Win+. and Win+V without Explorer: a small panel with emoji, symbols and what was copied before. What is chosen goes
 //! to the window that was in front.
 
 mod clips;
 mod letters;
 
 use clips::{Body, Clip};
+use letters::Set;
 use kit::window::{key_down, pointer, screen_at, switch_to};
 use kit::{rgba, theme, Align, Button, Canvas, Event, Input, Rect, Spring, Sprite, Style, Text, View, Win};
 use std::collections::HashMap;
@@ -27,14 +28,36 @@ const LETTER: f32 = 32.0;
 const TITLE: f32 = 26.0;
 const WORDS: f32 = 52.0;
 const PICTURE: f32 = 96.0;
+/// The line that says what a symbol is called.
+const FOOT: f32 = 30.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Emoji,
+    Symbols,
     Clips,
 }
 
-const PAGES: [(Page, &str, &str); 2] = [(Page::Emoji, "Emoji", "Search emoji"), (Page::Clips, "Clipboard", "Search what you copied")];
+const PAGES: [(Page, &str, &str); 3] =
+    [(Page::Emoji, "Emoji", "Search emoji"), (Page::Symbols, "Symbols", "Search symbols by name"), (Page::Clips, "Clipboard", "Search what you copied")];
+
+impl Page {
+    pub fn named(name: &str) -> Self {
+        match name {
+            "clips" => Page::Clips,
+            "symbols" => Page::Symbols,
+            _ => Page::Emoji,
+        }
+    }
+
+    fn letters(self) -> Option<&'static Set> {
+        match self {
+            Page::Emoji => Some(&letters::EMOJI),
+            Page::Symbols => Some(&letters::SYMBOLS),
+            Page::Clips => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Spot {
@@ -136,8 +159,9 @@ impl Insert {
         new
     }
 
-    fn list() -> Rect {
-        Rect::new(SHADE, SHADE + HEAD, CARD.0, CARD.1 - HEAD - 8.0)
+    fn list(&self) -> Rect {
+        let foot = if self.page == Page::Symbols { FOOT } else { 8.0 };
+        Rect::new(SHADE, SHADE + HEAD, CARD.0, CARD.1 - HEAD - foot)
     }
 
     fn tab(i: usize) -> Rect {
@@ -147,17 +171,17 @@ impl Insert {
     /// Everything in the list, measured from its beginning.
     fn lay_out(&mut self) {
         (self.spots, self.titles, self.long) = (Vec::new(), Vec::new(), 0.0);
-        match self.page {
-            Page::Emoji => self.lay_out_letters(),
-            Page::Clips => self.lay_out_clips(),
+        match self.page.letters() {
+            Some(set) => self.lay_out_letters(set),
+            None => self.lay_out_clips(),
         }
         self.long += 4.0;
         (self.chosen, self.roll) = (0, Spring::default());
     }
 
-    fn lay_out_letters(&mut self) {
-        let recent = letters::Group { name: "Used last", letters: if self.find.is_empty() { letters::recent() } else { Vec::new() } };
-        let groups = std::iter::once(recent).filter(|group| !group.letters.is_empty()).chain(letters::find(self.find.text()));
+    fn lay_out_letters(&mut self, set: &Set) {
+        let recent = letters::Group { name: "Used last", letters: if self.find.is_empty() { set.recent() } else { Vec::new() } };
+        let groups = std::iter::once(recent).filter(|group| !group.letters.is_empty()).chain(set.find(self.find.text()));
         for group in groups {
             self.titles.push((self.long, group.name));
             let top = self.long + TITLE;
@@ -192,22 +216,25 @@ impl Insert {
         if self.page != page {
             self.page = page;
             self.find.clear();
+            // Each set of letters has a font of its own.
+            self.painter = None;
+            self.painted.clear();
             self.lay_out();
         }
     }
 
     fn scroll(&mut self, by: f32) {
-        self.roll.to = (self.roll.to + by).clamp(0.0, (self.long - Self::list().h).max(0.0));
+        self.roll.to = (self.roll.to + by).clamp(0.0, (self.long - self.list().h).max(0.0));
     }
 
     /// Where something from the list is on the card now.
     fn shown(&self, area: Rect) -> Rect {
-        let list = Self::list();
+        let list = self.list();
         Rect { x: area.x + list.x, y: area.y + list.y - self.roll.x, ..area }
     }
 
     fn at(&self, x: f32, y: f32) -> Option<usize> {
-        self.spots.iter().position(|(area, _)| Self::list().has(x, y) && self.shown(*area).has(x, y))
+        self.spots.iter().position(|(area, _)| self.list().has(x, y) && self.shown(*area).has(x, y))
     }
 
     /// The cross in the corner of what was copied.
@@ -231,7 +258,7 @@ impl Insert {
                 next.map_or(self.chosen, |(i, _)| i)
             }
         };
-        let (area, list) = (self.spots[self.chosen].0, Self::list().h);
+        let (area, list) = (self.spots[self.chosen].0, self.list().h);
         // The first row keeps its title.
         let above = if area.y <= TITLE { 0.0 } else { area.y - 6.0 };
         self.roll.to = self.roll.to.clamp((area.bottom() + 6.0 - list).max(0.0), above.max((area.bottom() + 6.0 - list).max(0.0)));
@@ -276,7 +303,9 @@ impl Insert {
     fn hand_over(&self) {
         let is_ready = match (self.taken, &self.known) {
             (Some(Spot::Letter(letter)), _) => {
-                letters::remember(letter);
+                if let Some(set) = self.page.letters() {
+                    set.remember(letter);
+                }
                 true
             }
             (Some(Spot::Clip(i)), Known::Clips(clips)) => clips[i].take(),
@@ -285,14 +314,18 @@ impl Insert {
         if !is_ready {
             return;
         }
-        switch_to(self.back);
+        // It may have been a box that is gone by now. Then this goes to whatever Windows put in front instead.
+        let is_there = unsafe { IsWindow(Some(self.back)) }.as_bool();
+        let back = if is_there { self.back } else { unsafe { GetForegroundWindow() } };
+        switch_to(back);
         const PATIENCE: usize = 40;
         let is_back = (0..PATIENCE).any(|_| {
             std::thread::sleep(Duration::from_millis(15));
-            unsafe { GetForegroundWindow() == self.back }
+            unsafe { GetForegroundWindow() == back }
         });
         match self.taken {
-            Some(Spot::Letter(letter)) if is_back => type_text(letter),
+            Some(Spot::Letter(letter)) if is_back && takes_text(back) => type_text(letter),
+            Some(Spot::Letter(letter)) => kit::input::copy(letter),
             Some(Spot::Clip(_)) if is_back => press_paste(),
             _ => {}
         }
@@ -324,11 +357,16 @@ impl Insert {
             self.text.draw(c, hint, Style::ui(13.5, 400), (words.x, y), Align::Left, theme::faint().fade(seen));
         }
         self.find.draw(c, &mut self.text, Style::ui(13.5, 400), words, theme::ink().fade(seen));
-        c.clipped(Self::list(), |c| self.draw_list(c, seen));
+        c.clipped(self.list(), |c| self.draw_list(c, seen));
+        if let (Page::Symbols, Some((_, Spot::Letter(letter)))) = (self.page, self.spots.get(self.chosen)) {
+            let about = letters::SYMBOLS.words(letter).map(letters::about).unwrap_or_default();
+            let y = card.bottom() - FOOT / 2.0;
+            self.text.draw_fit(c, &about, Style::ui(12.0, 400), (card.x + EDGE + 6.0, y), card.w - EDGE * 2.0 - 12.0, theme::muted().fade(seen));
+        }
     }
 
     fn draw_list(&mut self, c: &mut Canvas, seen: f32) {
-        let list = Self::list();
+        let list = self.list();
         let is_near = |area: Rect| area.bottom() > list.y && area.y < list.bottom();
         for (y, name) in self.titles.clone() {
             let area = self.shown(Rect::new(EDGE + 6.0, y, 200.0, TITLE));
@@ -363,7 +401,7 @@ impl Insert {
             (Page::Clips, Known::Off) => "Windows does not keep what you copy yet",
             (Page::Clips, Known::Denied) => "Windows does not say what was copied",
             (Page::Clips, Known::Clips(clips)) if clips.is_empty() => "What you copy from now on appears here",
-            (Page::Emoji, _) | (Page::Clips, Known::Clips(_)) if self.spots.is_empty() => "Nothing found",
+            (Page::Emoji | Page::Symbols, _) | (Page::Clips, Known::Clips(_)) if self.spots.is_empty() => "Nothing found",
             _ => return,
         };
         self.text.draw(c, said, Style::ui(13.0, 400), (list.centre().0, list.y + 120.0), Align::Centre, theme::muted().fade(seen));
@@ -372,7 +410,7 @@ impl Insert {
     fn draw_letter(&mut self, c: &mut Canvas, letter: &'static str, area: Rect, seen: f32) {
         let side = (LETTER * c.scale).round().max(1.0);
         if self.painter.is_none() {
-            self.painter = letters::Painter::new(side as usize).ok();
+            self.painter = self.page.letters().and_then(|set| letters::Painter::new(side as usize, set).ok());
         }
         let painter = &self.painter;
         let picture = self.painted.entry(letter).or_insert_with(|| painter.as_ref()?.paint(letter).ok());
@@ -420,6 +458,11 @@ impl Insert {
     }
 }
 
+/// Nobody can write on the desktop.
+fn takes_text(window: HWND) -> bool {
+    !window.is_invalid() && !kit::sight::is_desktop_part(window)
+}
+
 fn press(inputs: &[INPUT]) {
     unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
 }
@@ -461,9 +504,9 @@ impl View for Insert {
             Event::Key(key) => match VIRTUAL_KEY(key) {
                 VK_ESCAPE => self.leave(win),
                 VK_RETURN => self.choose(win, self.chosen),
-                VK_TAB => self.turn_to(if self.page == Page::Emoji { Page::Clips } else { Page::Emoji }),
+                VK_TAB => self.turn_to(PAGES[(self.page as usize + 1) % PAGES.len()].0),
                 key @ (VK_UP | VK_DOWN) => self.walk(key),
-                key @ (VK_LEFT | VK_RIGHT) if self.page == Page::Emoji && !key_down(VK_SHIFT) => self.walk(key),
+                key @ (VK_LEFT | VK_RIGHT) if self.page != Page::Clips && !key_down(VK_SHIFT) => self.walk(key),
                 VK_DELETE if self.find.is_empty() => self.drop_clip(self.chosen),
                 _ => {
                     if self.find.key(key) {
@@ -513,7 +556,7 @@ impl View for Insert {
 pub fn shot(page: &str, path: &str) -> std::io::Result<()> {
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     kit::settings::Settings::load();
-    let mut insert = Insert::new(if page == "clips" { Page::Clips } else { Page::Emoji }, HWND::default());
+    let mut insert = Insert::new(Page::named(page), HWND::default());
     if page == "off" {
         (insert.page, insert.known) = (Page::Clips, Known::Off);
         insert.lay_out();
@@ -557,6 +600,6 @@ mod tests {
         insert.walk(VK_UP);
         assert_eq!(insert.spots[insert.chosen].0.y, from.y);
         (0..500).for_each(|_| insert.walk(VK_DOWN));
-        assert!(insert.roll.to + Insert::list().h <= insert.long.max(Insert::list().h) + 6.0);
+        assert!(insert.roll.to + insert.list().h <= insert.long.max(insert.list().h) + 6.0);
     }
 }

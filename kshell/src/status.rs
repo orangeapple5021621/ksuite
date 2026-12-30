@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(parent, std::process::id());
         assert_eq!(own, program_of(parent));
         assert_eq!(parent_of(u32::MAX), 0);
-        assert!(is_running(w!("explorer.exe")) && !is_running(w!("explorer")));
+        assert!(is_running(w!("winlogon.exe")) && !is_running(w!("winlogon")));
     }
 
     /// `cargo test --release -p kshell cost -- --ignored --nocapture`
