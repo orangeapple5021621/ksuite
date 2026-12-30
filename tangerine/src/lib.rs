@@ -64,11 +64,11 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
     let words: Vec<String> = std::env::args().skip(1).collect();
     let door = door::asked(door::ASKED);
     let is_part = words.iter().any(|word| word.starts_with("--type="));
-    let first = if door.is_none() && !is_part { turn::begin(words.iter().any(|word| word == bring::SWITCH)) } else { None };
+    let first = if door.is_none() && !is_part { turn::begin() } else { None };
     if first.is_some() {
         let (moves, brings) = (move_in::is_due(), bring::is_due());
         // Kcord shows that something is coming by itself.
-        if web::asked(&words).is_none() {
+        if !web::is_meant(&words) {
             loading::show(moves || brings);
         }
         if moves && !move_in::run() {
@@ -114,7 +114,7 @@ pub unsafe extern "C" fn RunWinMain(instance: sys::HINSTANCE, _line: *const u8, 
     match first {
         Some(first) => first.done(),
         // The one that ran has just gone, and this one took its place.
-        None => _ = turn::hold(0),
+        None => _ = turn::hold(),
     }
     run_message_loop();
     turn::leave();
@@ -235,15 +235,28 @@ unsafe extern "system" fn on_fault(about: *mut windows::Win32::System::Diagnosti
 fn serve(words: Vec<String>, client: Option<&mut Client>) {
     match web::asked(&words) {
         Some(asked) => web::open(asked),
+        // A Kcord from before the engine was shared asks like this, and nobody wants a browser window for it.
+        None if web::is_meant(&words) => leave_if_empty(),
         None if tabs::is_empty() => tabs::begin(words, client),
         None => tabs::relaunched(words, client),
     }
 }
 
-/// Ends once neither a window nor Kcord's page is left.
+/// Ends once neither a window nor Kcord's page is left. It looks a moment later, because the engine can only be
+/// told to end while it runs, and the first wish comes before that.
 fn leave_if_empty() {
-    if tabs::is_empty() && !web::is_open() {
-        quit_message_loop();
+    post_task(ThreadId::UI, Some(&mut Leave::new()));
+}
+
+wrap_task! {
+    struct Leave;
+
+    impl Task {
+        fn execute(&self) {
+            if tabs::is_empty() && !web::is_open() {
+                quit_message_loop();
+            }
+        }
     }
 }
 

@@ -44,17 +44,32 @@ mod wire;
 mod write;
 
 use kit::{Event, Win};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use view::Chat;
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::DragAcceptFiles;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, SW_SHOWNORMAL};
+
+/// A copy of Kcord that lies somewhere else, on the desktop for one, stays as old as the day it was made, while
+/// the suite renews itself and its engine. So such a copy only starts the Kcord of the suite.
+fn hands_over(arguments: &[&str]) -> bool {
+    let (Ok(own), installed) = (std::env::current_exe(), kit::settings::folder().join("kcord.exe")) else { return false };
+    !cfg!(feature = "rehearse") && is_another(&own, &installed) && std::process::Command::new(installed).args(arguments).spawn().is_ok()
+}
+
+/// Whether both are there and are not the same file.
+fn is_another(own: &Path, installed: &Path) -> bool {
+    matches!((own.canonicalize(), installed.canonicalize()), (Ok(own), Ok(installed)) if own != installed)
+}
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     if let ["--shot", layout, w, h, out] = arguments[..] {
         return view::shot(layout, w, h, out);
+    }
+    if hands_over(&arguments) {
+        return;
     }
     // The suite is being removed.
     if arguments == ["--forget"] {
@@ -92,4 +107,18 @@ fn main() {
     // The page can't end while it stands in a window that listens to nobody.
     let _ = unsafe { DestroyWindow(win.hwnd) };
     page::settle();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_copy_elsewhere_hands_over() {
+        let own = std::env::current_exe().unwrap();
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("explorer.exe");
+        assert!(is_another(&own, &system) && !is_another(&own, &own) && !is_another(&own, Path::new(r"C:\no such folder\kcord.exe")));
+        // The same file under another spelling is still the same.
+        assert!(!is_another(&own, &own.parent().unwrap().join(".").join(own.file_name().unwrap())));
+    }
 }

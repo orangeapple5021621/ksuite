@@ -118,6 +118,8 @@ wrap_task! {
             if replace(&wish(), asked.to_string().as_bytes()).is_ok() {
                 LEAVES.store(true, Relaxed);
                 tabs::close_all();
+                // Bringing things in needs the engine to end, and it stays for as long as Kcord's page is open.
+                crate::web::close_all();
             }
         }
     }

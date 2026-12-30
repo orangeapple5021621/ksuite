@@ -2,11 +2,13 @@
 //! alone. Who comes later waits until that is done, and for one that is just leaving until it is gone.
 
 use crate::home_folder;
+use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::*;
 
-const LEAVING: u32 = 20_000;
+const LEAVING: Duration = Duration::from_secs(20);
+const LOOKS: Duration = Duration::from_millis(40);
 /// Moving in from another browser takes a while.
 const PREPARING: u32 = 20 * 60 * 1000;
 
@@ -30,15 +32,23 @@ fn is_leaving() -> bool {
     true
 }
 
-/// Tells whether Tangerine is not running yet. The mark that says so lasts as long as this process. `follows` is for
-/// the one that was started by a Tangerine on its way out.
-pub fn begin(follows: bool) -> Option<First> {
+/// Tells whether Tangerine is not running yet. The mark that says so lasts as long as this process. One that is on
+/// its way out is waited for; one that runs is joined at once, also by who was started to follow the one before it.
+pub fn begin() -> Option<First> {
     unsafe {
         let prepares = CreateMutexW(None, false, &name("prepares")).ok()?;
         is_mine(prepares, PREPARING);
-        let patience = if follows || is_leaving() { LEAVING } else { 0 };
-        if hold(patience) {
-            return Some(First { prepares });
+        let since = Instant::now();
+        loop {
+            // Asked first: one that goes between the two questions has let go of its mark by the second.
+            let leaves = is_leaving();
+            if hold() {
+                return Some(First { prepares });
+            }
+            if !leaves || since.elapsed() > LEAVING {
+                break;
+            }
+            std::thread::sleep(LOOKS);
         }
         let _ = ReleaseMutex(prepares);
         let _ = CloseHandle(prepares);
@@ -47,9 +57,9 @@ pub fn begin(follows: bool) -> Option<First> {
 }
 
 /// Takes the mark of the one that runs, if nobody has it.
-pub fn hold(patience: u32) -> bool {
+pub fn hold() -> bool {
     let Ok(runs) = (unsafe { CreateMutexW(None, false, &name("runs")) }) else { return false };
-    let is_mine = is_mine(runs, patience);
+    let is_mine = is_mine(runs, 0);
     if !is_mine {
         let _ = unsafe { CloseHandle(runs) };
     }

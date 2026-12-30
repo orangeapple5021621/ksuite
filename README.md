@@ -182,7 +182,9 @@ without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen
 - **One engine for the browser and for Kcord.** Discord's own app in Kcord is one more page of the Tangerine that is running (`web.rs`), in
   a folder of its own beside the browser's (`User Data\Kcord`). Whichever of the two starts first runs the engine (`turn.rs`), the other
   one joins it, and it ends when the last window and Kcord's page are gone. Kcord and Tangerine talk through two pipes that Kcord makes
-  for this account alone, and Tangerine only takes them from the program that owns the window.
+  for this account alone, and Tangerine only takes them from the program that owns the window. Bringing things in from another browser
+  needs the engine to end, so it closes Kcord's page too, and Kcord asks for it again. A copy of `kcord.exe` outside the suite only
+  starts the installed one, because a copy doesn't renew itself and the engine does.
 
 ## Kcord
 

@@ -226,8 +226,19 @@ pub fn asked(words: &[String]) -> Option<Asked> {
     is_plain.then(|| Asked { parent, line: line.into() })
 }
 
+/// Whether these words are about Kcord's page at all, even if nothing can come of them.
+pub fn is_meant(words: &[String]) -> bool {
+    words.iter().any(|word| word.starts_with(ASKED))
+}
+
 pub fn is_open() -> bool {
     GUESTS.with_borrow(|guests| !guests.is_empty())
+}
+
+/// Closes Kcord's page for the engine to end. Kcord asks for it again by itself.
+pub fn close_all() {
+    let open: Vec<u32> = GUESTS.with_borrow(|guests| guests.keys().copied().collect());
+    open.into_iter().for_each(|id| _ = post_task(ThreadId::UI, Some(&mut Order::new(id, "quit".into()))));
 }
 
 /// Whether somebody looks at the page or talks through it, so that it needs what it has.
@@ -948,6 +959,8 @@ mod tests {
         for other in [&["--discord=4242"][..], &["--discord=x", "--line=a"], &["--discord=1", "--line="], &["--discord=1", r"--line=..\other"], &["https://discord.com/"]] {
             assert!(of(other).is_none(), "{other:?}");
         }
+        let meant = |words: &[&str]| is_meant(&words.iter().map(|word| word.to_string()).collect::<Vec<_>>());
+        assert!(meant(&["--discord=4242"]) && !meant(&["https://discord.com/", "--line=a"]));
     }
 
     #[test]
