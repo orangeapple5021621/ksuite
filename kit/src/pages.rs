@@ -72,6 +72,7 @@ pub const OTHERS: &[(&str, &[&str])] = &[
     ("encryption", &["deviceencryption"]),
     ("features", &["optionalfeatures"]),
     ("gaming", &["gaming", "xbox"]),
+    ("lean", &["privacy-feedback", "privacy-general", "privacy-activityhistory"]),
     ("look", &["personalization", "colors", "themes", "lockscreen", "fonts", "taskbar", "multitasking", "tabletmode"]),
     ("indexing", &["search-moredetails", "cortana-windowssearch"]),
     ("mouse", &["mouse", "devices-touchpad", "typing", "pen", "wheel", "clipboard", "keyboard-advanced", "devicestyping"]),

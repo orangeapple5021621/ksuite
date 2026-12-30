@@ -35,7 +35,13 @@ fn main() {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let done = match arguments[..] {
         ["--replace", on] => switch(Part::Replace, on == "on", replace),
-        ["--tune", on] => switch(Part::Tune, on == "on", optimise),
+        // Settings shows this.
+        ["--tune", "list"] => {
+            print!("{}", tune::list());
+            true
+        }
+        ["--tune", on] => switch(Part::Tune, on == "on", |on| optimise(on, "")),
+        ["--tune", on, topics] => optimise(on == "on", topics),
         ["--screens", on] => switch(Part::Screens, on == "on", open_ours),
         ["--apps", on] => switch(Part::Apps, on == "on", clear),
         ["--signin", on] => switch(Part::SignIn, on == "on", |on| machine::ask(&[Part::SignIn], on, &|| ())),
@@ -49,7 +55,8 @@ fn main() {
             install::clear(&install::active(), &|_| ());
             true
         }
-        ["--machine", parts, on, user] => Part::named(parts).is_some_and(|parts| machine::run(&parts, on == "on", user).unwrap_or(false)),
+        ["--machine", parts, how, user] => Part::named(parts).is_some_and(|parts| machine::run(&parts, how, user, None).unwrap_or(false)),
+        ["--machine", parts, how, user, topics] => Part::named(parts).is_some_and(|parts| machine::run(&parts, how, user, tune::named(topics).as_deref()).unwrap_or(false)),
         ["--guard", user] => {
             // A new version does by itself what `watch` does.
             if renew::refresh(user).is_none() {
@@ -58,7 +65,12 @@ fn main() {
             true
         }
         // The bar and Settings ask for these.
-        ["--renew", when] => When::named(when).is_some_and(renew::run),
+        ["--renew", when] => {
+            if when == "start" {
+                tune::keep_up_own();
+            }
+            When::named(when).is_some_and(renew::run)
+        }
         // An older version of this program has fetched this one and starts it.
         ["--quiet"] => std::process::exit(std::env::current_exe().ok().and_then(|own| Bundle::open(&own)).map_or(Outcome::Failed, |bundle| install::renew(&bundle)) as i32),
         ["--shot", page, zoom, out] => kit::scale::at(zoom.parse().unwrap_or(1.0), || view::shot(page, out)).is_ok(),
@@ -108,20 +120,26 @@ fn open_ours(on: bool) -> bool {
     asked & packages::bring_back(&kit::settings::folder().join(install::SCREENS)).is_ok_and(|missing| missing.is_empty())
 }
 
-/// Turns off what Windows does for Microsoft, or gives it back.
-fn optimise(on: bool) -> bool {
-    let home = kit::settings::folder();
-    let values = home.join(install::TUNED_VALUES);
+/// Turns off what Windows does for Microsoft, or gives it back: the topics with these names, or everything.
+fn optimise(on: bool, names: &str) -> bool {
+    let Some(topics) = tune::named(names) else { return false };
+    let has_apps = topics.contains(&tune::BACKGROUND);
+    tune::choose(&topics, on);
     if on {
-        let own = change::make(&tune::user(), &values).is_ok_and(|refused| refused.is_empty());
+        if !names.is_empty() {
+            install::choose(Part::Tune, true);
+        }
+        let own = tune::turn_off_own(Some(&topics));
         // The machine has to let go of its own apps first, and to take them back first below.
-        let asked = machine::ask(&[Part::Tune], true, &|| ());
-        install::clear(&[Part::Tune], &|_| ());
+        let asked = machine::ask_about(&[Part::Tune], true, Some(&topics), &|| ());
+        if has_apps {
+            install::clear(&[Part::Tune], &|_| ());
+        }
         own & asked
     } else {
-        change::undo(&values);
-        let asked = machine::ask(&[Part::Tune], false, &|| ());
-        asked & packages::bring_back(&home.join(install::TUNED)).is_ok_and(|missing| missing.is_empty())
+        tune::give_back_own(&topics);
+        let asked = machine::ask_about(&[Part::Tune], false, Some(&topics), &|| ());
+        asked & (!has_apps || packages::bring_back(&kit::settings::folder().join(install::TUNED)).is_ok_and(|missing| missing.is_empty()))
     }
 }
 

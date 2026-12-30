@@ -18,9 +18,13 @@ pub fn waits(version: Version) -> Result<()> {
     show(&text("K Suite has an update", "comes by itself while you are away.", version, "long", now))
 }
 
-/// A version has been installed without anybody watching.
-pub fn is_here(version: Version) -> Result<()> {
-    show(&text("K Suite was updated", "is here.", version, "short", ""))
+/// A version has been installed without anybody watching. `more` is how much it could turn off that nobody was asked about.
+pub fn is_here(version: Version, more: usize) -> Result<()> {
+    let (what, look) = match more {
+        0 => ("is here.".into(), ""),
+        _ => (format!("is here. It can turn off {more} more things that Windows does on its own."), "<action content='Have a look' activationType='protocol' arguments='ms-settings:privacy-feedback'/>"),
+    };
+    show(&text("K Suite was updated", &what, version, "short", look))
 }
 
 /// Takes back what is no longer true.

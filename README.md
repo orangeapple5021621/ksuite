@@ -98,7 +98,7 @@ open. If the new bar does not come up, the version before is back right away. Th
   are installed, the sign-in for Minecraft, the Game Bar on processors that have the large cache on one half only;
 - what was never opened: Teams, Outlook, To Do, Sticky Notes, Clipchamp, Phone Link, Solitaire, Candy Crush, TikTok and so on.
   An app that has saved something stays;
-- OneDrive, if nobody has signed in to it.
+- OneDrive, if nobody has signed in to it and its folder is empty.
 
 The Store, Photos, Camera, Media Player, Quick Assist, parental control, virus protection and the
 apps of the PC's maker stay. An app that is open goes at the next sign-in. What has gone once and is installed again is left
@@ -107,12 +107,29 @@ and microsoft.com/edge works then too.
 
 ## What it turns off
 
-`ksetup/src/tune.rs` has the lists, `ksetup --tune on|off` and a switch in Settings > Privacy do it and take it back:
+`ksetup/src/tune/lists.rs` has the lists. Settings > Tools > "Keep Windows lean" shows every single entry, turns each topic off
+or gives it back, and says what Windows has turned on again. `ksetup --tune on|off [topics]` does the same, `ksetup --tune list`
+prints it.
 
-- reports to Microsoft and the services and tasks behind them, suggestions and ads in Windows, the advertising ID, Recall and Copilot;
-- services that nobody misses: the search index (unless Outlook needs it), problem reports, diagnostics, offline maps and the like;
-- what is recorded while Windows starts, and Store apps that run unseen, except alarms and messengers;
-- a program of its own for every service: they share them, as they did before Windows 10.
+| Topic        | What goes |
+|--------------|-----------|
+| `reports`    | reports to Microsoft and the services and tasks behind them, problem reports, what is typed and written by hand |
+| `ads`        | ads and suggestions in Start, search, Settings, notifications and on the lock screen, the advertising ID |
+| `ai`         | Recall, Click to Do, Copilot, the AI in Paint, Notepad and Settings |
+| `background` | the search index (unless Outlook needs it), offline maps, records of how Windows starts, Store apps that run unseen, except alarms and messengers |
+| `devices`    | listening for phones and other PCs, and copies of apps and settings for the next PC. Stays with Phone Link or nearby sharing |
+| `makers`     | reports of NVIDIA, Office, Visual Studio, .NET, Intel, HP, AMD, Firefox and Google's updater, where they are installed |
+| `doors`      | asking the network for names (LLMNR) and for a proxy, starting what is on a stick, joining open Wi-Fi by itself |
+| `speed`      | brakes for games and for programs that start with Windows, and a program of its own for every service |
+
+What an update of Windows turns on again goes off at the next sign-in. What you turn on yourself stays on: without an update in
+between it was not Windows. A new version of the suite never turns off more than before by itself; it says so and the page has a
+button. On a PC with everything off, the only calls after a sign-in were those of virus protection and of push messages, which
+messengers from the Store need.
+
+The same page removes old parts of Windows (Internet Explorer mode, Steps Recorder, PowerShell ISE, WordPad and others; Windows
+Update brings them back) and leads to "Leftovers": entries that start, open or uninstall a program that is gone. A copy of each is
+kept in `%LOCALAPPDATA%\ksuite\leftovers`.
 
 Updates, the firewall, virus protection, protection against faked pages and memory isolation are left as they are.
 

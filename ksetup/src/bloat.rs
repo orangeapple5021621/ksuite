@@ -262,13 +262,24 @@ pub fn remove_one_drive(home: &Path) {
 fn uninstall_one_drive() -> bool {
     const ACCOUNTS: &str = r"Software\Microsoft\OneDrive\Accounts";
     const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\OneDriveSetup.exe";
-    let is_used = |account: String| ["UserEmail", "UserFolder"].iter().any(|name| registry::string(USER, &format!(r"{ACCOUNTS}\{account}"), name).is_some());
+    let is_used = |account: String| {
+        let about = |name| registry::string(USER, &format!(r"{ACCOUNTS}\{account}"), name);
+        about("UserEmail").is_some() || about("UserFolder").is_some_and(|folder| holds_files(Path::new(&folder)))
+    };
     if subkeys(USER, ACCOUNTS).into_iter().any(is_used) {
         return false;
     }
     let Some(command) = registry::string(USER, ENTRY, "UninstallString") else { return false };
     let (program, options) = split(&command);
     Command::new(program).raw_arg(options).creation_flags(CREATE_NO_WINDOW.0).status().is_ok() && registry::string(USER, ENTRY, "UninstallString").is_none()
+}
+
+/// OneDrive makes its folder before anybody signs in, with nothing but the file that gives it its symbol.
+fn holds_files(folder: &Path) -> bool {
+    match std::fs::read_dir(folder) {
+        Ok(files) => files.into_iter().any(|file| file.map_or(true, |file| !file.file_name().eq_ignore_ascii_case("desktop.ini"))),
+        Err(why) => why.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 /// The program of a command line, which is not always in quotation marks, and what it is told.
@@ -294,6 +305,18 @@ mod tests {
     use super::*;
 
     const NO_GAMES: Games = Games { from_xbox: false, signs_in: false, halves: false };
+
+    #[test]
+    fn an_empty_onedrive_is_not_in_use() {
+        let folder = std::env::temp_dir().join(format!("ksetup onedrive {}", std::process::id()));
+        assert!(!holds_files(&folder));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("desktop.ini"), "").unwrap();
+        assert!(!holds_files(&folder));
+        std::fs::create_dir(folder.join("Documents")).unwrap();
+        assert!(holds_files(&folder));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn what_was_used_stays() {

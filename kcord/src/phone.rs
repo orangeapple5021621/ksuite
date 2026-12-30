@@ -409,7 +409,7 @@ impl Phone {
     }
 
     /// Shown without a call, for pictures.
-    #[cfg(any(test, feature = "rehearse"))]
+    #[cfg(feature = "rehearse")]
     pub fn pretend(&mut self, server: Id, channel: Id, caller: Id) {
         (self.at, self.is_there, self.far, self.digits) = (Some((server, channel)), true, 21, Some("123456789012345678901234567890".into()));
         (self.caller, self.banner.to) = (caller, (caller != Id::NONE) as u8 as f32);

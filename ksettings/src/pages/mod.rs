@@ -77,6 +77,8 @@ pub enum Page {
     Registry,
     Rules,
     Policies,
+    Lean,
+    Leftovers,
 }
 
 pub const PAGES: [(Page, &str, &str); 19] = [
@@ -102,7 +104,7 @@ pub const PAGES: [(Page, &str, &str); 19] = [
 ];
 
 /// The pages behind "Tools": what they are called and for, and with which others they stand.
-pub const TOOLS: [(Page, &str, &str, &str, &str); 28] = [
+pub const TOOLS: [(Page, &str, &str, &str, &str); 30] = [
     (Page::Drivers, "Devices and drivers", "\u{E950}", "Every part of this PC, and what makes it work", "The PC"),
     (Page::Disks, "Disks", "\u{EDA2}", "Drives, their letters and sizes, checking and formatting", "The PC"),
     (Page::Pools, "Storage pools", "\u{EDA2}", "Several drives as one, or everything kept twice", "The PC"),
@@ -120,6 +122,8 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 28] = [
     (Page::Policies, "All rules", "\u{E9F9}", "Everything that Windows and its programs can be told or forbidden", "Safety"),
     (Page::Secrets, "Saved passwords", "\u{E8D7}", "What Windows and programs sign in with by themselves", "Safety"),
     (Page::Certificates, "Certificates", "\u{EB95}", "Whom this PC believes, and what was added to that", "Safety"),
+    (Page::Lean, "Keep Windows lean", "\u{EC4A}", "Reports, ads, AI and background extras that nobody asked for", "Windows"),
+    (Page::Leftovers, "Leftovers", "\u{E74D}", "What programs have left behind that are not there anymore", "Windows"),
     (Page::Repairs, "Repairs", "\u{E90F}", "No internet, no sound, failing updates or a damaged Windows", "Windows"),
     (Page::System, "System", "\u{E770}", "Page file, crashes, permission, remote desktop and points to go back to", "Windows"),
     (Page::Services, "Services", "\u{E912}", "Programs that Windows runs in the background", "Windows"),
@@ -238,7 +242,15 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Advertising ID", "ads tracking", Page::Privacy),
     ("Tips and suggestions", "ads recommendations", Page::Privacy),
     ("Remove Windows' extra apps", "debloat bloatware edge xbox onedrive preinstalled uninstall", Page::Apps),
-    ("Keep Windows lean", "optimise debloat telemetry registry tune faster ads", Page::Privacy),
+    ("Keep Windows lean", "optimise debloat telemetry tune faster ads clean", Page::Lean),
+    ("Reports to Microsoft", "telemetry diagnostic data tracking spying", Page::Lean),
+    ("Ads and suggestions", "advertising tips spotlight recommendations", Page::Lean),
+    ("Copilot, Recall and other AI", "click to do paint notepad artificial intelligence", Page::Lean),
+    ("Work in the background", "services tasks processes", Page::Lean),
+    ("Links to phones and other PCs", "phone link cross device resume shared experiences", Page::Lean),
+    ("Reports to other makers", "nvidia intel office visual studio telemetry", Page::Lean),
+    ("Old parts of Windows", "capabilities optional steps recorder wordpad vbscript media player ise wmic", Page::Lean),
+    ("Leftovers", "leftovers registry cleaner orphaned broken entries startup uninstall", Page::Leftovers),
     ("K Suite", "version new update suite", Page::Updates),
     ("Keep K Suite up to date", "automatic updates suite version", Page::Updates),
     ("Remove K Suite", "uninstall delete suite back to windows", Page::Updates),

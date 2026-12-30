@@ -14,6 +14,7 @@ use windows::Win32::UI::Shell::*;
 
 const SENSE: &str = r"Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy";
 const GIGA: f64 = (1u64 << 30) as f64;
+pub const ABOUT: &str = "Temporary files, the Recycle Bin, and what newer updates have replaced";
 /// Programs that run may still need what they put aside lately.
 const OLD: Duration = Duration::from_secs(24 * 60 * 60);
 

@@ -3,20 +3,20 @@
 use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT};
 use kit::popup::{self, Item, Mark};
 use kit::Win;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows::Win32::System::Ole::*;
-use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+use windows::Win32::System::SystemServices::{MK_CONTROL, MODIFIERKEYS_FLAGS};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -375,6 +375,8 @@ pub struct Drops {
     pub areas: Vec<(kit::Rect, PathBuf)>,
     pub here: PathBuf,
     pub over: Option<PathBuf>,
+    /// The list that scrolls while something is held at its upper or lower end, and what to post for it.
+    pub list: Option<(kit::Rect, u32)>,
     /// Set where files have places of their own: what to post when some of them are moved to others.
     pub seats: Option<u32>,
     /// What is being dragged comes from this window.
@@ -387,6 +389,15 @@ impl Drops {
     /// The message for files that only get another place in the same window.
     fn moves(&self) -> Option<u32> {
         self.seats.filter(|_| self.own && self.over.is_none())
+    }
+
+    /// The message to scroll with and how far, for something held at this point.
+    fn scrolls(&self, x: f32, y: f32) -> Option<(u32, f32)> {
+        const END: f32 = 36.0;
+        const FASTEST: f32 = 24.0;
+        let (list, message) = self.list.filter(|(list, _)| list.has(x, y))?;
+        let past = (y - list.bottom() + END).max(0.0) - (list.y + END - y).max(0.0);
+        (past != 0.0).then_some((message, past / END * FASTEST))
     }
 }
 
@@ -401,12 +412,20 @@ struct Target {
     folder: RefCell<Option<(PathBuf, IDropTarget)>>,
     /// What is being dragged; it cannot be dropped into itself or where it already is.
     dragged: RefCell<Vec<PathBuf>>,
+    /// Draws the picture of the files beside the cursor.
+    picture: Option<IDropTargetHelper>,
+    /// Since when it is held at an end of the list.
+    at_end: Cell<Option<Instant>>,
 }
 
 /// Accepts drops from anywhere and hands them to the folder they land on.
 pub fn accept_drops(win: Win, drops: SharedDrops) {
-    let target: IDropTarget = Target { win, drops, files: RefCell::new(None), folder: RefCell::new(None), dragged: RefCell::default() }.into();
-    let _ = unsafe { RegisterDragDrop(win.hwnd, &target) };
+    let _ = unsafe { RegisterDragDrop(win.hwnd, &target(win, drops)) };
+}
+
+fn target(win: Win, drops: SharedDrops) -> IDropTarget {
+    let picture = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }.ok();
+    Target { win, drops, files: RefCell::new(None), folder: RefCell::new(None), dragged: RefCell::default(), picture, at_end: Cell::default() }.into()
 }
 
 impl Target {
@@ -431,13 +450,16 @@ impl Target {
             unsafe { *effect = DROPEFFECT_MOVE };
             return Ok(());
         }
-        if current.as_ref().is_some_and(|(path, _)| *path == place) {
-            return unsafe { current.as_ref().unwrap().1.DragOver(keys, *at, effect) };
+        let copies = keys & MK_CONTROL == MK_CONTROL;
+        let stays = self.dragged.borrow().iter().any(|p| *p == place || !copies && p.parent() == Some(&place));
+        match current.as_ref() {
+            Some((path, folder)) if *path == place && !stays => return unsafe { folder.DragOver(keys, *at, effect) },
+            _ => {}
         }
         if let Some((_, before)) = current.take() {
             let _ = unsafe { before.DragLeave() };
         }
-        if self.dragged.borrow().iter().any(|p| *p == place || p.parent() == Some(&place)) {
+        if stays {
             return Err(E_ABORT.into());
         }
         unsafe {
@@ -449,7 +471,28 @@ impl Target {
         Ok(())
     }
 
+    /// The same without an error, which would keep Windows from asking this window again during the drag. Every
+    /// drag begins where it cannot end: in the folder of the files.
+    fn answer(&self, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) {
+        if self.follow(keys, at, effect).is_err() {
+            unsafe { *effect = DROPEFFECT_NONE };
+        }
+    }
+
+    /// Windows asks again and again while the mouse rests. A file that is only on its way out must not start this.
+    fn scroll(&self, at: &POINTL) {
+        const PAUSE: Duration = Duration::from_millis(250);
+        let (x, y) = self.win.inside(POINT { x: at.x, y: at.y });
+        let Some((message, by)) = self.drops.borrow().scrolls(x, y) else { return self.at_end.set(None) };
+        let since = self.at_end.get().unwrap_or_else(Instant::now);
+        self.at_end.set(Some(since));
+        if since.elapsed() > PAUSE {
+            self.win.post(message, 0, by as isize);
+        }
+    }
+
     fn done(&self) {
+        self.at_end.set(None);
         self.files.replace(None);
         self.folder.replace(None);
         self.drops.borrow_mut().over = None;
@@ -462,17 +505,26 @@ impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, files: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         self.files.replace(files.clone());
         self.dragged.replace(files.as_ref().map(paths_in).unwrap_or_default());
-        self.follow(keys, at, effect).inspect_err(|_| unsafe { *effect = DROPEFFECT_NONE })
+        self.answer(keys, at, effect);
+        if let Some(picture) = &self.picture {
+            let _ = unsafe { picture.DragEnter(self.win.hwnd, files.as_ref(), &POINT { x: at.x, y: at.y }, *effect) };
+        }
+        Ok(())
     }
 
     fn DragOver(&self, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        self.follow(keys, at, effect).or_else(|_| unsafe {
-            *effect = DROPEFFECT_NONE;
-            Ok(())
-        })
+        self.scroll(at);
+        self.answer(keys, at, effect);
+        if let Some(picture) = &self.picture {
+            let _ = unsafe { picture.DragOver(&POINT { x: at.x, y: at.y }, *effect) };
+        }
+        Ok(())
     }
 
     fn DragLeave(&self) -> Result<()> {
+        if let Some(picture) = &self.picture {
+            let _ = unsafe { picture.DragLeave() };
+        }
         if let Some((_, folder)) = self.folder.take() {
             let _ = unsafe { folder.DragLeave() };
         }
@@ -481,7 +533,10 @@ impl IDropTarget_Impl for Target_Impl {
     }
 
     fn Drop(&self, files: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        let _ = self.follow(keys, at, effect);
+        self.answer(keys, at, effect);
+        if let Some(picture) = &self.picture {
+            let _ = unsafe { picture.Drop(files.as_ref(), &POINT { x: at.x, y: at.y }, *effect) };
+        }
         let folder = self.folder.take();
         let mut drops = self.drops.borrow_mut();
         drops.landed = Some((POINT { x: at.x, y: at.y }, Instant::now()));
@@ -556,7 +611,6 @@ pub fn drives() -> Vec<Drive> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     const NOWHERE: Win = Win { hwnd: HWND(std::ptr::null_mut()) };
 
@@ -591,6 +645,44 @@ mod tests {
         println!("{labels:?}");
         assert!(labels[0] == "New folder" && labels.iter().any(|label| label == "New") && labels.iter().any(|label| label == "Paste"));
         std::fs::remove_dir(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_list_scrolls_at_its_ends_only() {
+        let drops = Drops { list: Some((kit::Rect::new(200.0, 50.0, 600.0, 400.0), 7)), ..Default::default() };
+        assert_eq!(drops.scrolls(400.0, 250.0), None);
+        assert_eq!(drops.scrolls(100.0, 55.0), None, "beside the list");
+        assert!(drops.scrolls(400.0, 60.0).is_some_and(|(message, by)| message == 7 && by < 0.0));
+        assert!(drops.scrolls(400.0, 440.0).is_some_and(|(_, by)| by > 0.0));
+    }
+
+    #[test]
+    fn a_drag_that_begins_at_home_ends_in_another_folder() {
+        let base = std::env::temp_dir().join(format!("kfiles-drag-{}", std::process::id()));
+        let (inner, file) = (base.join("Inner"), base.join("dragged.txt"));
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(&file, "text").unwrap();
+        unsafe { OleInitialize(None).unwrap() };
+        let drops = SharedDrops::default();
+        (drops.borrow_mut().here, drops.borrow_mut().areas) = (base.clone(), vec![(kit::Rect::new(-1.0, -1.0, 2.0, 2.0), inner.clone())]);
+        let target = target(NOWHERE, drops.clone());
+        let files: IDataObject = helper(NOWHERE, &[file.clone()]).unwrap();
+        let (all, held, away) = (DROPEFFECT_COPY | DROPEFFECT_MOVE, MODIFIERKEYS_FLAGS(1), POINTL { x: 500, y: 500 });
+        let over = |keys, at| {
+            let mut effect = all;
+            unsafe { target.DragOver(keys, at, &mut effect) }.unwrap();
+            effect
+        };
+        let mut effect = all;
+        unsafe { target.DragEnter(&files, held, away, &mut effect) }.expect("an error ends the drag in this window");
+        assert_eq!(effect, DROPEFFECT_NONE);
+        assert_eq!(over(held | MK_CONTROL, away), DROPEFFECT_COPY, "Ctrl makes a copy at home");
+        assert_eq!(over(held, away), DROPEFFECT_NONE);
+        assert_eq!(over(held, POINTL::default()), DROPEFFECT_MOVE);
+        effect = all;
+        unsafe { target.Drop(&files, MODIFIERKEYS_FLAGS(0), POINTL::default(), &mut effect) }.unwrap();
+        assert!(wait_for(|| inner.join("dragged.txt").exists() && !file.exists()));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     /// `cargo test -p kfiles real_files -- --ignored`: uses the clipboard and the Recycle Bin.

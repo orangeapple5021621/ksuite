@@ -163,9 +163,10 @@ fn run(again: bool) {
     }
 }
 
-/// Lets the installer see to a new version of the suite. It ends right away if there is nothing to do.
+/// Lets the installer see to a new version of the suite. It ends right away if there is nothing to do. At a sign-in it
+/// also takes back what an update of Windows has turned on again, for those who want no updates of the suite too.
 pub fn renew(settings: &kit::settings::Settings, when: &str) {
-    if let Some(program) = kit::sibling("ksetup.exe").filter(|_| settings.text("updates") != "no") {
+    if let Some(program) = kit::sibling("ksetup.exe").filter(|_| when == "start" || settings.text("updates") != "no") {
         let _ = std::process::Command::new(program).args(["--renew", when]).creation_flags(CREATE_NO_WINDOW.0).spawn();
     }
 }

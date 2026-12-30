@@ -3,6 +3,8 @@
 use crate::depart::{self, Stand};
 use crate::edge::{COPILOT, EDGE};
 use crate::{ban, packages};
+use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Wdk::System::Registry::NtDeleteKey;
@@ -16,6 +18,8 @@ use windows::Win32::System::Variant::VARIANT;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Value { machine: bool, key: String, name: String, to: Vec<u8>, kind: u32 },
+    /// A number of one user that only an administrator may set. The key begins with the number of that user.
+    Rule { key: String, name: String, to: u32 },
     /// A value of the machine that goes, and its key too if nothing else is in there.
     Absent { key: String, name: String },
     /// A key of the machine that says something just by being there.
@@ -57,11 +61,20 @@ pub fn lines(machine: bool, key: &str, name: &str, to: &[&str]) -> Change {
 /// What was there, as text for the record: nothing, or a kind and its content.
 type Before = Option<String>;
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum State {
+    /// This Windows does not have it.
+    Missing,
+    Done,
+    Open,
+}
+
 impl Change {
     /// Names the thing that is changed, whatever it is changed to.
     pub fn place(&self) -> String {
         match self {
             Self::Value { machine, key, name, .. } => format!("value\t{}\t{key}\t{name}", if *machine { "machine" } else { "user" }),
+            Self::Rule { key, name, .. } => format!("rule\t{key}\t{name}"),
             Self::Absent { key, name } => format!("absent\t{key}\t{name}"),
             Self::Key(key) => format!("key\t{key}"),
             Self::Service { name, .. } => format!("service\t{name}"),
@@ -74,9 +87,39 @@ impl Change {
         }
     }
 
+    /// Whether it takes an administrator.
+    pub fn is_of_machine(&self) -> bool {
+        !matches!(self, Self::Value { machine: false, .. })
+    }
+
+    pub fn state(&self) -> State {
+        match self.now() {
+            _ if self.is_missing() => State::Missing,
+            now if now == self.wanted() => State::Done,
+            _ => State::Open,
+        }
+    }
+
+    /// The kind of thing, its name, and where it is.
+    pub fn described(&self) -> (&'static str, String, String) {
+        let split = |path: &str| path.rsplit_once('\\').map_or_else(|| (path.to_string(), String::new()), |(folder, name)| (name.into(), folder.into()));
+        let (kind, (name, about)) = match self {
+            Self::Value { key, name, .. } | Self::Rule { key, name, .. } | Self::Absent { key, name } => ("value", (name.clone(), key.clone())),
+            Self::Key(key) => ("part", split(key)),
+            Self::Service { name, .. } => ("service", (name.clone(), String::new())),
+            Self::Task(path) => ("task", split(path)),
+            Self::Ban { file, .. } | Self::Gone { file, .. } => ("program", split(&file.to_string_lossy())),
+            Self::Edge => ("app", ("Edge".into(), String::new())),
+            Self::Copilot => ("app", ("Copilot".into(), String::new())),
+            Self::NewAccounts(family) => ("app", (family.clone(), String::new())),
+        };
+        (kind, name, about)
+    }
+
     fn wanted(&self) -> Before {
         Some(match self {
             Self::Value { to, kind, .. } => format!("{kind} {}", hex(to)),
+            Self::Rule { to, .. } => format!("{} {}", REG_DWORD.0, hex(&to.to_le_bytes())),
             Self::Key(_) => "there".into(),
             Self::Service { start, .. } => start.to_string(),
             Self::Task(_) => "off".into(),
@@ -89,6 +132,7 @@ impl Change {
     fn now(&self) -> Before {
         match self {
             Self::Value { machine, key, name, .. } => read(root(*machine), key, name).map(|(kind, bytes)| format!("{kind} {}", hex(&bytes))),
+            Self::Rule { key, name, .. } => read(HKEY_USERS, key, name).map(|(kind, bytes)| format!("{kind} {}", hex(&bytes))),
             Self::Absent { key, name } => read(HKEY_LOCAL_MACHINE, key, name).map(|(kind, bytes)| format!("{kind} {}", hex(&bytes))),
             Self::Gone { file, stand } => depart::is_gone(file, *stand).map(|gone| if gone { "gone" } else { "there" }.into()),
             Self::Key(key) => is_there(key).then(|| "there".into()),
@@ -106,20 +150,15 @@ impl Change {
         match self {
             Self::Service { .. } | Self::Task(_) | Self::Gone { .. } => self.now().is_none(),
             Self::Ban { file, .. } => !file.exists(),
-            Self::Value { .. } | Self::Absent { .. } | Self::Key(_) | Self::Edge | Self::Copilot | Self::NewAccounts(_) => false,
+            Self::Value { .. } | Self::Rule { .. } | Self::Absent { .. } | Self::Key(_) | Self::Edge | Self::Copilot | Self::NewAccounts(_) => false,
         }
     }
 
     fn set(&self, to: &Before) {
         match self {
-            Self::Value { machine, key, name, .. } => match to.as_deref().and_then(|to| to.split_once(' ')) {
-                Some((kind, bytes)) => write(root(*machine), key, name, kind.parse().unwrap_or(0), &unhex(bytes)),
-                None => forget(root(*machine), key, name),
-            },
-            Self::Absent { key, name } => match to.as_deref().and_then(|to| to.split_once(' ')) {
-                Some((kind, bytes)) => write(HKEY_LOCAL_MACHINE, key, name, kind.parse().unwrap_or(0), &unhex(bytes)),
-                None => forget(HKEY_LOCAL_MACHINE, key, name),
-            },
+            Self::Value { machine, key, name, .. } => put(root(*machine), key, name, to),
+            Self::Rule { key, name, .. } => put(HKEY_USERS, key, name, to),
+            Self::Absent { key, name } => put(HKEY_LOCAL_MACHINE, key, name, to),
             Self::Gone { file, stand } => _ = if to.as_deref() == Some("gone") { depart::leave(file, *stand) } else { depart::come_back(file) },
             Self::Key(key) if to.is_some() => _ = unsafe { RegCreateKeyW(HKEY_LOCAL_MACHINE, &HSTRING::from(key), &mut HKEY::default()) },
             Self::Key(key) => _ = unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, &HSTRING::from(key)) },
@@ -147,6 +186,7 @@ impl Change {
         let mut parts = place.split('\t').map(String::from);
         Some(match parts.next()?.as_str() {
             "value" => Self::Value { machine: parts.next()? == "machine", key: parts.next()?, name: parts.next()?, to: Vec::new(), kind: 0 },
+            "rule" => Self::Rule { key: parts.next()?, name: parts.next()?, to: 0 },
             "absent" => Self::Absent { key: parts.next()?, name: parts.next()? },
             "gone" => Self::Gone { stand: *Stand::ALL.get(parts.next()?.parse::<usize>().ok()?)?, file: parts.next()?.into() },
             "key" => Self::Key(parts.next()?),
@@ -175,6 +215,11 @@ pub fn is_noted(change: &Change, record: &Path) -> bool {
     load(record).iter().any(|(place, _)| *place == change.place())
 }
 
+/// Everything that was changed.
+pub fn noted(record: &Path) -> HashSet<String> {
+    load(record).into_iter().map(|(place, _)| place).collect()
+}
+
 /// Makes the changes that are not there yet. Returns those that Windows did not take.
 pub fn make(changes: &[Change], record: &Path) -> std::io::Result<Vec<Change>> {
     let mut before = load(record);
@@ -184,20 +229,30 @@ pub fn make(changes: &[Change], record: &Path) -> std::io::Result<Vec<Change>> {
             before.push((change.place(), change.now()));
         }
     }
-    let line = |(place, before): &(String, Before)| format!("{place}\t= {}\n", before.as_deref().unwrap_or("nothing"));
-    std::fs::write(record, before.iter().map(line).collect::<String>())?;
+    save(&before, record)?;
     open.iter().for_each(|change| change.set(&change.wanted()));
     Ok(open.into_iter().filter(|change| change.now() != change.wanted()).cloned().collect())
 }
 
+fn save(all: &[(String, Before)], record: &Path) -> std::io::Result<()> {
+    let line = |(place, before): &(String, Before)| format!("{place}\t= {}\n", before.as_deref().unwrap_or("nothing"));
+    std::fs::write(record, all.iter().map(line).collect::<String>())
+}
+
 /// Puts everything back that `make` has written down.
 pub fn undo(record: &Path) {
-    for (place, before) in load(record).iter().rev() {
+    undo_where(record, |_| true);
+}
+
+/// Puts back what is chosen by its place. The record goes with the last of it.
+pub fn undo_where(record: &Path, is_chosen: impl Fn(&str) -> bool) {
+    let (chosen, rest): (Vec<_>, Vec<_>) = load(record).into_iter().partition(|(place, _)| is_chosen(place));
+    for (place, before) in chosen.iter().rev() {
         if let Some(change) = Change::parse(place) {
             change.set(before);
         }
     }
-    let _ = std::fs::remove_file(record);
+    let _ = if rest.is_empty() { std::fs::remove_file(record) } else { save(&rest, record) };
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -223,6 +278,14 @@ fn read(root: HKEY, key: &str, name: &str) -> Option<(u32, Vec<u8>)> {
         let status = RegGetValueW(root, &key, &name, flags, Some(&mut kind), Some(bytes.as_mut_ptr().cast()), Some(&mut size));
         bytes.truncate(size as usize);
         (status == ERROR_SUCCESS).then_some((kind.0, bytes))
+    }
+}
+
+/// Sets a value to what the record says about it.
+fn put(root: HKEY, key: &str, name: &str, to: &Before) {
+    match to.as_deref().and_then(|to| to.split_once(' ')) {
+        Some((kind, bytes)) => write(root, key, name, kind.parse().unwrap_or(0), &unhex(bytes)),
+        None => forget(root, key, name),
     }
 }
 
@@ -292,13 +355,40 @@ fn service(name: &str, to: Option<u32>) -> Result<u32> {
     }
 }
 
+/// Asking for this takes longer than looking at a task, of which there are many.
+unsafe fn top_of_tasks() -> Result<ITaskFolder> {
+    thread_local!(static TOP: OnceCell<ITaskFolder> = const { OnceCell::new() });
+    if let Some(top) = TOP.with(|top| top.get().cloned()) {
+        return Ok(top);
+    }
+    let tasks: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+    let nothing = VARIANT::default();
+    tasks.Connect(&nothing, &nothing, &nothing, &nothing)?;
+    let top = tasks.GetFolder(&BSTR::from("\\"))?;
+    Ok(TOP.with(|kept| kept.get_or_init(|| top).clone()))
+}
+
+/// The paths of all scheduled tasks that whoever runs this may see.
+pub fn tasks() -> Vec<String> {
+    let (mut all, mut waiting) = (Vec::new(), Vec::from_iter(unsafe { top_of_tasks() }));
+    while let Some(folder) = waiting.pop() {
+        unsafe {
+            if let Ok(tasks) = folder.GetTasks(TASK_ENUM_HIDDEN.0) {
+                let path = |i| Some(tasks.get_Item(&VARIANT::from(i)).ok()?.Path().ok()?.to_string());
+                all.extend((1..=tasks.Count().unwrap_or(0)).filter_map(path));
+            }
+            if let Ok(below) = folder.GetFolders(0) {
+                waiting.extend((1..=below.Count().unwrap_or(0)).filter_map(|i| below.get_Item(&VARIANT::from(i)).ok()));
+            }
+        }
+    }
+    all
+}
+
 /// Returns whether a scheduled task is on, after switching it if `to` is given.
 fn task(path: &str, to: Option<bool>) -> Result<bool> {
     unsafe {
-        let tasks: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
-        let nothing = VARIANT::default();
-        tasks.Connect(&nothing, &nothing, &nothing, &nothing)?;
-        let task = tasks.GetFolder(&BSTR::from("\\"))?.GetTask(&BSTR::from(path.trim_start_matches('\\')))?;
+        let task = top_of_tasks()?.GetTask(&BSTR::from(path.trim_start_matches('\\')))?;
         if let Some(to) = to {
             task.SetEnabled(VARIANT_BOOL::from(to))?;
         }
@@ -330,19 +420,6 @@ mod tests {
         assert_eq!(read(root, &format!(r"{key}\deep"), ""), None);
         assert!(!record.exists());
         let _ = unsafe { RegDeleteTreeW(root, &HSTRING::from(key)) };
-    }
-
-    #[test]
-    #[ignore = "only looks: what the optimisation would still change on this PC"]
-    fn what_is_left_to_do() {
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        for change in crate::tune::machine(&kit::program::own_user().unwrap()).iter().chain(&crate::tune::user()) {
-            if change.is_missing() {
-                println!("missing  {}", change.place());
-            } else if change.now() != change.wanted() {
-                println!("open     {}: {:?} -> {:?}", change.place(), change.now(), change.wanted());
-            }
-        }
     }
 
     #[test]

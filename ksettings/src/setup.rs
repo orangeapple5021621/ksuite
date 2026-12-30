@@ -50,10 +50,14 @@ pub fn soundboard() -> Option<Row> {
     row("\u{E720}", "Your mic can hear the Soundboard", "sound").map(|row| row.note("Without another program. Your voice stays as it is until you go live"))
 }
 
+/// Whether `ksetup` has written down what was there before.
+pub fn is_on(part: &str) -> bool {
+    std::env::var_os("ProgramFiles").is_some_and(|programs| PathBuf::from(programs).join(format!(r"K Suite\{part} before.txt")).exists())
+}
+
 fn row(glyph: &'static str, title: &str, part: &'static str) -> Option<Row> {
     let program = kit::sibling("ksetup.exe")?;
-    let record = PathBuf::from(std::env::var_os("ProgramFiles")?).join(format!(r"K Suite\{part} before.txt"));
-    Some(Row::switch(glyph, title, record.exists(), move |on| {
+    Some(Row::switch(glyph, title, is_on(part), move |on| {
         let _ = std::process::Command::new(&program).args([format!("--{part}").as_str(), if on { "on" } else { "off" }]).status();
     }))
 }

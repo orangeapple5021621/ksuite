@@ -12,6 +12,9 @@ pub mod events;
 pub mod features;
 mod folders;
 mod indexing;
+mod lean;
+mod leftovers;
+mod oldparts;
 pub mod people;
 mod plan;
 mod plugged;
@@ -138,6 +141,8 @@ pub fn run(arguments: &[&str]) -> bool {
         ["disk", number, what] => disks::set_disk(number, what).is_ok(),
         ["part", letter, what, to] => disks::set_part(letter, what, to).is_ok(),
         ["empty log", log] => events::empty(log),
+        ["old parts", what, names @ ..] => oldparts::set(what, names),
+        ["remove tasks", paths @ ..] => tasks::remove(paths),
         ["feature", name, what] => features::set(name, what),
         ["variable", name, value] => variables::set_for_all(name, value),
         ["person", user, what] => people::set(user, what),
@@ -193,6 +198,8 @@ pub fn read_one(page: Page) -> Vec<Group> {
         Page::Registry => registry::read(),
         Page::Rules => rules::read(),
         Page::Policies => policies::read(),
+        Page::Lean => lean::read(),
+        Page::Leftovers => leftovers::read(),
         _ => Vec::new(),
     })
 }

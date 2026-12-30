@@ -2,6 +2,7 @@
 
 use kit::registry::{number, set_number, set_text, text, USER};
 use crate::rows::{Group, Row};
+use super::Page;
 
 const ACCESS: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
 const ADVERTISING: &str = r"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo";
@@ -14,7 +15,7 @@ const SUGGESTIONS: [&str; 6] = [
 ];
 
 pub fn read() -> Vec<Group> {
-    let lean = crate::setup::lean();
+    let lean = Row::inside("\u{EC4A}", "Keep Windows lean", Page::Lean).note("Reports, ads, AI and background extras, each with its own switch");
     let suggests = SUGGESTIONS.iter().any(|name| number(USER, CONTENT, name) == Some(1));
     vec![
         Group::new("What apps may use", vec![
@@ -29,7 +30,8 @@ pub fn read() -> Vec<Group> {
             access("\u{E717}", "Calls and their history", "phoneCallHistory"),
             access("\u{E9D9}", "What other apps are doing", "appDiagnostics"),
         ]),
-        Group::new("What Windows may do", lean.into_iter().chain([
+        Group::new("What Windows may do", vec![
+            lean,
             Row::switch("\u{E789}", "Advertising ID", number(USER, ADVERTISING, "Enabled") == Some(1), |on| {
                 set_number(ADVERTISING, "Enabled", on as u32);
             }).note("Lets apps recognise you for ads"),
@@ -39,7 +41,7 @@ pub fn read() -> Vec<Group> {
             Row::switch("\u{EA80}", "Tips and suggestions", suggests, |on| {
                 SUGGESTIONS.iter().for_each(|name| set_number(CONTENT, name, on as u32));
             }),
-        ]).collect()),
+        ]),
         Group::new("More", vec![
             Row::link("\u{E83D}", "Virus protection", "windowsdefender:"),
         ]),

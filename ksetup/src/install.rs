@@ -22,7 +22,7 @@ use windows::Win32::UI::Shell::*;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// The entry in Windows' list of installed apps.
 #[cfg(not(feature = "rehearse"))]
-const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\K Suite";
+pub const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\K Suite";
 /// The title of the window that the bar listens with.
 #[cfg(not(feature = "rehearse"))]
 const BAR_WINDOW: &str = "kshell start";
@@ -31,7 +31,7 @@ const BAR_WINDOW: &str = "kshell start";
 #[cfg(feature = "rehearse")]
 const RUN: &str = r"Software\ksuite\Setup rehearsal\Run";
 #[cfg(feature = "rehearse")]
-const ENTRY: &str = r"Software\ksuite\Setup rehearsal\Entry";
+pub const ENTRY: &str = r"Software\ksuite\Setup rehearsal\Entry";
 #[cfg(feature = "rehearse")]
 const BAR_WINDOW: &str = "kshell rehearsal";
 
@@ -54,6 +54,7 @@ pub const REPLACED: &str = "replaced apps.txt";
 pub const TUNED: &str = "tuned apps.txt";
 pub const SCREENS: &str = "windows settings.txt";
 pub const TUNED_VALUES: &str = "tuned.txt";
+pub const TUNED_KEPT: &str = "tuned kept.txt";
 /// Where new versions are fetched to, and in it the files that one has replaced until it runs.
 pub const UPDATE: &str = "update";
 pub const BEFORE: &str = "before";
@@ -162,7 +163,7 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
     let without = without();
     let parts: Vec<Part> = Part::ALL.into_iter().filter(|part| !without.contains(part) && (!part.is_asked_for() || part.record().exists())).collect();
     if parts.contains(&Part::Tune) {
-        let _ = change::make(&tune::user(), &home.join(TUNED_VALUES));
+        tune::turn_off_own(None);
     }
     if parts.contains(&Part::Apps) && will_clear() {
         for product in [EDGE, COPILOT].iter().filter(|product| product.is_here()) {
@@ -225,7 +226,8 @@ pub fn renew(bundle: &Bundle) -> Outcome {
     let outcome = if is_the_browser_open(&home) { Outcome::InTheWay } else { swap(bundle, &home, &fresh) };
     let _ = std::fs::remove_dir_all(&fresh);
     if outcome == Outcome::Done {
-        let _ = notice::is_here(seal::own());
+        let more = if Part::Tune.record().exists() { tune::still_on() } else { 0 };
+        let _ = notice::is_here(seal::own(), more);
     }
     outcome
 }

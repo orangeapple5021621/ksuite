@@ -32,6 +32,7 @@ thread_local! {
 }
 const WISHED: u32 = WM_APP + 7;
 const BIN: u32 = WM_APP + 8;
+const SCROLL: u32 = WM_APP + 9;
 /// Goes off once the first folder has faded in.
 const ARRIVED: usize = 1;
 /// Goes off when the Recycle Bin has settled after a change.
@@ -548,7 +549,10 @@ impl Files {
             return;
         }
         // The first arrow press lands on the first file instead of skipping it.
-        let to = if self.chosen.is_empty() { self.cursor as isize } else { to };
+        self.go_to(if self.chosen.is_empty() { self.cursor as isize } else { to });
+    }
+
+    fn go_to(&mut self, to: isize) {
         let to = to.clamp(0, self.entries.len() as isize - 1) as usize;
         if key_down(VK_SHIFT) && self.takes_several() { self.choose_to(to) } else { self.choose_only(to) }
         self.reveal(to);
@@ -1010,8 +1014,8 @@ impl Files {
             VK_DOWN => self.move_cursor(at + across),
             VK_PRIOR => self.move_cursor(at - page),
             VK_NEXT => self.move_cursor(at + page),
-            VK_HOME => self.move_cursor(0),
-            VK_END => self.move_cursor(isize::MAX),
+            VK_HOME if !self.entries.is_empty() => self.go_to(0),
+            VK_END if !self.entries.is_empty() => self.go_to(isize::MAX),
             VK_F2 => self.start_rename(),
             VK_F5 => {
                 self.places = places::all();
@@ -1269,6 +1273,10 @@ impl View for Files {
                 self.shuffle.forget();
             }
             Event::User(PICTURES, ..) => self.icons.collect(),
+            Event::User(SCROLL, _, by) => {
+                let (now, most) = (self.scroll.x(), self.furthest());
+                self.scroll.wheel((by as f32).clamp(-now.max(0.0), (most - now).max(0.0)), most);
+            }
             Event::User(WISHED, ..) => {
                 let wish = self.wishes.borrow_mut().pop();
                 self.expected = wish.map(|path| (path, false));
@@ -1380,7 +1388,8 @@ impl Files {
             _ => None,
         });
         areas.extend(places);
-        self.drops.borrow_mut().areas = areas;
+        let mut drops = self.drops.borrow_mut();
+        (drops.areas, drops.list) = (areas, Some((self.grid.area, SCROLL)));
     }
 
     fn is_drop_target(&self, path: &Path) -> bool {

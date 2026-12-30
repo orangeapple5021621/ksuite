@@ -173,6 +173,35 @@ pub fn set(path: &str, what: &str) -> Result<()> {
     }
 }
 
+/// This runs with administrator rights.
+pub fn remove(paths: &[&str]) -> bool {
+    paths.iter().map(|path| set(path, "remove").is_ok()).fold(!paths.is_empty(), |all, done| all & done)
+}
+
+pub fn exists(path: &str) -> bool {
+    unsafe { task(path) }.is_ok()
+}
+
+/// Every task that starts a program of its own: its path, that program, and all about it in the words of Windows.
+pub fn with_programs() -> Vec<(String, String, String)> {
+    let mut all = Vec::new();
+    if let Ok(top) = unsafe { folder("\\") } {
+        unsafe { collect(&top, &mut all) };
+    }
+    let program = |path: &str| unsafe {
+        let task = task(path).ok()?.1;
+        let actions = task.Definition().ok()?.Actions().ok()?;
+        let mut count = 0;
+        actions.Count(&mut count).ok()?;
+        // With several, one that is gone does not make the task useless.
+        let action = (count == 1).then(|| actions.get_Item(1).ok()?.cast::<IExecAction>().ok()).flatten()?;
+        let mut program = BSTR::new();
+        action.Path(&mut program).ok()?;
+        Some((program.to_string(), task.Xml().ok()?.to_string()))
+    };
+    all.iter().filter_map(|task| program(&task.path).map(|(program, words)| (task.path.clone(), program, words))).collect()
+}
+
 fn is_name(name: &str) -> bool {
     !name.is_empty() && name.len() < 100 && !name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|'])
 }

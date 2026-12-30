@@ -60,9 +60,9 @@ pub fn exchange(fresh: &Path, home: &Path, old: &Path, names: &[String]) -> Resu
 /// Takes away what was installed and what the programs can make again. What the user made stays. A file that
 /// is still in use goes to the folder for temporary ones.
 pub fn take_away(home: &Path) {
-    const CACHES: [&str; 14] = [
+    const CACHES: [&str; 15] = [
         "apps.idx", "menu.idx", "walls.idx", "files.txt", "offered.txt", "pins.txt", "runs.txt", "picked.txt", "lock.txt", "claims.txt",
-        "tuned.txt", "tuned apps.txt", "replaced apps.txt", LIST,
+        "tuned.txt", "tuned kept.txt", "tuned apps.txt", "replaced apps.txt", LIST,
     ];
     let names = list(home);
     clear(&home.join(OLD));

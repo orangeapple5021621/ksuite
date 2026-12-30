@@ -223,11 +223,15 @@ fn save_as_file(place: &str) {
     let name: String = place.rsplit('\\').next().unwrap_or(place).chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
     let folder = std::path::Path::new(&std::env::var_os("USERPROFILE").unwrap_or_default()).join("Documents");
     let file = (1..).map(|i| folder.join(if i == 1 { format!("{name}.reg") } else { format!("{name} {i}.reg") })).find(|file| !file.exists()).unwrap_or_default();
-    let units: Vec<u8> = std::iter::once(0xFEFF).chain(regfile::write(&steps).encode_utf16()).flat_map(u16::to_le_bytes).collect();
-    match std::fs::write(&file, units) {
+    match save(&file, &steps) {
         Ok(()) => crate::open(&folder.to_string_lossy(), ""),
         Err(_) => complain("The file could not be written"),
     }
+}
+
+pub fn save(file: &std::path::Path, steps: &[Step]) -> std::io::Result<()> {
+    let units: Vec<u8> = std::iter::once(0xFEFF).chain(regfile::write(steps).encode_utf16()).flat_map(u16::to_le_bytes).collect();
+    std::fs::write(file, units)
 }
 
 /// Carries it out and remembers how to take it back.

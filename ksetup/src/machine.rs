@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 const OPTIONS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
 const GUARD: &str = "K Suite";
 /// What an update of Windows brings back, until `watch` runs.
-const GUARDED: [Part; 2] = [Part::Replace, Part::Screens];
+const GUARDED: [Part; 3] = [Part::Replace, Part::Screens, Part::Tune];
 /// Programs that Windows itself starts. Those must lie where only administrators can change them.
 const REPLACING: [&str; 4] = ["ktask.exe", "knote.exe", "kfiles.exe", "ksetup.exe"];
 
@@ -71,7 +71,8 @@ impl Part {
     fn changes(self, user: &str) -> Vec<Change> {
         match self {
             Self::Replace => replaced(user),
-            Self::Tune => tune::machine(user),
+            // Has topics, so it sees to that itself.
+            Self::Tune => Vec::new(),
             // What has gone once and is back was wanted.
             Self::Apps => bloat::machine(user).into_iter().filter(|change| !change::is_noted(change, &self.record())).collect(),
             Self::SignIn => SIGN_IN.map(|(key, name)| number(true, &format!(r"SOFTWARE\Policies\Microsoft\{key}"), name, 1)).into(),
@@ -84,6 +85,7 @@ impl Part {
     fn copies(self) -> &'static [&'static str] {
         match self {
             Self::Replace => &REPLACING,
+            Self::Tune => &["ksetup.exe"],
             Self::Sound => &[sound::FILE],
             Self::Screens => &screens::COPIES,
             _ => &[],
@@ -131,12 +133,18 @@ fn replaced(user: &str) -> Vec<Change> {
 /// Starts the copy that has the rights, and waits for it. `granted` is called once the user has agreed. Returns
 /// false if the user declined or it failed.
 pub fn ask(parts: &[Part], on: bool, granted: &dyn Fn()) -> bool {
+    ask_about(parts, on, None, granted)
+}
+
+/// The same with the topics of `tune` that are meant.
+pub fn ask_about(parts: &[Part], on: bool, topics: Option<&[&str]>, granted: &dyn Fn()) -> bool {
     let (Ok(own), Ok(user)) = (std::env::current_exe(), kit::program::own_user()) else { return false };
     // An installer has nothing beside it, and what it has just installed does.
     let own = Some(own).filter(|own| own.with_file_name(REPLACING[0]).exists()).unwrap_or_else(|| kit::settings::folder().join("ksetup.exe"));
     let own = HSTRING::from(own.as_os_str());
     let names: Vec<_> = parts.iter().map(|part| part.name()).collect();
-    let options = HSTRING::from(format!("--machine {} {} {user}", names.join(","), if on { "on" } else { "off" }));
+    let topics = topics.map_or_else(String::new, |topics| topics.join(","));
+    let options = HSTRING::from(format!("--machine {} {} {user} {topics}", names.join(","), if on { "on" } else { "off" }));
     let mut run = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
@@ -157,13 +165,14 @@ pub fn ask(parts: &[Part], on: bool, granted: &dyn Fn()) -> bool {
     }
 }
 
-/// Runs in that copy. What Windows did not take is listed next to the records.
-pub fn run(parts: &[Part], on: bool, user: &str) -> std::io::Result<bool> {
+/// Runs in that copy. `how` is on, off, or again for a new version that only takes the place of the one before. What
+/// Windows did not take is listed next to the records.
+pub fn run(parts: &[Part], how: &str, user: &str, topics: Option<&[&str]>) -> std::io::Result<bool> {
     let refused = folder().join("refused.txt");
     let _ = std::fs::remove_file(&refused);
     let mut left = Vec::new();
     for part in parts {
-        left.extend(turn(*part, on, user)?);
+        left.extend(turn(*part, how, user, topics)?);
     }
     if !left.is_empty() {
         std::fs::write(refused, left.concat())?;
@@ -171,9 +180,12 @@ pub fn run(parts: &[Part], on: bool, user: &str) -> std::io::Result<bool> {
     Ok(left.is_empty())
 }
 
-fn turn(part: Part, on: bool, user: &str) -> std::io::Result<Vec<String>> {
+fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::Result<Vec<String>> {
     let folder = folder();
-    if !on {
+    if how == "off" {
+        if part == Part::Tune && !topics.map_or_else(|| tune::give_back(user, &tune::all()), |topics| tune::give_back(user, topics)) {
+            return Ok(Vec::new());
+        }
         change::undo(&part.record());
         if !GUARDED.iter().any(|part| part.record().exists()) {
             let _ = guard(None);
@@ -181,7 +193,8 @@ fn turn(part: Part, on: bool, user: &str) -> std::io::Result<Vec<String>> {
         if part == Part::Sound {
             sound::left_for_others().iter().for_each(Change::make);
         }
-        part.copies().iter().for_each(|name| clear(&folder.join(name)));
+        let is_needed = |name: &&&str| Part::ALL.iter().any(|other| *other != part && other.record().exists() && other.copies().contains(name));
+        part.copies().iter().filter(|name| !is_needed(name)).for_each(|name| clear(&folder.join(name)));
         // Stays as long as another part has its record here.
         if std::fs::remove_dir(&folder).is_err() {
             remove_at_the_next_start(&folder);
@@ -194,7 +207,13 @@ fn turn(part: Part, on: bool, user: &str) -> std::io::Result<Vec<String>> {
     if part == Part::Apps && kit::program::own_user().is_ok_and(|own| own == user) {
         bloat::remove_one_drive(&kit::settings::folder());
     }
-    let mut left: Vec<String> = change::make(&part.changes(user), &part.record())?.iter().map(|change| format!("{change:?}\n")).collect();
+    let refused = match part {
+        Part::Tune if how == "again" => Vec::new(),
+        // It keeps a list of what Windows has refused.
+        Part::Tune => tune::turn_off(user, topics).map(|()| Vec::new())?,
+        _ => change::make(&part.changes(user), &part.record())?,
+    };
+    let mut left: Vec<String> = refused.iter().map(|change| format!("{change:?}\n")).collect();
     if part == Part::Replace {
         running::end(&system_apps());
     }
@@ -206,12 +225,13 @@ fn turn(part: Part, on: bool, user: &str) -> std::io::Result<Vec<String>> {
 
 /// Runs at every sign-in: an update of Windows puts fresh files in place, which nothing is said about yet.
 pub fn watch(user: &str) {
-    for part in GUARDED.into_iter().filter(|part| part.record().exists()) {
+    for part in GUARDED.into_iter().filter(|part| *part != Part::Tune && part.record().exists()) {
         let _ = change::make(&part.changes(user), &part.record());
     }
     if Part::Replace.record().exists() {
         running::end(&system_apps());
     }
+    tune::keep_up(user);
 }
 
 /// A program that is running cannot be overwritten, but it can step aside.

@@ -77,6 +77,11 @@ fn set(key: &str, name: &str, kind: REG_VALUE_TYPE, bytes: &[u8]) {
     let _ = unsafe { RegSetKeyValueW(USER, &HSTRING::from(key), &HSTRING::from(name), kind.0, data, bytes.len() as u32) };
 }
 
+pub fn has(root: HKEY, key: &str) -> bool {
+    let mut open = HKEY::default();
+    unsafe { RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut open).is_ok() && RegCloseKey(open).is_ok() }
+}
+
 pub fn subkeys(root: HKEY, key: &str) -> Vec<String> {
     names(root, key, |open, i, name, length| unsafe { RegEnumKeyExW(open, i, Some(name), length, None, None, None, None) })
 }
