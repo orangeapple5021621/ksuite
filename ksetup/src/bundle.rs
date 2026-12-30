@@ -69,20 +69,19 @@ impl Bundle {
 
     /// How many bytes the files have once they are unpacked.
     pub fn size(&self) -> u64 {
-        self.files.iter().map(|(.., size)| size).sum()
+        self.size_of(&|_| true)
+    }
+
+    pub fn size_of(&self, is_wanted: &dyn Fn(&str) -> bool) -> u64 {
+        self.files.iter().filter(|(name, ..)| is_wanted(name)).map(|(.., size)| size).sum()
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.files.iter().map(|(name, ..)| name.as_str())
     }
 
-    /// Writes every file below `folder`. `done` counts the bytes meanwhile.
-    pub fn unpack(&self, folder: &Path, done: &AtomicU64) -> Result<()> {
-        self.unpack_some(&|_| true, folder, done)
-    }
-
-    /// Writes only the files whose names are wanted.
-    pub fn unpack_some(&self, is_wanted: &dyn Fn(&str) -> bool, folder: &Path, done: &AtomicU64) -> Result<()> {
+    /// Writes the files whose names are wanted below `folder`. `done` counts the bytes of all files meanwhile.
+    pub fn unpack(&self, is_wanted: &dyn Fn(&str) -> bool, folder: &Path, done: &AtomicU64) -> Result<()> {
         let files: Vec<&Placed> = self.files.iter().filter(|(name, ..)| is_wanted(name)).collect();
         for (name, _, size) in &files {
             let path = folder.join(name);
@@ -236,7 +235,7 @@ mod tests {
         assert!(Bundle::open(&folder.join("program.exe")).is_none(), "a plain program brings nothing along");
 
         let (bundle, done) = (Bundle::open(&out).unwrap(), AtomicU64::new(0));
-        bundle.unpack(&to, &done).unwrap();
+        bundle.unpack(&|_| true, &to, &done).unwrap();
         assert!(files.iter().all(|(name, bytes)| std::fs::read(to.join(name)).unwrap() == *bytes));
         assert_eq!((bundle.size(), done.into_inner(), bundle.names().count()), (long.len() as u64 + 10, long.len() as u64 + 10, 4));
         drop(bundle);
@@ -244,7 +243,7 @@ mod tests {
         let mut whole = std::fs::read(&out).unwrap();
         whole[5000] ^= 1;
         std::fs::write(&out, &whole).unwrap();
-        assert!(Bundle::open(&out).unwrap().unpack(&to, &AtomicU64::new(0)).is_err(), "one wrong bit is noticed");
+        assert!(Bundle::open(&out).unwrap().unpack(&|_| true, &to, &AtomicU64::new(0)).is_err(), "one wrong bit is noticed");
         std::fs::write(&out, &whole[..whole.len() - 1]).unwrap();
         assert!(Bundle::open(&out).is_none(), "half a download is no installer");
         std::fs::remove_dir_all(folder).unwrap();

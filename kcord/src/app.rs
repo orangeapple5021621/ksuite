@@ -31,6 +31,8 @@ pub enum Wish {
     Native,
     Forget,
     Quit,
+    /// The new version, right away.
+    Renew,
 }
 
 /// What the page's words leave to the window.
@@ -233,7 +235,7 @@ impl App {
         self.before.is_some()
     }
 
-    pub fn menu(&mut self, win: Win) -> Option<Wish> {
+    pub fn menu(&mut self, win: Win, fresh: Option<&str>) -> Option<Wish> {
         const NOTICES: u32 = 1;
         const STAYS: u32 = 2;
         const HIDDEN: u32 = 3;
@@ -242,6 +244,7 @@ impl App {
         const FORGET: u32 = 6;
         const QUIT: u32 = 7;
         const KEYS: u32 = 8;
+        const RENEW: u32 = 9;
         const LOOKS: u32 = 100;
         let tick = |id, name: &str, on| Item::new(id, name).mark(Mark::Tick, on);
         let worn = native::app_look();
@@ -250,7 +253,7 @@ impl App {
         if self.is_light {
             looks.extend([Item::line(), Item::new(0, "The others need Discord's dark theme").off(true)]);
         }
-        let items = vec![
+        let mut items = vec![
             Item::new(0, "Look").glyph("\u{E790}").with(looks),
             tick(NOTICES, "Notifications", native::may_notify()),
             tick(STAYS, "Stay when the window is closed", native::stays()),
@@ -263,7 +266,11 @@ impl App {
             Item::new(FORGET, "Forget this sign-in"),
             Item::new(QUIT, "Quit"),
         ];
+        if let Some(version) = fresh {
+            items.splice(..0, [Item::new(RENEW, format!("Update to {version}")).glyph("\u{E896}"), Item::line()]);
+        }
         match popup::show(win, kit::window::pointer(), items)? {
+            RENEW => return Some(Wish::Renew),
             NOTICES => native::set_notify(!native::may_notify()),
             STAYS => native::set_stays(!native::stays()),
             HIDDEN => {

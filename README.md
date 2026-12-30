@@ -9,7 +9,7 @@ springs, and does nothing at all while nothing moves. All of it is sharp at ever
 ![Files](pictures/files.png)
 
 **[Download the newest version](../../releases/latest)**: one file, `K Suite.exe`. It needs Windows 11 and a processor from 2013
-or later, and takes about 420 MB. The file is not signed, so Windows says "Windows protected your PC" the first time: choose
+or later, and takes about 420 MB. On Windows 10 it installs Kcord alone, on any 64-bit processor. The file is not signed, so Windows says "Windows protected your PC" the first time: choose
 "More info", then "Run anyway". Or build it yourself, see below.
 
 It changes a lot: it takes the place of the taskbar, Start, Explorer's windows, Settings and more, removes Edge, the Xbox app and
@@ -224,6 +224,9 @@ close it for using one, so use Kcord at your own risk, and best with a second ac
 Both times we really signed in to its own view, Discord ended the session within ten seconds and took the key back. So the first page asks
 how Discord should be shown, and nothing is sent to Discord before that.
 
+- **On Windows 10** (1809 or newer) the installer brings nothing but Kcord and Tangerine's engine (`ksetup/src/alone.rs`), without asking for
+  Windows' permission. No bar is there to look for new versions, so Kcord does it (`renew.rs`) and tells of them in its title bar. Both are built
+  for every 64-bit processor, icons and letters come from the older fonts there (`kit/src/text.rs`), and files are chosen in Windows' own window.
 - **Discord's own app in the window** (`app.rs`, `page.rs`, Tangerine's `web.rs`) is the way for an account that matters. It is Discord's
   page in Tangerine's engine, and it says honestly that it is a browser. Kcord adds notifications, downloads, links that open
   in your browser, screen sharing, and rest while nobody looks. It also gives the page its own colours (`dress.rs`). Discord's rules don't

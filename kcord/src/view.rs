@@ -20,6 +20,7 @@ use crate::picture::Pictures;
 use crate::plugins::{self, Facts, Wish};
 use crate::panel::Knobs;
 use crate::post::{Post, Told, NEWS};
+use crate::renew;
 use crate::scene::{Scene, BEAT};
 use crate::sheet::{choice, Sheet, What};
 use crate::side::{Side, FREE, HEAD, RAIL, TOP};
@@ -120,6 +121,8 @@ pub struct Chat {
     brought: Vec<PathBuf>,
     /// The file that was saved last.
     saved: Option<PathBuf>,
+    /// A version that waits to be installed.
+    fresh: Option<String>,
     /// Which channel of each server was open last.
     last: HashMap<Id, Id>,
 }
@@ -175,6 +178,7 @@ impl Chat {
             called: None,
             brought: Vec::new(),
             saved: None,
+            fresh: None,
             last: HashMap::new(),
         }
     }
@@ -183,7 +187,8 @@ impl Chat {
         let post = Post::new(win);
         self.pictures = Some(Pictures::new(post.clone()));
         self.post = Some(post.clone());
-        plugins::begin(plugins::folder(), post);
+        plugins::begin(plugins::folder(), post.clone());
+        renew::keep_up(post);
         self.stir(win);
         crate::page::clean();
         match Key::load() {
@@ -224,10 +229,11 @@ impl Chat {
     }
 
     fn app_menu(&mut self, win: Win) {
-        match self.app.as_mut().and_then(|app| app.menu(win)) {
+        match self.app.as_mut().and_then(|app| app.menu(win, self.fresh.as_deref())) {
             Some(Asks::Native) => self.leave_app(win, false),
             Some(Asks::Forget) => self.leave_app(win, true),
             Some(Asks::Quit) => self.close(),
+            Some(Asks::Renew) => renew::now(),
             None => {}
         }
     }
@@ -808,6 +814,11 @@ impl Chat {
             Told::Met(chat) => self.open(chat),
             Told::Sending { token, part } => _ = self.talk.sending.insert(token, part),
             Told::Problem(problem) => self.say(win, problem),
+            Told::Fresh(version) => {
+                self.say(win, format!("Kcord {version} is there. Click here to have it now."));
+                win.timer(CALM, 30_000, 500);
+                self.fresh = Some(version);
+            }
             Told::Picture(want, picture) => {
                 if let Some(pictures) = &mut self.pictures {
                     pictures.put(want, picture);
@@ -1076,8 +1087,11 @@ impl Chat {
         const STATUS: u32 = 2;
         const OUT: u32 = 3;
         const QUIT: u32 = 4;
+        const RENEW: u32 = 5;
         const PLUGINS: u32 = 10;
-        let mut items = vec![Item::new(SETTINGS, "Settings").glyph("\u{E713}"), Item::new(STATUS, "How others see you\u{2026}").glyph("\u{E77B}"), Item::line()];
+        let news = self.fresh.iter().flat_map(|version| [Item::new(RENEW, format!("Update to {version}")).glyph("\u{E896}"), Item::line()]);
+        let mut items: Vec<_> = news.collect();
+        items.extend([Item::new(SETTINGS, "Settings").glyph("\u{E713}"), Item::new(STATUS, "How others see you\u{2026}").glyph("\u{E77B}"), Item::line()]);
         items.extend(plugins::menu().into_iter().enumerate().map(|(i, label)| Item::new(PLUGINS + i as u32, label).glyph("\u{EA86}")));
         items.extend([Item::line(), Item::new(OUT, "Sign out"), Item::new(QUIT, "Quit")]);
         popup::tidy(&mut items);
@@ -1086,6 +1100,7 @@ impl Chat {
             Some(STATUS) => self.turn(Page::Status),
             Some(OUT) => self.sign_out(win, true),
             Some(QUIT) => self.close(),
+            Some(RENEW) => renew::now(),
             Some(picked) => plugins::pick((picked - PLUGINS) as usize),
             None => {}
         }
@@ -1334,7 +1349,11 @@ impl Chat {
             }
             Hot::Found(i) => self.go_to_found(i),
             Hot::Behind => self.over.leave(),
-            Hot::Word => self.saved.iter().for_each(|path| native::show_in_files(path)),
+            Hot::Word => match (&self.saved, &self.fresh) {
+                (Some(path), _) => kit::show_in_folder(path),
+                (None, Some(version)) if self.word.0.contains(version.as_str()) => renew::now(),
+                _ => {}
+            },
             Hot::Door => {
                 self.codes = 0;
                 native::set_refused(false);

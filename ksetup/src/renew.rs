@@ -4,6 +4,7 @@
 //! What lies in Program Files belongs to the administrator. It follows at the next sign-in, when the task "K Suite"
 //! runs anyway (`refresh`), so an update never asks for permission.
 
+use crate::alone;
 use crate::bundle::Bundle;
 use kit::fetch;
 use kit::sight::Stage;
@@ -290,7 +291,8 @@ fn has_failed(release: &Release) -> bool {
 /// Says once that a version is there, however often it has to wait.
 fn tell(release: &Release) {
     let (told, version) = (folder().join(TOLD), seal::named(release.version));
-    if fs::read_to_string(&told).is_ok_and(|before| before == version) {
+    // Kcord alone tells of it in its own window.
+    if alone::is_installed() || fs::read_to_string(&told).is_ok_and(|before| before == version) {
         return;
     }
     if notice::waits(release.version).is_ok() {
@@ -333,7 +335,7 @@ pub fn refresh(user: &str) -> Option<()> {
     release.is_it(&mut program).then_some(())?;
     let fresh = machine::folder().join("new");
     let _ = fs::remove_dir_all(&fresh);
-    Bundle::read_from(program)?.unpack_some(&|name| machine::is_copied(name), &fresh, &AtomicU64::new(0)).ok()?;
+    Bundle::read_from(program)?.unpack(&|name| machine::is_copied(name), &fresh, &AtomicU64::new(0)).ok()?;
     let parts: Vec<_> = [machine::Part::Replace, machine::Part::Sound, machine::Part::Screens, machine::Part::Links, machine::Part::Tune].iter().filter(|part| part.record().exists()).map(|part| part.name()).collect();
     let done = Command::new(fresh.join("ksetup.exe")).args(["--machine", &parts.join(","), "again", user]).creation_flags(CREATE_NO_WINDOW.0).status();
     let _ = fs::remove_dir_all(&fresh);

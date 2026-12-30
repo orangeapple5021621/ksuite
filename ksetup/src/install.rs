@@ -3,8 +3,8 @@
 use crate::bundle::Bundle;
 use crate::edge::{COPILOT, EDGE};
 use crate::machine::{self, Part};
-use crate::{bloat, change, cord, files, icons, notice, packages, pointers, running, screens, seal, tune};
-use kit::registry::{self, forget, set_number, set_text, MACHINE, USER};
+use crate::{alone, bloat, change, cord, files, icons, notice, packages, pointers, running, screens, seal, tune};
+use kit::registry::{self, forget, set_number, set_text, USER};
 use kit::sight::OWN_DESKTOP;
 use std::io::{Error, Result};
 use std::os::windows::process::CommandExt;
@@ -122,12 +122,11 @@ pub fn active() -> Vec<Part> {
     Part::ALL.into_iter().filter(|part| part.record().exists()).collect()
 }
 
-/// What keeps the suite from running here.
+/// What keeps the suite, or Kcord alone, from running here.
 pub fn obstacle() -> Option<&'static str> {
-    const WINDOWS_11: u32 = 22000;
-    let build = registry::string(MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber")?.parse::<u32>().ok()?;
     match () {
-        _ if build < WINDOWS_11 => Some("K Suite needs Windows 11."),
+        _ if alone::is_too_old() => Some("Kcord needs Windows 10 from the end of 2018 or a newer one."),
+        _ if alone::is_all() => None,
         _ if !std::arch::is_x86_feature_detected!("avx2") => Some("The processor of this PC is too old for K Suite."),
         _ => None,
     }
@@ -135,8 +134,11 @@ pub fn obstacle() -> Option<&'static str> {
 
 /// Returns false if Windows' own versions had to stay, because the user did not give permission.
 pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
-    let (is_new, home) = (!is_installed(), kit::settings::folder());
-    let fresh = unpack(bundle, &home, say)?;
+    if alone::is_all() {
+        return alone::install(bundle, say);
+    }
+    let (is_new, home) = (!is_installed() || alone::is_installed(), kit::settings::folder());
+    let fresh = unpack(bundle, &home, &|_| true, say)?;
     while uses_the_engine(&home) && cord::is_busy() {
         say(0.45, "Please end your call in Kcord to go on");
         std::thread::sleep(Duration::from_millis(300));
@@ -153,7 +155,7 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
         return Err(problem);
     }
     enter(&home, bundle.size(), is_new);
-    if is_new && registry::number(USER, THEME, "AppsUseLightTheme") == Some(0) {
+    if is_new && likes_dark() {
         kit::settings::change("mode", "dark");
     }
 
@@ -192,6 +194,11 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
     Ok(allowed)
 }
 
+/// Whether the apps of Windows are dark.
+pub fn likes_dark() -> bool {
+    registry::number(USER, THEME, "AppsUseLightTheme") == Some(0)
+}
+
 /// How bringing a new version without a window has ended. The number is what the program ends with.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Outcome {
@@ -220,10 +227,13 @@ pub fn renew(bundle: &Bundle) -> Outcome {
     if registry::string(USER, ENTRY, "DisplayVersion").as_deref().and_then(seal::version).is_some_and(|there| there > seal::own()) {
         return Outcome::Done;
     }
+    if alone::is_installed() {
+        return alone::renew(bundle);
+    }
     if is_the_browser_open(&home) {
         return Outcome::InTheWay;
     }
-    let Ok(fresh) = unpack(bundle, &home, &|_, _| ()) else { return Outcome::Failed };
+    let Ok(fresh) = unpack(bundle, &home, &|_| true, &|_, _| ()) else { return Outcome::Failed };
     // Unpacking takes a while.
     let outcome = if is_the_browser_open(&home) { Outcome::InTheWay } else { swap(bundle, &home, &fresh) };
     let _ = std::fs::remove_dir_all(&fresh);
@@ -248,7 +258,7 @@ fn uses_the_engine(home: &Path) -> bool {
 
 /// Tangerine goes on for a moment after Kcord, to write down what Discord's app keeps. It stays if somebody has
 /// opened the browser just now.
-fn has_the_engine_ended(home: &Path) -> bool {
+pub fn has_the_engine_ended(home: &Path) -> bool {
     const PATIENCE: usize = 100;
     (0..PATIENCE).any(|_| {
         let has_ended = !uses_the_engine(home);
@@ -316,16 +326,16 @@ fn names(bundle: &Bundle) -> Vec<String> {
     bundle.names().map(String::from).collect()
 }
 
-/// Returns the folder where everything lies now.
-fn unpack(bundle: &Bundle, home: &Path, say: Say) -> Result<PathBuf> {
+/// Unpacks the files with the names that `is_wanted` likes. Returns the folder where they lie now.
+pub fn unpack(bundle: &Bundle, home: &Path, is_wanted: &(dyn Fn(&str) -> bool + Sync), say: Say) -> Result<PathBuf> {
     const SPARE: u64 = 300 << 20;
     let (fresh, done) = (home.join("new"), AtomicU64::new(0));
     let _ = std::fs::remove_dir_all(&fresh);
-    if files::room(home).is_some_and(|room| room < bundle.size() + SPARE) {
+    if files::room(home).is_some_and(|room| room < bundle.size_of(&|name| is_wanted(name)) + SPARE) {
         return Err(Error::other("There is not enough room on the disk."));
     }
     std::thread::scope(|scope| {
-        let work = scope.spawn(|| bundle.unpack(&fresh, &done));
+        let work = scope.spawn(|| bundle.unpack(&|name| is_wanted(name), &fresh, &done));
         while !work.is_finished() {
             say(0.45 * done.load(Relaxed) as f32 / bundle.size() as f32, "Unpacking");
             std::thread::sleep(Duration::from_millis(30));
@@ -339,6 +349,9 @@ fn unpack(bundle: &Bundle, home: &Path, say: Say) -> Result<PathBuf> {
 /// Gives Windows everything back, and then removes the suite. Returns false if some of the replaced
 /// programs of Windows are not back yet.
 pub fn remove(say: Say) -> Result<bool> {
+    if alone::is_installed() {
+        return alone::remove(say);
+    }
     let home = kit::settings::folder();
     cord::end();
     wait_until_closed(&home, &|text| say(0.0, text));
@@ -382,9 +395,21 @@ pub fn remove(say: Say) -> Result<bool> {
 /// Tells Windows what is installed and what starts with it.
 fn enter(home: &Path, size: u64, is_new: bool) {
     let path = |name: &str| home.join(name).display().to_string();
+    list(home, "K Suite", size);
+    alone::forget();
+    set_text(RUN, "kshell", &format!("\"{}\"", path(BAR)));
+    if is_new {
+        set_number(ENTRY, HIDES, does_the_taskbar_hide() as u32);
+        set_text(RUN, "kblur", &format!("\"{}\"", path(BLUR)));
+    }
+}
+
+/// Puts what is installed into Windows' list of apps.
+pub fn list(home: &Path, called: &str, size: u64) {
+    let path = |name: &str| home.join(name).display().to_string();
     for (name, text) in [
-        ("DisplayName", "K Suite".into()),
-        ("DisplayIcon", path("ksetup.exe")),
+        ("DisplayName", called.into()),
+        ("DisplayIcon", path(if called == alone::NAME { alone::CORD } else { "ksetup.exe" })),
         ("DisplayVersion", env!("CARGO_PKG_VERSION").into()),
         ("Publisher", "K Suite".into()),
         ("InstallLocation", home.display().to_string()),
@@ -395,14 +420,9 @@ fn enter(home: &Path, size: u64, is_new: bool) {
     for (name, number) in [("EstimatedSize", (size >> 10) as u32), ("NoModify", 1), ("NoRepair", 1)] {
         set_number(ENTRY, name, number);
     }
-    set_text(RUN, "kshell", &format!("\"{}\"", path(BAR)));
-    if is_new {
-        set_number(ENTRY, HIDES, does_the_taskbar_hide() as u32);
-        set_text(RUN, "kblur", &format!("\"{}\"", path(BLUR)));
-    }
 }
 
-fn leave(home: &Path) {
+pub fn leave(home: &Path) {
     // Whoever keeps one of the programs elsewhere has it start from there.
     let ours = |name: &str| registry::string(USER, RUN, name).is_some_and(|line| line.to_lowercase().contains(&home.to_string_lossy().to_lowercase()));
     for name in ["kshell", "kblur"].into_iter().filter(|name| ours(name)) {
@@ -413,7 +433,7 @@ fn leave(home: &Path) {
     }
 }
 
-fn run(home: &Path, program: &str, options: &[&str]) {
+pub fn run(home: &Path, program: &str, options: &[&str]) {
     let _ = Command::new(home.join(program)).args(options).creation_flags(CREATE_NO_WINDOW.0).status();
 }
 
@@ -433,7 +453,7 @@ fn stop_the_bar(home: &Path) {
 }
 
 /// Asks for the programs to be closed that lie in `folder` and show a window.
-fn wait_until_closed(folder: &Path, say: &dyn Fn(&str)) {
+pub fn wait_until_closed(folder: &Path, say: &dyn Fn(&str)) {
     let is_quiet = |program: &running::Program| QUIET.iter().any(|name| program.path.ends_with(name)) || program.is_marked("Program Manager", OWN_DESKTOP);
     let left = || running::below(folder).into_iter().filter(|program| !is_quiet(program));
     while let Some(program) = left().find(running::Program::has_window) {
@@ -456,7 +476,7 @@ fn start(program: &Path) {
     start_with(program, "");
 }
 
-fn start_with(program: &Path, options: &str) {
+pub fn start_with(program: &Path, options: &str) {
     let through_the_desktop = || unsafe {
         let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
         let mut window = 0;

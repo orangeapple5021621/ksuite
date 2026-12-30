@@ -12,7 +12,7 @@ pub const LINK_COPIES: [&str; 2] = [depart::PROGRAM, "ksetup.exe"];
 
 /// Other parts of Windows take functions for Bluetooth out of these two, so only what opens them changes.
 const NEEDED: [&str; 2] = ["bthprops.cpl", "irprops.cpl"];
-const STORE: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore";
+pub const STORE: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore";
 const CLASSES: &str = r"SOFTWARE\Classes";
 /// Windows signs in under this name itself, and has apps too.
 const WINDOWS_ITSELF: &str = "S-1-5-18";

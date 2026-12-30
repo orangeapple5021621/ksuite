@@ -3,7 +3,7 @@
 
 use crate::behind::{Look, Window};
 use crate::bundle::Bundle;
-use crate::install;
+use crate::{alone, install};
 use kit::window::{may_animate, pointer, screen_at};
 use kit::{rgb, theme, Align, Button, Canvas, Color, Event, Rect, Spring, Sprite, Style, Text, View, Win};
 use std::f32::consts::{PI, TAU};
@@ -18,7 +18,6 @@ const WIDE: f32 = 400.0;
 const HIGH: f32 = 480.0;
 const FRUIT: f32 = 136.0;
 const FRUIT_Y: f32 = 142.0;
-const NAME: &str = "K Suite";
 const NAME_Y: f32 = 252.0;
 const WORDS_Y: f32 = 290.0;
 const WORDS: Style = Style::ui(13.5, 500);
@@ -88,6 +87,8 @@ struct Hop {
 
 struct Setup {
     way: Way,
+    /// Kcord without the rest of the suite.
+    is_alone: bool,
     /// Whether the apps that came with Windows are about to go.
     clears: bool,
     page: Page,
@@ -143,15 +144,16 @@ pub fn open(pretends: bool) -> bool {
         kit::settings::Settings::load();
     }
     let bundle = std::env::current_exe().ok().and_then(|own| Bundle::open(&own));
-    let way = match (&bundle, install::is_installed()) {
-        (None, _) if !pretends => Way::Remove,
-        (_, true) => Way::Update,
-        (_, false) => Way::Install,
+    let way = match &bundle {
+        None if !pretends => Way::Remove,
+        // Where Kcord was alone, the suite is new.
+        _ if install::is_installed() && alone::is_installed() == alone::is_all() => Way::Update,
+        _ => Way::Install,
     };
     let mut view = Setup::new(way, bundle.map(Arc::new), install::obstacle());
     (view.pretends, view.still) = (pretends, !may_animate());
     let news = view.news.clone();
-    let Ok(win) = Win::overlay(NAME, WS_EX_APPWINDOW, Box::new(view)) else { return false };
+    let Ok(win) = Win::overlay(view.name(), WS_EX_APPWINDOW, Box::new(view)) else { return false };
     unsafe {
         // Unlike other things that float, it is in Alt+Tab, and its button in the taskbar minimises it.
         let set = |which, off: u32, on: u32| SetWindowLongW(win.hwnd, which, (GetWindowLongW(win.hwnd, which) as u32 & !off | on) as i32);
@@ -169,11 +171,12 @@ pub fn open(pretends: bool) -> bool {
 }
 
 /// Saves a picture of a page, for looking at it without opening a window. "done-dark,0.3" is the page "done"
-/// on something dark, 0.3 seconds after it has begun. With "-files" it is on a list of files.
+/// on something dark, 0.3 seconds after it has begun. With "-files" it is on a list of files. "kcord done" is the one for Kcord alone.
 pub fn shot(page: &str, out: &str) -> std::io::Result<()> {
     kit::window::init();
     let (page, after) = page.split_once(',').map_or((page, 4.0), |(page, after)| (page, after.parse().unwrap_or(4.0)));
     let (page, behind) = page.rsplit_once('-').filter(|(_, behind)| ["dark", "files"].contains(behind)).unwrap_or((page, ""));
+    let (page, is_alone) = page.strip_prefix("kcord ").map_or((page, false), |page| (page, true));
     let way = match page {
         "remove" | "removed" | "removed-soon" => Way::Remove,
         "update" | "first-update" => Way::Update,
@@ -181,13 +184,14 @@ pub fn shot(page: &str, out: &str) -> std::io::Result<()> {
     };
     let mut view = Setup::new(way, None, None);
     view.clears = page == "first-update";
+    view.is_alone = is_alone;
     view.looks = [Look::over(rgb(if behind == "dark" { 0x26303E } else { 0xF5F5F7 }), (behind == "files") as u8 as f32, None); 2];
     let target = match page {
         "busy" => Page::Busy,
         "done" | "removed" => Page::Done { complete: true },
         "refused" | "removed-soon" => Page::Done { complete: false },
         "failed" => Page::Failed("There is not enough room on the disk.".into()),
-        "useless" => Page::Useless("K Suite needs Windows 11."),
+        "useless" => Page::Useless("The processor of this PC is too old for K Suite."),
         _ => Page::Welcome,
     };
     let wait = |view: &mut Setup, seconds: f32| (0..(seconds * 120.0) as u32).for_each(|_| _ = view.step(1.0 / 120.0));
@@ -243,6 +247,7 @@ impl Setup {
         };
         let mut view = Self {
             way,
+            is_alone: if way == Way::Remove { alone::is_installed() } else { alone::is_all() },
             clears: install::will_clear(),
             page: obstacle.filter(|_| way != Way::Remove).map_or(Page::Welcome, Page::Useless),
             words: Vec::new(),
@@ -418,6 +423,10 @@ impl Setup {
         }
     }
 
+    fn name(&self) -> &'static str {
+        if self.is_alone { alone::NAME } else { "K Suite" }
+    }
+
     fn label(&self) -> &'static str {
         match (&self.page, self.way) {
             (Page::Done { .. }, _) => "Done",
@@ -435,6 +444,11 @@ impl Setup {
             (Page::Busy, _) => String::new(),
             (Page::Failed(problem), _) => problem.clone(),
             (Page::Useless(problem), _) => problem.to_string(),
+            (Page::Done { .. }, Way::Remove) if self.is_alone => "Kcord is gone, with everything that it kept on this PC.".into(),
+            (Page::Done { .. }, _) if self.is_alone => "Kcord is ready. You find it in the Start menu.".into(),
+            (_, Way::Install) if self.is_alone => "A light program for Discord, with a look of its own. It brings along the engine that shows Discord. The rest of K Suite needs Windows 11.".into(),
+            (_, Way::Update) if self.is_alone => "Brings Kcord up to date. You stay signed in.".into(),
+            (_, Way::Remove) if self.is_alone => "Kcord goes, with your sign-in and everything else that it kept on this PC. Your account at Discord stays as it is.".into(),
             (Page::Done { complete: false }, Way::Remove) => "K Suite is gone. Some of Windows' own apps need a while to come back, or are in the Store. Your notes and your browser's data are still here.".into(),
             (Page::Done { .. }, Way::Remove) => "K Suite is gone, and Windows has its own programs back. Your notes and your browser's data are still here.".into(),
             (Page::Done { complete: true }, _) => "Everything is ready. Press the Windows key to open Start.".into(),
@@ -528,18 +542,18 @@ impl Setup {
         let mut lines = Vec::new();
         let (seen, sunk) = (1.0 - gone, gone * 8.0);
 
-        let name = Style::ui(30.0, 650);
-        let whole = |seen| Line { text: NAME.into(), style: name, at: (middle, NAME_Y + sunk), align: Align::Centre, color: look.ink, seen };
+        let (called, name) = (self.name(), Style::ui(30.0, 650));
+        let whole = |seen| Line { text: called.into(), style: name, at: (middle, NAME_Y + sunk), align: Align::Centre, color: look.ink, seen };
         if self.time > NAME_AT + 1.2 {
             lines.push(whole(seen));
         } else {
             // One letter after the other.
-            let cuts = self.text.cuts(NAME, name);
+            let cuts = self.text.cuts(called, name);
             let left = middle - cuts.last().map_or(0.0, |(_, wide)| *wide) / 2.0;
             for (i, pair) in cuts.windows(2).enumerate() {
                 let t = self.time - NAME_AT - i as f32 * 0.035;
                 let at = (left + pair[0].1, NAME_Y + sunk + 20.0 * (1.0 - rise(t)));
-                lines.push(Line { text: NAME[pair[0].0..pair[1].0].into(), at, align: Align::Left, seen: seen * soft(t / 0.2), ..whole(seen) });
+                lines.push(Line { text: called[pair[0].0..pair[1].0].into(), at, align: Align::Left, seen: seen * soft(t / 0.2), ..whole(seen) });
             }
         }
 

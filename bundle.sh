@@ -8,13 +8,18 @@ files="$root/dist/files"
 rm -rf "$files"
 mkdir -p "$files"
 
-sh "$root/release.sh" kshell ktask ksettings kfiles knote kcalc kterm kcord kmusic kpaint kprint kway ksnip ksound kwall ksetup kdesk kpick kmic kcord-example kcord-template
+sh "$root/release.sh" kshell ktask ksettings kfiles knote kcalc kterm kmusic kpaint kprint kway ksnip ksound kwall kdesk kpick kmic
 built="$root/target/ship/release"
-for name in kshell ktask ksettings kfiles knote kcalc kterm kcord kmusic kpaint kprint kway ksnip ksound kwall ksetup; do cp "$built/$name.exe" "$files/"; done
+for name in kshell ktask ksettings kfiles knote kcalc kterm kmusic kpaint kprint kway ksnip ksound kwall; do cp "$built/$name.exe" "$files/"; done
 for name in kdesk kpick kmic kpanel; do cp "$built/$name.dll" "$files/"; done
 cp "$root/kway/kway.msc" "$files/"
+# Windows 10 gets Kcord, and runs on processors that Windows 11 does not take. The installer has to start on
+# any PC, if only to say that it needs a newer one.
+CPU=x86-64 sh "$root/release.sh" ksetup kcord kcord-example kcord-template
+any="$root/target/ship-x86-64/release"
+cp "$any/ksetup.exe" "$any/kcord.exe" "$files/"
 mkdir -p "$files/Kcord plugins"
-for name in example template; do cp "$built/kcord_$name.dll" "$files/Kcord plugins/$name.dll"; done
+for name in example template; do cp "$any/kcord_$name.dll" "$files/Kcord plugins/$name.dll"; done
 # Programs with 32 bits need a library of their own kind.
 TARGET=i686-pc-windows-msvc sh "$root/release.sh" kpick kway
 cp "$root/target/ship/i686-pc-windows-msvc/release/kpick.dll" "$files/kpick32.dll"
@@ -28,10 +33,8 @@ cp -r "$root/engine/console" "$files/"
 cp -r "$root/icons/pointers" "$files/Pointers"
 python "$root/licences.py" "$(cygpath -w "$files/Licences.txt")"
 
-# The installer itself has to start on any PC, if only to say that it needs a newer one.
-CPU=x86-64 sh "$root/release.sh" ksetup
 CARGO_TARGET_DIR="$root/target/fast-pack" nice -n 19 cargo run -q --release -p ksetup --features pack --example pack -- \
-    "$(cygpath -w "$root/target/ship-x86-64/release/ksetup.exe")" "$(cygpath -w "$files")" "$(cygpath -w "$root/dist/K Suite.exe")"
+    "$(cygpath -w "$any/ksetup.exe")" "$(cygpath -w "$files")" "$(cygpath -w "$root/dist/K Suite.exe")"
 
 # Installed suites only take a new version that is signed with the key belonging to `ksetup/src/key.txt`.
 key=${RELEASE_KEY:-$root/this pc/release key.txt}

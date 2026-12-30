@@ -7,9 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub enum Answer {
@@ -37,7 +40,41 @@ impl Wish<'_> {
     pub fn ask(&self, owner: HWND) -> Vec<PathBuf> {
         match ask(owner, &self.request(owner)) {
             Answer::Picked(_, paths) => paths,
-            _ => Vec::new(),
+            Answer::Cancelled => Vec::new(),
+            Answer::None => self.ask_windows(owner).unwrap_or_default(),
+        }
+    }
+
+    /// Does without Files, as where Kcord is installed alone.
+    fn ask_windows(&self, owner: HWND) -> Result<Vec<PathBuf>> {
+        let saves = self.mode == "save";
+        let texts: Vec<_> = self.types.iter().map(|(label, patterns)| (HSTRING::from(*label), HSTRING::from(*patterns))).collect();
+        let types: Vec<_> = texts.iter().map(|(label, patterns)| COMDLG_FILTERSPEC { pszName: PCWSTR(label.as_ptr()), pszSpec: PCWSTR(patterns.as_ptr()) }).collect();
+        unsafe {
+            let dialog: IFileDialog = CoCreateInstance(if saves { &FileSaveDialog } else { &FileOpenDialog }, None, CLSCTX_INPROC_SERVER)?;
+            let more = match self.mode {
+                "many" => FOS_ALLOWMULTISELECT,
+                "folder" => FOS_PICKFOLDERS,
+                _ => FILEOPENDIALOGOPTIONS(0),
+            };
+            dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | more)?;
+            dialog.SetTitle(&HSTRING::from(self.title))?;
+            dialog.SetFileName(&HSTRING::from(self.name))?;
+            if !types.is_empty() && self.mode != "folder" {
+                dialog.SetFileTypes(&types)?;
+                dialog.SetFileTypeIndex(self.kind as u32 + 1)?;
+            }
+            if let Some(ending) = Path::new(self.name).extension().filter(|_| saves) {
+                dialog.SetDefaultExtension(&HSTRING::from(ending))?;
+            }
+            if let Some(folder) = self.near.and_then(Path::parent).filter(|folder| folder.is_dir()) {
+                dialog.SetFolder(&SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(folder), None)?)?;
+            }
+            dialog.Show(Some(owner))?;
+            let path = |item: IShellItem| Ok(PathBuf::from(item.GetDisplayName(SIGDN_FILESYSPATH)?.to_hstring().to_os_string()));
+            let Ok(many) = dialog.cast::<IFileOpenDialog>() else { return Ok(vec![path(dialog.GetResult()?)?]) };
+            let all = many.GetResults()?;
+            (0..all.GetCount()?).map(|i| path(all.GetItemAt(i)?)).collect()
         }
     }
 

@@ -44,12 +44,6 @@ fn launch(address: &str) {
     let _ = std::fs::write(kit::settings::folder().join("opened.txt"), address);
 }
 
-/// Shows a file in Files.
-pub fn show_in_files(path: &Path) {
-    let files = kit::sibling("kfiles.exe").unwrap_or("explorer.exe".into());
-    let _ = std::process::Command::new(files).arg("--select").arg(path).spawn();
-}
-
 pub fn open_folder(path: &Path) {
     let files = kit::sibling("kfiles.exe").unwrap_or("explorer.exe".into());
     let _ = std::process::Command::new(files).arg(path).spawn();

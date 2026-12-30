@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::OnceLock;
 use windows::core::*;
 use windows::Win32::Foundation::{E_NOTIMPL, RECT};
 use windows::Win32::Graphics::DirectWrite::*;
@@ -16,6 +17,10 @@ const PAD: i32 = 3;
 const CACHE_LIMIT: usize = 600;
 /// Bytes of masks and cuts that are kept, for texts that are very long.
 const CACHE_BYTES: usize = 24 << 20;
+
+const LETTERS: &str = "Segoe UI Variable Text";
+const HEADLINES: &str = "Segoe UI Variable Display";
+const ICONS: &str = "Segoe Fluent Icons";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Style {
@@ -33,12 +38,12 @@ pub struct Style {
 
 impl Style {
     pub const fn ui(size: f32, weight: u16) -> Self {
-        let family = if size >= 20.0 { "Segoe UI Variable Display" } else { "Segoe UI Variable Text" };
+        let family = if size >= 20.0 { HEADLINES } else { LETTERS };
         Self { weight, ..Self::family(family, size) }
     }
 
     pub const fn icon(size: f32) -> Self {
-        Self::family("Segoe Fluent Icons", size)
+        Self::family(ICONS, size)
     }
 
     pub const fn family(family: &'static str, size: f32) -> Self {
@@ -66,11 +71,23 @@ impl Style {
 
 /// The font with letters of one width. Not every Windows has the newer one.
 pub fn fixed_font() -> &'static str {
-    static FONT: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
-    FONT.get_or_init(|| {
-        let is_there = std::env::var_os("windir").is_some_and(|windows| Path::new(&windows).join(r"Fonts\CascadiaMono.ttf").exists());
-        if is_there { "Cascadia Mono" } else { "Consolas" }
-    })
+    static FONT: OnceLock<&str> = OnceLock::new();
+    FONT.get_or_init(|| if has("CascadiaMono.ttf") { "Cascadia Mono" } else { "Consolas" })
+}
+
+fn has(file: &str) -> bool {
+    std::env::var_os("windir").is_some_and(|windows| Path::new(&windows).join("Fonts").join(file).exists())
+}
+
+/// The family itself, or what Windows 10 has in its place.
+fn at_hand(family: &'static str) -> &'static str {
+    static HAS_NEW: OnceLock<[bool; 2]> = OnceLock::new();
+    let [letters, icons] = *HAS_NEW.get_or_init(|| ["SegUIVar.ttf", "SegoeIcons.ttf"].map(has));
+    match family {
+        LETTERS | HEADLINES if !letters => "Segoe UI",
+        ICONS if !icons => "Segoe MDL2 Assets",
+        _ => family,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -208,7 +225,7 @@ impl Text {
             Some(format) => format.clone(),
             None => unsafe {
                 let format = self.factory.CreateTextFormat(
-                    &HSTRING::from(style.family),
+                    &HSTRING::from(at_hand(style.family)),
                     None,
                     DWRITE_FONT_WEIGHT(style.weight as i32),
                     if style.slanted { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL },

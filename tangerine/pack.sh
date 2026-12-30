@@ -3,8 +3,8 @@
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 . "$root/tangerine/engine.sh"
-sh "$root/release.sh" tangerine brand
-built="$root/target/ship/release"
+CPU=x86-64 sh "$root/release.sh" tangerine brand
+built="$root/target/ship-x86-64/release"
 folder="$root/engine/Tangerine"
 rm -rf "$folder"
 "$built/brand.exe" "$CEF_PATH" "$folder"

@@ -15,6 +15,8 @@ use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCL
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 const OPTIONS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
+/// The apps that Windows did not let go, for the next try.
+const STAYED: &str = "apps stayed.txt";
 const GUARD: &str = "K Suite";
 /// What an update of Windows brings back, until `watch` runs.
 const GUARDED: [Part; 4] = [Part::Replace, Part::Screens, Part::Links, Part::Tune];
@@ -79,8 +81,12 @@ impl Part {
             Self::Replace => replaced(user),
             // Has topics, so it sees to that itself.
             Self::Tune => Vec::new(),
-            // What has gone once and is back was wanted.
-            Self::Apps => bloat::machine(user).into_iter().filter(|change| !change::is_noted(change, &self.record())).collect(),
+            Self::Apps => {
+                let stayed = std::fs::read_to_string(folder().join(STAYED)).unwrap_or_default();
+                // What has gone once and is back was wanted.
+                let is_back = |change: &Change| change::is_noted(change, &self.record()) && !stayed.lines().any(|place| place == change.place());
+                bloat::machine(user).into_iter().filter(|change| !is_back(change)).collect()
+            }
             Self::SignIn => SIGN_IN.map(|(key, name)| number(true, &format!(r"SOFTWARE\Policies\Microsoft\{key}"), name, 1)).into(),
             Self::Sound => sound::changes(&folder().join(sound::FILE)),
             Self::Screens => screens::changes(user),
@@ -199,6 +205,9 @@ pub fn needs_links(user: &str) -> bool {
 fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::Result<Vec<String>> {
     let folder = folder();
     if how == "off" {
+        if part == Part::Apps {
+            let _ = std::fs::remove_file(folder.join(STAYED));
+        }
         if part == Part::Tune && !topics.map_or_else(|| tune::give_back(user, &tune::all()), |topics| tune::give_back(user, topics)) {
             return Ok(Vec::new());
         }
@@ -235,6 +244,9 @@ fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::
         Part::Tune => tune::turn_off(user, topics).map(|()| Vec::new())?,
         _ => change::make(&part.changes(user), &part.record())?,
     };
+    if part == Part::Apps {
+        std::fs::write(folder.join(STAYED), refused.iter().map(|change| change.place() + "\n").collect::<String>())?;
+    }
     let mut left: Vec<String> = refused.iter().map(|change| format!("{change:?}\n")).collect();
     if part == Part::Replace {
         running::end(&system_apps());

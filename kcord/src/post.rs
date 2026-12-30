@@ -42,6 +42,8 @@ pub enum Told {
     /// Something that was asked for did not work.
     Problem(String),
     Picture(Want, Option<Picture>),
+    /// A new version of Kcord is there and waits.
+    Fresh(String),
     /// Where something was saved.
     Saved(std::path::PathBuf),
 }

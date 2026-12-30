@@ -429,7 +429,7 @@ impl Window {
             1 => return self.renaming = Some((index, Input::new(&sound.name, sound.name.len()))),
             2 => return self.ask(win, Ask::Pad(index)),
             3 => sound.repeat = !sound.repeat,
-            4 => return native::show_in_folder(&sound.path),
+            4 => return kit::show_in_folder(&sound.path),
             5 => return self.remove(win, index),
             20..30 => sound.volume = VOLUMES[picked - 20],
             30..33 => sound.again = AGAIN[picked - 30].0,

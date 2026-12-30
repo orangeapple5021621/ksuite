@@ -7,7 +7,7 @@ use kit::Win;
 use kpick::files::Wish;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
@@ -122,12 +122,6 @@ pub fn choose(owner: usize) -> Vec<PathBuf> {
 pub fn start_guard() -> bool {
     let start = |program| Command::new(program).args(["--guard", &std::process::id().to_string()]).creation_flags(CREATE_NO_WINDOW.0).spawn();
     std::env::current_exe().and_then(start).is_ok()
-}
-
-pub fn show_in_folder(path: &Path) {
-    if let Some(files) = kit::sibling("kfiles.exe") {
-        let _ = Command::new(files).arg("--select").arg(path).spawn();
-    }
 }
 
 #[cfg(test)]

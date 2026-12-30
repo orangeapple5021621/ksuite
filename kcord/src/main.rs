@@ -29,6 +29,7 @@ mod picture;
 mod pipes;
 mod plugins;
 mod post;
+mod renew;
 mod scene;
 mod sheet;
 mod side;

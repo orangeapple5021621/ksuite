@@ -2,13 +2,19 @@
 //! keeps its own copy, and they can be put back without the internet.
 
 use crate::running;
+use crate::screens::STORE;
+use kit::registry::MACHINE;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::ApplicationModel::Package;
 use windows::Foundation::Uri;
 use windows::Management::Deployment::*;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, E_FAIL, E_INVALIDARG};
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows_future::{AsyncStatus, IAsyncOperationWithProgress};
 
 /// How long all apps together are waited for. Windows works on one after the other, sometimes behind its own
@@ -125,9 +131,30 @@ pub fn bring_back(record: &Path) -> Result<Vec<String>> {
 
 /// Has Windows install an app for accounts that are made from now on, or no longer.
 pub fn give_to_new_accounts(family: &str, on: bool) -> Result<()> {
-    let (manager, family) = (PackageManager::new()?, HSTRING::from(family));
-    let work = if on { manager.ProvisionPackageForAllUsersAsync(&family) } else { manager.DeprovisionPackageForAllUsersAsync(&family) };
-    finish(work).map(|_| ())
+    let (manager, name) = (PackageManager::new()?, HSTRING::from(family));
+    if on {
+        return finish(manager.ProvisionPackageForAllUsersAsync(&name)).map(|_| ());
+    }
+    match finish(manager.DeprovisionPackageForAllUsersAsync(&name)) {
+        // The Store has fetched a newer version that nobody has yet. Windows looks for that one in its list, which only
+        // has the one before.
+        Err(problem) if problem.code() == ERROR_FILE_NOT_FOUND.to_hresult() => strike_out(family),
+        done => done.map(|_| ()),
+    }
+}
+
+/// Takes an app off the list for new accounts by the exact name that it has there.
+fn strike_out(family: &str) -> Result<()> {
+    let Some((name, publisher)) = family.rsplit_once('_') else { return Err(E_INVALIDARG.into()) };
+    let listed = kit::registry::subkeys(MACHINE, &format!(r"{STORE}\Applications"));
+    for app in listed.iter().filter(|app| app.starts_with(&format!("{name}_")) && app.ends_with(&format!("_{publisher}"))) {
+        let tool = crate::bloat::windows_folder().join(r"System32\dism.exe");
+        let done = Command::new(tool).args(["/Online", "/NoRestart", "/Remove-ProvisionedAppxPackage"]).arg(format!("/PackageName:{app}")).creation_flags(CREATE_NO_WINDOW.0).status()?;
+        if !done.success() {
+            return Err(E_FAIL.into());
+        }
+    }
+    Ok(())
 }
 
 /// Waits for the end of Windows' work on an app. Returns false if it still goes on when time is up.

@@ -49,3 +49,12 @@ pub fn sibling(name: &str) -> Option<String> {
     let path = [beside, settings::folder().join(name)].into_iter().find(|path| path.exists())?;
     Some(path.to_string_lossy().into_owned())
 }
+
+/// Shows a file in its folder. Kcord may be installed without Files.
+pub fn show_in_folder(path: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    let _ = match sibling("kfiles.exe") {
+        Some(files) => std::process::Command::new(files).arg("--select").arg(path).spawn(),
+        None => std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn(),
+    };
+}

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod alone;
 mod ban;
 mod behind;
 mod bloat;
@@ -67,7 +68,7 @@ fn main() {
         }
         // The bar and Settings ask for these.
         ["--renew", when] => {
-            if when == "start" {
+            if when == "start" && !alone::is_installed() {
                 tune::keep_up_own();
             }
             When::named(when).is_some_and(renew::run)
