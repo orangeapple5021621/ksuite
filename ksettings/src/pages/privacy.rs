@@ -43,7 +43,7 @@ pub fn read() -> Vec<Group> {
             }),
         ]),
         Group::new("More", vec![
-            Row::link("\u{E83D}", "Virus protection", "windowsdefender:"),
+            Row::inside("\u{EA18}", "Virus protection", Page::Protection),
         ]),
     ]
 }

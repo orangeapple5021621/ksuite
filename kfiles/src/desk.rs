@@ -1,9 +1,10 @@
 //! The desktop's own right-click menu, and what it does to the icons there. Windows draws the desktop in a
 //! program of its own; all it needs from here is asked for from outside.
 
-use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT};
+use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT, UNDO};
 use crate::folder::By;
 use crate::shell::{self, Picked};
+use crate::work;
 use kit::popup::{self, Item, Mark, More};
 use kit::{Canvas, Event, Sprite, View, Win};
 use std::path::{Path, PathBuf};
@@ -313,7 +314,8 @@ pub fn background(holder: Win, looks: Option<Looks>, folder: &Path, at: POINT, g
     let made = |made: Option<PathBuf>| made.map_or(Outcome::Nothing, Outcome::Made);
     let mut outcome = Outcome::Nothing;
     match picked {
-        Some(PASTE) => shell::folder_command(holder, folder, "paste"),
+        Some(PASTE) => shell::paste(holder, folder),
+        Some(UNDO) => work::undo(holder, false),
         Some(PASTE_LINK) => shell::folder_command(holder, folder, "pastelink"),
         Some(TERMINAL) => shell::open_terminal(folder),
         Some(DISPLAY) => settings("display"),
@@ -364,6 +366,7 @@ fn entries_of(looks: Option<Looks>, found: Vec<Found>) -> Vec<Item> {
     if files {
         all.push(Item::new(PASTE_LINK, "Paste as shortcuts").glyph("\u{E71B}"));
     }
+    all.extend(entries::undo());
     all.push(Item::line());
     let (new, rest): (Vec<Found>, Vec<Found>) = found.into_iter().partition(|found| found.verb.eq_ignore_ascii_case("new"));
     all.extend(new.into_iter().map(|found| entries::new(found, true)));

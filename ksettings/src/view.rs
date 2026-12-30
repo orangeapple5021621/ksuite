@@ -99,6 +99,8 @@ struct Leaving {
 const GLIDE: f32 = 30.0;
 /// The pause between one card and the next as they arrive.
 const STAGGER: f32 = 0.035;
+/// Seconds until a page that is still being read says so.
+const PATIENCE: f32 = 0.7;
 
 /// From 0 to 1 without overshooting, quick at first, as long as `seconds` is counted from 0.
 fn settled(seconds: f32) -> f32 {
@@ -119,6 +121,8 @@ pub struct View {
     apps: Vec<Row>,
     /// The page has not arrived yet.
     waiting: bool,
+    /// For how many seconds. Most pages come before anybody notices.
+    waited: f32,
     text: Text,
     find: Input,
     hot: Vec<(Rect, Hot)>,
@@ -171,6 +175,7 @@ impl View {
             leads: Vec::new(),
             apps: Vec::new(),
             waiting: true,
+            waited: 0.0,
             text: Text::new(),
             find: Input::default(),
             hot: Vec::new(),
@@ -219,7 +224,7 @@ impl View {
         self.find.clear();
         self.leads.clear();
         self.groups.clear();
-        self.waiting = true;
+        (self.waiting, self.waited) = (true, 0.0);
         self.scroll = Scroll::default();
         (self.menu, self.folding, self.asking, self.asked) = (None, None, None, None);
         (self.lit, self.drag, self.typing, self.held) = (None, None, None, None);
@@ -772,8 +777,9 @@ impl View {
             let y = area.y + (area.h - long) * (self.scroll.x() / (full - area.h)).clamp(0.0, 1.0);
             c.fill(Rect::new(w - 9.0, y + 3.0, 4.0, long - 6.0), 2.0, theme::shade(40).fade(settled(self.arrived)));
         }
-        if self.groups.iter().all(|group| group.rows.is_empty()) && !self.waiting {
-            self.text.draw(c, "Nothing found", PLAIN, (area.centre().0, area.y + 60.0), Align::Centre, theme::muted());
+        let (words, there) = if self.waiting { ("One moment\u{2026}", ((self.waited - PATIENCE) / 0.3).clamp(0.0, 1.0)) } else { ("Nothing found", 1.0) };
+        if self.groups.iter().all(|group| group.rows.is_empty()) && there > 0.0 {
+            self.text.draw(c, words, PLAIN, (area.centre().0, area.y + 60.0), Align::Centre, theme::muted().fade(there));
         }
         self.sidebar(c, h);
         self.header(c, w);
@@ -794,7 +800,10 @@ impl View {
         if self.lit.is_some() {
             moving |= self.light.step(dt, 1.6, 1.0);
         }
-        if !self.waiting {
+        if self.waiting {
+            self.waited += dt;
+            moving |= self.waited < PATIENCE + 0.3;
+        } else {
             self.arrived += dt;
         }
         if let Some(old) = &mut self.leaving {

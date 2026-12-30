@@ -74,6 +74,7 @@ pub enum Page {
     Repairs,
     Backups,
     Pools,
+    Protection,
     Registry,
     Rules,
     Policies,
@@ -104,7 +105,7 @@ pub const PAGES: [(Page, &str, &str); 19] = [
 ];
 
 /// The pages behind "Tools": what they are called and for, and with which others they stand.
-pub const TOOLS: [(Page, &str, &str, &str, &str); 30] = [
+pub const TOOLS: [(Page, &str, &str, &str, &str); 31] = [
     (Page::Drivers, "Devices and drivers", "\u{E950}", "Every part of this PC, and what makes it work", "The PC"),
     (Page::Disks, "Disks", "\u{EDA2}", "Drives, their letters and sizes, checking and formatting", "The PC"),
     (Page::Pools, "Storage pools", "\u{EDA2}", "Several drives as one, or everything kept twice", "The PC"),
@@ -116,6 +117,7 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 30] = [
     (Page::Plugged, "When something is plugged in", "\u{E88E}", "What happens with sticks, cards, discs and phones", "The PC"),
     (Page::Shares, "Shared folders", "\u{E8F7}", "What other PCs in the network can open", "The PC"),
     (Page::People, "People", "\u{E716}", "Who may use this PC, and what they may do", "The PC"),
+    (Page::Protection, "Virus protection", "\u{EA18}", "What Windows watches, has found, and where to look again", "Safety"),
     (Page::Backups, "Backups", "\u{E777}", "Copies of your files on another drive, again and again", "Safety"),
     (Page::Encryption, "Encryption", "\u{E72E}", "Whether a stolen drive can be read", "Safety"),
     (Page::Rules, "Rules", "\u{E72E}", "For passwords and signing in, and what somebody set for the whole PC", "Safety"),
@@ -302,6 +304,7 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Updates fail again and again", "windows update error stuck download", Page::Repairs),
     ("Windows itself is damaged", "sfc scannow dism restorehealth corrupt system files", Page::Repairs),
     ("The PC crashes for no reason", "memory diagnostic mdsched ram test blue screen bsod", Page::Repairs),
+    ("Virus protection", "windows defender security antivirus malware scan firewall threats quarantine", Page::Protection),
     ("Storage pools", "storage spaces raid mirror parity several drives one", Page::Pools),
     ("Registry", "regedit registry editor hkey hklm hkcu reg file", Page::Registry),
     ("Rules", "secpol local security policy managed by your organization", Page::Rules),

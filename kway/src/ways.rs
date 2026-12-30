@@ -6,8 +6,6 @@ pub enum Way {
     Page(&'static str),
     /// Another program of the suite, and what it is told.
     Program(&'static str, Vec<String>),
-    /// Something of Windows that has moved away from its old name.
-    Address(&'static str),
     /// Only Windows' own does this.
     Original,
 }
@@ -33,6 +31,7 @@ const PAGES: &[(&str, &[&str])] = &[
     ("people", &["lusrmgr.msc", "netplwiz.exe"]),
     ("power", &["powercfg.cpl"]),
     ("registry", &["regedt32.exe"]),
+    ("protection", &["firewall.cpl"]),
     ("repairs", &["msdt.exe", "mdsched.exe"]),
     ("policies", &["gpedit.msc", "rsop.msc"]),
     ("rules", &["secpol.msc"]),
@@ -79,6 +78,7 @@ const PANELS: &[(&str, &[&str])] = &[
     ("plugged", &["autoplay"]),
     ("pools", &["storagespaces"]),
     ("power", &["poweroptions"]),
+    ("protection", &["windowsfirewall"]),
     ("repairs", &["troubleshooting"]),
     ("secrets", &["credentialmanager"]),
     ("sounds", &["sound"]),
@@ -87,9 +87,6 @@ const PANELS: &[(&str, &[&str])] = &[
     ("tools", &["administrativetools", "admintools"]),
     ("updates", &["windowsupdate"]),
 ];
-
-/// Its old page goes with Control Panel, and Windows Security has the new one.
-const FIREWALL: [&str; 2] = ["firewall.cpl", "windowsfirewall"];
 
 /// These also work without a window, if they are told what to do.
 const TALKATIVE: [&str; 3] = ["cleanmgr.exe", "msinfo32.exe", "rstrui.exe"];
@@ -115,9 +112,6 @@ fn name(program: &str) -> String {
 }
 
 fn page(pages: &[(&'static str, &[&str])], name: &str) -> Way {
-    if FIREWALL.contains(&name) {
-        return Way::Address("windowsdefender://network");
-    }
     pages.iter().find(|(_, names)| names.contains(&name)).map_or(Way::Original, |(page, _)| Way::Page(page))
 }
 
@@ -157,7 +151,7 @@ mod tests {
 
     #[test]
     fn the_firewall_is_found_by_its_old_names() {
-        let security = Way::Address("windowsdefender://network");
+        let security = Way::Page("protection");
         assert_eq!(go("control", &["firewall.cpl"]), security);
         assert_eq!(go("control", &["/name", "Microsoft.WindowsFirewall"]), security);
         assert_eq!(go(r"C:\Windows\System32\firewall.cpl", &[]), security);

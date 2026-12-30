@@ -62,6 +62,18 @@ pub fn read_parts(text: &str) -> Option<SYSTEMTIME> {
     fits.then_some(SYSTEMTIME { wYear: *year, wMonth: *month, wDay: *day, wHour: *hour, wMinute: *minute, wSecond: second, ..Default::default() })
 }
 
+/// Windows' directory writes times as `20261229045500.000000-000`.
+pub fn from_wmi(text: &str) -> Option<u64> {
+    let part = |from: usize, to: usize| text.get(from..to);
+    read_stamp(&[part(0, 4)?, part(4, 6)?, part(6, 8)?, part(8, 10)?, part(10, 12)?, part(12, 14)?].join("-"))
+}
+
+/// The date and the time of day, as the clock here shows them.
+pub fn moment(time: u64) -> String {
+    let parts = here(time);
+    format!("{} {:02}:{:02}", date(&parts, None), parts.wHour, parts.wMinute)
+}
+
 /// The date in the way the user writes dates, or as `pattern` says.
 pub fn date(day: &SYSTEMTIME, pattern: Option<&str>) -> String {
     let (mut units, pattern) = ([0u16; 128], pattern.map(windows::core::HSTRING::from));

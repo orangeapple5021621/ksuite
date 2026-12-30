@@ -174,7 +174,15 @@ pub struct Watch {
 
 impl Watch {
     pub fn new(folder: &Path, win: Win, message: u32) -> Option<Self> {
-        let wanted = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+        Self::of(folder, win, message, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE)
+    }
+
+    /// Tells when the folder itself may have been moved away or renamed, of which it knows nothing.
+    pub fn above(folder: &Path, win: Win, message: u32) -> Option<Self> {
+        Self::of(folder.parent()?, win, message, FILE_NOTIFY_CHANGE_DIR_NAME)
+    }
+
+    fn of(folder: &Path, win: Win, message: u32, wanted: FILE_NOTIFY_CHANGE) -> Option<Self> {
         unsafe {
             let changes = FindFirstChangeNotificationW(&HSTRING::from(folder.as_os_str()), false, wanted).ok()?;
             let stop = CreateEventW(None, true, false, None).ok()?;
@@ -184,10 +192,14 @@ impl Watch {
                 let [changes, stop] = handles.map(|h| HANDLE(h as *mut _));
                 while WaitForMultipleObjects(&[stop, changes], false, INFINITE).0 == 1 {
                     // Copies and downloads change a folder many times a second.
-                    if WaitForSingleObject(stop, 250) == WAIT_OBJECT_0 || FindNextChangeNotification(changes).is_err() {
+                    if WaitForSingleObject(stop, 250) == WAIT_OBJECT_0 {
                         break;
                     }
+                    let is_there = FindNextChangeNotification(changes).is_ok();
                     Win { hwnd: HWND(window as *mut _) }.post(message, 0, 0);
+                    if !is_there {
+                        break;
+                    }
                 }
                 let _ = FindCloseChangeNotification(changes);
                 let _ = CloseHandle(stop);

@@ -7,7 +7,8 @@ use crate::packages;
 use std::path::{Path, PathBuf};
 
 pub const SETTINGS: &str = "windows.immersivecontrolpanel";
-pub const COPIES: [&str; 4] = [depart::PROGRAM, depart::PANEL, depart::OLD_PANEL, depart::CONSOLE];
+pub const COPIES: [&str; 5] = [depart::PROGRAM, depart::PANEL, depart::OLD_PANEL, depart::CONSOLE, "ksetup.exe"];
+pub const LINK_COPIES: [&str; 2] = [depart::PROGRAM, "ksetup.exe"];
 
 /// Other parts of Windows take functions for Bluetooth out of these two, so only what opens them changes.
 const NEEDED: [&str; 2] = ["bthprops.cpl", "irprops.cpl"];
@@ -24,19 +25,26 @@ fn windows() -> PathBuf {
     PathBuf::from(std::env::var_os("SystemRoot").unwrap_or(r"C:\Windows".into()))
 }
 
+fn way() -> String {
+    format!("\"{}\"", crate::machine::folder().join(depart::PROGRAM).display())
+}
+
+/// Programs that open a page of Windows' own Settings get ours. This is only done for the whole machine: a user's own
+/// entry would let any program get past Windows' question for an administrator.
+pub fn links() -> Vec<Change> {
+    let link = format!(r"{CLASSES}\ms-settings\Shell\Open\Command");
+    vec![text(true, &link, "", &format!("{} \"%1\"", way())), absent(&link, "DelegateExecute")]
+}
+
 pub fn changes(user: &str) -> Vec<Change> {
-    let own = |name: &str| crate::machine::folder().join(name).display().to_string();
-    let way = format!("\"{}\"", own(depart::PROGRAM));
-    let mut changes = Vec::new();
+    let way = way();
+    let mut changes = links();
     // Windows only lets go of its own apps once they are listed, and brings them back as long as they are
     // listed in the other place.
     for name in packages::full_names(&[SETTINGS], user) {
         changes.extend([user, WINDOWS_ITSELF].map(|user| Change::Key(format!(r"{STORE}\EndOfLife\{user}\{name}"))));
         changes.push(absent(&format!(r"{STORE}\InboxApplications\{name}"), "Path"));
     }
-    let link = format!(r"{CLASSES}\ms-settings\Shell\Open\Command");
-    changes.push(text(true, &link, "", &format!("{way} \"%1\"")));
-    changes.push(absent(&link, "DelegateExecute"));
     changes.push(text(true, &format!(r"{CLASSES}\cplfile\shell\cplopen\command"), "", &format!("{way} \"%1\" %*")));
     changes.push(text(true, &format!(r"{CLASSES}\MSCFile\shell\open\command"), "", &format!("{way} \"%1\" %*")));
     changes.extend(files(&windows()).into_iter().map(|(file, stand)| Change::Gone { file, stand }));

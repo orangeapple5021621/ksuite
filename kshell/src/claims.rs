@@ -25,6 +25,9 @@ const DIALOGS: [&str; 2] = ["{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}", "{DC1C5A9C
 /// How other programs ask for the snipping tool.
 const SNIP_LINKS: [&str; 2] = ["ms-screenclip", "ms-screensketch"];
 
+/// How keyboards and other programs ask for the calculator.
+const CALCULATOR_LINKS: [&str; 2] = ["calculator", "ms-calculator"];
+
 /// Kinds of pictures that Windows would print with a window of its own.
 const PRINTED: [&str; 12] = ["image", ".png", ".jpg", ".jpeg", ".jfif", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic", ".avif"];
 
@@ -102,11 +105,12 @@ fn wanted(folder: &Path, text_types: &[String]) -> Vec<Value> {
         all.push(value(own.into(), "FriendlyAppName", "Notepad"));
         all.extend(command(format!(r"{own}\shell\open"), format!("\"{note}\" \"%1\"")));
     }
-    if let Some(snip) = program(apps::SNIPPING) {
-        for link in SNIP_LINKS {
-            all.push(value(link.into(), "", "URL:Snipping Tool"));
+    let links = [(apps::SNIPPING, "Snipping Tool", SNIP_LINKS, " \"%1\""), ("kcalc.exe", "Calculator", CALCULATOR_LINKS, "")];
+    for (path, name, links, words) in links.into_iter().filter_map(|(file, name, links, words)| Some((program(file)?, name, links, words))) {
+        for link in links {
+            all.push(value(link.into(), "", format!("URL:{name}")));
             all.push(value(link.into(), "URL Protocol", ""));
-            all.extend(command(format!(r"{link}\shell\open"), format!("\"{snip}\" \"%1\"")));
+            all.extend(command(format!(r"{link}\shell\open"), format!("\"{path}\"{words}")));
         }
     }
     if let Some(paint) = program("kpaint.exe") {
@@ -219,6 +223,14 @@ pub fn take_shell() {
         }
     }
     crate::spawn(&["--shell"]);
+    link(true);
+}
+
+/// Whether programs that open a page of Windows' own Settings, which need Explorer, get the suite's.
+pub fn link(on: bool) {
+    if let Some(setup) = kit::sibling("ksetup.exe") {
+        let _ = std::process::Command::new(setup).args(["--links", if on { "on" } else { "off" }]).status();
+    }
 }
 
 /// Whether the user wants the suite's desktop instead of Explorer's.

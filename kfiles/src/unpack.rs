@@ -1,5 +1,6 @@
 //! Unpacks archives, which are folders for Windows' own Explorer.
 
+use crate::history::{self, Step};
 use std::path::{Path, PathBuf};
 
 const ENDINGS: [&str; 10] = ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "cab"];
@@ -16,7 +17,9 @@ pub fn beside(archive: PathBuf) -> Option<PathBuf> {
     std::fs::create_dir(&folder).ok()?;
     let into = folder.clone();
     crate::shell::finish_later(std::thread::spawn(move || {
-        if !crate::shell::tar(&archive, &into) {
+        if crate::shell::tar(&archive, &into) {
+            history::keep(vec![Step::Made(into.clone())]);
+        } else {
             // It has a password, or is damaged.
             let _ = std::fs::remove_dir(&into);
             crate::shell::say("This file cannot be unpacked", &archive.to_string_lossy());

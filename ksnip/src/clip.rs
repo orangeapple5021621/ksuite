@@ -462,7 +462,8 @@ mod tests {
             assert!((whole.long - 6 * SECOND).abs() < SECOND / 5, "{}", whole.long);
             let (at, first) = whole.next()?.unwrap();
             assert_eq!((whole.size(), first.w, first.h), ((320, 200), 320, 200));
-            assert_eq!(at, 0);
+            // Without a graphics card that films, Windows begins a picture later.
+            assert!(at < SECOND / 20, "{at}");
             let part = |p: u32| (p & 255) as i32;
             assert!(part(first.at(10, 10)) < 40, "{:x}", first.at(10, 10));
             let keys = whole_before(&clip_reader(&film)?, 3 * SECOND)?;

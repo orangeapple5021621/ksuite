@@ -93,6 +93,11 @@ fn begin(words: &[&str]) -> bool {
         return false;
     }
     keep::tidy();
+    if let ["--whole"] = words {
+        clear_screen();
+        let kept = Kept::new(Desk::take().shot, &Wishes { saves: true, ..wishes.clone() });
+        return show(What::Picture(Rc::new(kept)), wishes).is_ok();
+    }
     choose(mode, wishes);
     true
 }

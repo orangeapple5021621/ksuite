@@ -449,4 +449,24 @@ mod tests {
             read(&text, &Some);
         }
     }
+
+    /// Anybody can send this. The window has a stack of one megabyte.
+    #[test]
+    fn nobody_can_break_it_on_purpose() {
+        let reading = std::thread::Builder::new().stack_size(1 << 20).spawn(|| {
+            for (open, close) in [("*_", "_*"), ("**__", "__**"), ("||~~", "~~||"), ("[", "](https://a.b)"), ("*[_", "_](https://a.b)*"), ("*", ""), ("<", ""), ("`", ""), ("> ", ""), ("**_~~||", "||~~_**")] {
+                for deep in [10, 500, 2000] {
+                    plain(&format!("{}x{}", open.repeat(deep), close.repeat(deep)), &Some);
+                }
+            }
+            for time in ["0", "1", "253402300800", "9999999999999", "18446744073709551615", "99999999999999999999999"] {
+                for way in ["", ":t", ":T", ":d", ":D", ":f", ":F", ":R", ":?"] {
+                    plain(&format!("<t:{time}{way}>"), &Some);
+                }
+            }
+        });
+        let start = std::time::Instant::now();
+        reading.unwrap().join().unwrap();
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
+    }
 }

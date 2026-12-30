@@ -20,6 +20,7 @@ mod plan;
 mod plugged;
 mod policies;
 mod pools;
+mod protection;
 pub mod registry;
 mod repairs;
 mod rules;
@@ -159,6 +160,7 @@ pub fn run(arguments: &[&str]) -> bool {
         ["share", how, name, folder] => shares::set(how, name, folder).is_ok(),
         ["index again"] => indexing::start_again().is_ok(),
         ["encryption", letter, what, folder, secret] => encryption::set(letter, what, folder, secret).is_ok(),
+        ["protection", what] => protection::run(what),
         ["repair", what] => repairs::run(what),
         ["pool", what, which, drives] => pools::set(what, which, drives).is_ok(),
         ["rule", what, to] => rules::set(what, to),
@@ -195,6 +197,7 @@ pub fn read_one(page: Page) -> Vec<Group> {
         Page::Repairs => repairs::read(),
         Page::Backups => backups::read(),
         Page::Pools => pools::read(),
+        Page::Protection => protection::read(),
         Page::Registry => registry::read(),
         Page::Rules => rules::read(),
         Page::Policies => policies::read(),

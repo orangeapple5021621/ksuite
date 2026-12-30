@@ -60,7 +60,7 @@ pub fn read() -> Vec<Group> {
                     let _ = std::process::Command::new(bar).arg("--lock-picture").spawn();
                 }
             }),
-        ].into_iter().chain(crate::setup::bare()).chain(crate::setup::retired()).chain(crate::setup::screens()).chain(crate::setup::explorer()).chain([everything]).collect()),
+        ].into_iter().chain(crate::setup::bare()).chain(crate::setup::retired()).chain(crate::setup::screens()).chain(crate::setup::explorer()).chain(crate::setup::links()).chain([everything]).collect()),
         Group::new("Windows and other apps", vec![
             shade("\u{E706}", "Apps", "AppsUseLightTheme"),
             shade("\u{E770}", "Windows", "SystemUsesLightTheme"),

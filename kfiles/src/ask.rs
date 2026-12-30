@@ -104,7 +104,8 @@ impl Ask {
 
     /// Where the program wants to start, or else where it was last time.
     pub fn start(&self) -> PathBuf {
-        let last = memory().into_iter().find(|(program, _)| *program == self.program).map(|(_, folder)| folder);
+        let is_kept = |folder: &PathBuf| !folder.starts_with(std::env::temp_dir());
+        let last = memory().into_iter().find(|(program, _)| *program == self.program).map(|(_, folder)| folder).filter(is_kept);
         let folders = [Some(self.folder.clone()), last, Some(self.usual.clone()), known_folder(&FOLDERID_Downloads)];
         folders.into_iter().flatten().find(|folder| folder.is_dir()).unwrap_or_else(|| "C:\\".into())
     }
@@ -133,7 +134,7 @@ impl Ask {
         // Whoever writes the ending too, over the part of the name that is selected, has it twice.
         let twice = |e: &String| name.to_lowercase().ends_with(&format!(".{e}.{e}").to_lowercase());
         let double = kind.and_then(|t| t.endings.iter().find(|e| twice(e))).map_or(0, |e| e.len() + 1);
-        let name = &name[..name.len() - double];
+        let name = name.get(..name.len() - double).unwrap_or(name);
         if let Some(name) = self.written_kind(name).filter(|_| self.ours) {
             return path.with_file_name(name);
         }

@@ -1,7 +1,7 @@
 //! What `ksetup` does to Windows, as switches. It writes down what was there before, and that
 //! record is what tells whether they are on.
 
-use crate::rows::Row;
+use crate::rows::{Control, Row};
 use std::path::PathBuf;
 
 pub fn retired() -> Option<Row> {
@@ -21,6 +21,12 @@ pub fn explorer() -> Option<Row> {
     Some(Row::switch("\u{E7F4}", "Leave out Explorer", is_on, move |on| {
         let _ = std::process::Command::new(&program).args(["--desktop", if on { "on" } else { "off" }]).status();
     }).note("Your own desktop from sign-in on. The Store and other apps of its kind need Explorer"))
+}
+
+/// Settled when Explorer leaves, unless the administrator was not asked then or said no.
+pub fn links() -> Option<Row> {
+    let is_needed = explorer().is_some_and(|row| matches!(row.control, Control::Switch(true))) && !is_on("screens");
+    is_needed.then(|| row("\u{E71B}", "Let programs open Settings", "links")).flatten().map(|row| row.note("Those that open Windows' own get stuck without Explorer"))
 }
 
 pub fn lean() -> Option<Row> {

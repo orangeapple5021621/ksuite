@@ -56,6 +56,9 @@ pub fn program(window: isize) -> (String, String) {
 
 /// Does with an icon what a click on it did in the taskbar.
 pub fn click(line: Line, click: Click, at: POINT) {
+    if is_shield(&program(line.window).0) {
+        return crate::spawn(&["--run", "windowsdefender:"]);
+    }
     let window = HWND(line.window as *mut _);
     let mut process = 0;
     unsafe {
@@ -64,6 +67,11 @@ pub fn click(line: Line, click: Click, at: POINT) {
         let _ = AllowSetForegroundWindow(process);
     }
     events(line.version, click).iter().for_each(|event| tell(line, *event, at));
+}
+
+/// Everything behind the icon of Windows Security is a window that only opens with Explorer.
+fn is_shield(program: &str) -> bool {
+    program.to_lowercase().ends_with(r"\securityhealthsystray.exe")
 }
 
 fn events(version: u32, click: Click) -> &'static [u32] {

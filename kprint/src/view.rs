@@ -90,7 +90,8 @@ pub struct Sheet {
 
 impl Sheet {
     pub fn open(job: Job, is_text: bool, printer: String) -> Result<Win> {
-        let folder = job.files.first().cloned();
+        // Nobody would find a PDF again among the temporary files.
+        let folder = job.files.first().filter(|file| !file.starts_with(std::env::temp_dir())).cloned();
         let mut sheet = Self::new(job.title.clone(), is_text, folder);
         sheet.choices.printer = printer;
         let win = Win::framed("Print", 880, 640, Box::new(sheet))?;

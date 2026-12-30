@@ -250,8 +250,14 @@ impl Calc {
     }
 
     fn finish(&mut self) {
-        if self.line.is_empty() || self.before.is_some() || !matches!(self.mode, Mode::Standard | Mode::Scientific | Mode::Programmer) {
+        if self.line.is_empty() || !matches!(self.mode, Mode::Standard | Mode::Scientific | Mode::Programmer) {
             return;
+        }
+        if let Some(before) = self.before.take() {
+            let step = last_step(&before, self.mode == Mode::Programmer).map(String::from);
+            let (Some(step), Some(past)) = (step, self.history.first()) else { return self.before = Some(before) };
+            let line = past.again.clone() + &step;
+            self.set_line(&line);
         }
         match self.result() {
             Ok((result, again, value)) => {
@@ -266,6 +272,11 @@ impl Calc {
             }
             Err(trouble) => self.problem = Some(trouble),
         }
+    }
+
+    /// For other programs, which only know the minus of the keyboard.
+    fn copy(text: &str) {
+        kit::input::copy(&text.replace(',', "").replace('\u{2212}', "-"));
     }
 
     fn set_line(&mut self, text: &str) {
@@ -378,6 +389,8 @@ impl Calc {
             '-' => self.insert("\u{2212}"),
             ',' => self.insert("."),
             '@' => self.insert("\u{221A}("),
+            // Not on any keyboard, but in what is pasted.
+            '\u{D7}' | '\u{F7}' | '\u{2212}' | '\u{221A}' | '\u{3C0}' | '\u{B2}' | '\u{B3}' => self.insert(&c.to_string()),
             '&' if is_programmer => self.insert(" AND "),
             '|' if is_programmer => self.insert(" OR "),
             '^' if is_programmer => self.insert(" XOR "),
@@ -520,7 +533,7 @@ impl Calc {
                     _ => self.result().ok().map(|(text, ..)| text),
                 };
                 if let Some(text) = text {
-                    kit::input::copy(&text.replace([','], ""));
+                    Self::copy(&text);
                 }
             }
             Hot::Past(at) => {
@@ -1106,9 +1119,41 @@ pub fn picture(kind: &str, w: i32, h: i32, scale: f32) -> Canvas {
     canvas
 }
 
+/// What another press of "=" does again: `+2` in `5+2`.
+fn last_step(line: &str, is_programmer: bool) -> Option<&str> {
+    let (mut deep, mut last, mut previous) = (0, None, None);
+    for (at, c) in line.char_indices().filter(|(_, c)| *c != ' ') {
+        match c {
+            '(' => deep += 1,
+            ')' => deep -= 1,
+            '+' | '\u{2212}' | '\u{D7}' | '\u{F7}' if deep == 0 => {
+                // A sign, not a step: after another one, in 2E+5, or at the start.
+                let follows = previous.is_some_and(|p| !"+\u{2212}\u{D7}\u{F7}^".contains(p) && (is_programmer || p != 'E'));
+                last = if follows { Some(at) } else { last };
+            }
+            _ => {}
+        }
+        previous = Some(c);
+    }
+    last.map(|at| &line[at..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_from_the_history_can_be_pasted() {
+        assert_eq!(after(Mode::Standard, "2\u{D7}3\u{2212}4\u{F7}2=").line.text(), "4");
+    }
+
+    #[test]
+    fn equals_repeats_the_last_step() {
+        for (typed, result) in [("5+2===", "11"), ("2*3==", "18"), ("9-10==", "\u{2212}11"), ("5==", "5"), ("8/-2==", "2"), ("2*(1+2)==", "18"), ("2^3==", "8"), ("1E+5=+1==", "100002")] {
+            assert_eq!(after(Mode::Standard, typed).line.text(), result, "{typed}");
+        }
+        assert_eq!(after(Mode::Programmer, "5+2==").line.text(), "9");
+    }
 
     fn after(mode: Mode, typed: &str) -> Calc {
         let mut calc = Calc::new(mode);

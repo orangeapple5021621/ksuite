@@ -7,6 +7,7 @@ use crate::icons::Icons;
 use crate::native::{Listing, Wishes};
 use crate::places::{self, Kind, Place};
 use crate::shell::{self, Picked, SharedDrops};
+use crate::work;
 use kit::window::{key_down, later, modal};
 use kit::canvas::Cut;
 use kit::popup::Item;
@@ -33,6 +34,7 @@ thread_local! {
 const WISHED: u32 = WM_APP + 7;
 const BIN: u32 = WM_APP + 8;
 const SCROLL: u32 = WM_APP + 9;
+const ABOVE: u32 = WM_APP + 10;
 /// Goes off once the first folder has faded in.
 const ARRIVED: usize = 1;
 /// Goes off when the Recycle Bin has settled after a change.
@@ -199,8 +201,7 @@ pub struct Files {
     entries: Vec<Entry>,
     loading: Option<Receiver<std::io::Result<Vec<Entry>>>>,
     problem: Option<String>,
-    watch: Option<Watch>,
-    bin: Vec<Watch>,
+    watches: Vec<Watch>,
     listing: Option<Listing>,
     wishes: Wishes,
     search: Search,
@@ -270,8 +271,7 @@ impl Files {
             entries: Vec::new(),
             loading: None,
             problem: None,
-            watch: None,
-            bin: Vec::new(),
+            watches: Vec::new(),
             listing: None,
             wishes: Wishes::default(),
             search: Search::default(),
@@ -374,7 +374,7 @@ impl Files {
         self.leaving.clear();
         self.shuffle.forget();
         self.drops.borrow_mut().here = self.here.clone();
-        (self.watch, self.bin) = if self.in_bin() { (None, bin::watch(win, BIN)) } else { (Watch::new(&self.here, win, CHANGED), Vec::new()) };
+        self.watches = if self.in_bin() { bin::watch(win, BIN) } else { [Watch::new(&self.here, win, CHANGED), Watch::above(&self.here, win, ABOVE)].into_iter().flatten().collect() };
         if self.ask.is_none() {
             win.title(&name_of(&self.here));
         }
@@ -405,6 +405,11 @@ impl Files {
     fn loaded(&mut self, win: Win, result: std::io::Result<Vec<Entry>>) {
         if self.loading.take().is_some() {
             self.arrive = Spring { x: 0.0, v: 0.0, to: 1.0 };
+        }
+        let is_gone = !self.watches.is_empty() && result.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        if let Some(above) = self.here.ancestors().skip(1).find(|folder| is_gone && folder.is_dir()) {
+            self.arrival = Arrival::Fade;
+            return self.open_folder(win, above.into());
         }
         self.problem = result.as_ref().err().map(|e| match e.kind() {
             std::io::ErrorKind::NotFound => "This folder does not exist any more".into(),
@@ -609,10 +614,10 @@ impl Files {
         }
     }
 
-    fn folder_command(&self, win: Win, verb: &'static str) {
+    fn paste(&self, win: Win) {
         if !self.in_bin() {
             let here = self.here.clone();
-            later(move || modal(|| shell::folder_command(win, &here, verb)));
+            later(move || modal(|| shell::paste(win, &here)));
         }
     }
 
@@ -629,7 +634,7 @@ impl Files {
         }
         self.expected = Some((path.with_file_name(&name), false));
         self.renamed = Some((path.clone(), path.with_file_name(&name)));
-        later(move || _ = modal(|| shell::rename(win, &path, &name)));
+        later(move || _ = modal(|| work::rename(win, &path, &name)));
     }
 
     /// Puts the name of an existing file into the name field, as a start or to replace it.
@@ -797,6 +802,7 @@ impl Files {
 
     fn toggle_hidden(&mut self) {
         self.taste.hidden ^= true;
+        self.keep_taste();
         self.arrange();
     }
 
@@ -845,6 +851,7 @@ impl Files {
             Hot::Forward => self.step_back(win, true),
             Hot::Layout => {
                 self.taste.grid ^= true;
+                self.keep_taste();
                 self.shuffle.begin(-self.scroll.x());
                 self.leaving.clear();
                 self.scroll = Scroll::default();
@@ -872,6 +879,7 @@ impl Files {
             Hot::By(by) => {
                 self.taste.down = if by == self.taste.by { !self.taste.down } else { by != By::Name };
                 self.taste.by = by;
+                self.keep_taste();
                 self.arrange();
             }
             Hot::PutBack => self.command(win, "undelete"),
@@ -884,6 +892,13 @@ impl Files {
         }
     }
 
+    /// So that the next window looks the same. Choosing files for another program leaves no traces.
+    fn keep_taste(&self) {
+        if self.ask.is_none() && !cfg!(test) {
+            let _ = std::fs::write(Taste::file(), self.taste.write());
+        }
+    }
+
     fn leave(&mut self, win: Win) {
         if self.ask.is_some() {
             return self.answer(win, &[]);
@@ -891,7 +906,7 @@ impl Files {
         if !win.maximised() && !win.minimised() {
             self.taste.size = win.outer_size();
         }
-        let _ = std::fs::write(Taste::file(), self.taste.write());
+        self.keep_taste();
         // Must happen while Windows' services still run; at the very end of the program it hangs.
         self.listing = None;
         kit::window::quit();
@@ -1029,8 +1044,9 @@ impl Files {
             }
             VK_C if ctrl => self.command(win, "copy"),
             VK_X if ctrl => self.command(win, "cut"),
-            VK_V if ctrl => self.folder_command(win, "paste"),
-            VK_Z if ctrl => self.folder_command(win, "undo"),
+            VK_V if ctrl => self.paste(win),
+            VK_Z if ctrl => work::undo(win, shift),
+            VK_Y if ctrl => work::undo(win, true),
             VK_N if ctrl && shift => self.new_folder(win),
             VK_N if ctrl => new_window(win, &self.here),
             VK_W if ctrl => self.leave(win),
@@ -1074,7 +1090,7 @@ impl Files {
         }
     }
 
-    /// Typing a few letters chooses the first file that starts with them.
+    /// Typing a few letters chooses the first file that starts with them. The beginning of a path is one.
     fn jump_to(&mut self, c: char) {
         if self.typed.1.elapsed() > Duration::from_millis(900) {
             self.typed.0.clear();
@@ -1082,7 +1098,12 @@ impl Files {
         self.typed.0.extend(c.to_lowercase());
         self.typed.1 = Instant::now();
         let typed = &self.typed.0;
-        if let Some(at) = self.entries.iter().position(|e| e.name.to_lowercase().starts_with(typed)) {
+        let is_drive = typed.len() == 2 && typed.ends_with(':') && typed.starts_with(|c: char| c.is_ascii_alphabetic());
+        if is_drive || typed == r"\\" {
+            let mut input = Input::default();
+            typed.to_uppercase().chars().for_each(|c| input.char(c));
+            self.field = Some(Field::Path(input));
+        } else if let Some(at) = self.entries.iter().position(|e| e.name.to_lowercase().starts_with(typed)) {
             self.choose_only(at);
             self.reveal(at);
         }
@@ -1134,6 +1155,12 @@ impl Files {
                 self.suggest(i);
                 self.press = Some(Press { at: (x, y), on: Some(i), alone, before: HashSet::new() });
             }
+            (Button::Right, Some(Hot::Item(i))) => {
+                if !self.chosen.contains(&self.entries[i].path) {
+                    self.choose_only(i);
+                }
+                self.press = Some(Press { at: (x, y), on: Some(i), alone: false, before: HashSet::new() });
+            }
             (Button::Left, None) if self.grid.area.has(x, y) => {
                 if !key_down(VK_CONTROL) && !key_down(VK_SHIFT) {
                     self.chosen.clear();
@@ -1184,7 +1211,9 @@ impl Files {
             if let (Some(i), true) = (press.on, press.alone) {
                 self.choose_only(i);
             }
-            return;
+            if button != Button::Right {
+                return;
+            }
         }
         match (button, self.at(x, y)) {
             (Button::Left, Some(hot)) => self.click(win, hot),
@@ -1256,6 +1285,11 @@ impl View for Files {
                     self.places = places::all();
                 }
                 self.load(win);
+            }
+            Event::User(ABOVE, ..) => {
+                if !self.here.is_dir() {
+                    self.load(win);
+                }
             }
             // Emptying a full bin brings hundreds of these.
             Event::User(BIN, ..) => return win.timer(SETTLED, 200, 50),
@@ -2318,6 +2352,17 @@ mod tests {
         let [first, second] = files.label("a very long name that never fits on two lines of a tile (final) v2.blend");
         assert!(first.starts_with("a very") && second.ends_with("2.blend") && second.contains('\u{2026}'), "{first} / {second}");
         assert!(files.text.width(&first, LABEL) < TILE.0 && files.text.width(&second, LABEL) < TILE.0);
+    }
+
+    #[test]
+    fn the_beginning_of_a_path_opens_its_field() {
+        let folder = Folder::new("typing a path", 3);
+        for (typed, path) in [(r"c:\a", Some(r"C:\a")), (r"\\b", Some(r"\\b")), ("fi", None), (":", None)] {
+            let mut files = folder.open();
+            typed.chars().for_each(|c| files.event(NOWHERE, Event::Char(c)));
+            let field = files.field.as_ref().and_then(|field| if let Field::Path(input) = field { Some(input.text()) } else { None });
+            assert_eq!(field, path, "{typed}");
+        }
     }
 
     #[test]

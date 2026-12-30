@@ -1,6 +1,8 @@
 //! Everything Windows itself does with files: opening, menus, clipboard, moving and drags.
 
-use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT};
+use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT, UNDO};
+use crate::history::{self, Step};
+use crate::work;
 use kit::popup::{self, Item, Mark};
 use kit::Win;
 use std::cell::{Cell, RefCell};
@@ -14,9 +16,11 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
+use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::*;
-use windows::Win32::System::SystemServices::{MK_CONTROL, MODIFIERKEYS_FLAGS};
+use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_RBUTTON, MK_SHIFT, MODIFIERKEYS_FLAGS};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -84,12 +88,60 @@ pub fn invoke(win: Win, menu: &IContextMenu, verb: PCSTR, at: POINT, folder: &Pa
 /// Runs a standard command such as "copy", "cut", "delete" or "properties" on files.
 pub fn command(win: Win, paths: &[PathBuf], verb: &str, forever: bool) {
     let Some(folder) = paths.first().map(|p| p.parent().unwrap_or(p)) else { return };
+    // The Recycle Bin and its like on the desktop are no files.
+    if verb == "delete" && paths.iter().all(|path| path.is_absolute()) {
+        return work::delete(win, paths.to_vec(), forever);
+    }
     if let Ok(menu) = helper::<IContextMenu>(win, paths) {
         run_verb(win, &menu, folder, verb, forever);
     }
 }
 
-/// The same for the open folder itself, which is where "paste" goes.
+/// Brings what was copied or cut into a folder.
+pub fn paste(win: Win, folder: &Path) {
+    let files = unsafe { OleGetClipboard() }.ok();
+    let Some((files, paths)) = files.filter(|_| is_plain_folder(folder)).and_then(|files| plain_files(&files).map(|paths| (files, paths))) else {
+        return folder_command(win, folder, "paste");
+    };
+    let moves = wished_effect(&files) == Some(DROPEFFECT_MOVE);
+    work::bring_aside(paths, folder.into(), moves);
+    if moves {
+        let _ = unsafe { OleSetClipboard(None) };
+    }
+}
+
+fn is_plain(path: &Path) -> bool {
+    path.is_absolute() && !history::is_in_bin(path)
+}
+
+fn is_plain_folder(folder: &Path) -> bool {
+    is_plain(folder) && folder.is_dir()
+}
+
+/// The files in it, if all of them are files already. What is in an archive, a phone or the Recycle Bin only becomes
+/// one through Windows.
+fn plain_files(files: &IDataObject) -> Option<Vec<PathBuf>> {
+    let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromDataObject(files) }.ok()?;
+    let count = unsafe { items.GetCount() }.ok()? as usize;
+    let paths = paths_in(files);
+    let all = count > 0 && paths.len() == count && paths.iter().all(|path| is_plain(path) && path.symlink_metadata().is_ok());
+    all.then_some(paths)
+}
+
+/// Whether the files were copied or cut.
+fn wished_effect(files: &IDataObject) -> Option<DROPEFFECT> {
+    unsafe {
+        let format = FORMATETC { cfFormat: RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) as u16, dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32, ..Default::default() };
+        let mut data = files.GetData(&format).ok()?;
+        let memory = data.u.hGlobal;
+        let effect = (GlobalSize(memory) >= 4).then(|| (GlobalLock(memory) as *const u32).read_unaligned());
+        let _ = GlobalUnlock(memory);
+        ReleaseStgMedium(&mut data);
+        effect.map(|effect| DROPEFFECT(effect & (DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0)))
+    }
+}
+
+/// Runs a standard command on the open folder itself, such as "pastelink".
 pub fn folder_command(win: Win, folder: &Path, verb: &str) {
     if let Ok(menu) = background(win, folder) {
         run_verb(win, &menu, folder, verb, false);
@@ -161,6 +213,7 @@ fn entries_for(found: Vec<Found>, folder: &Path, paths: &[PathBuf], mut own: Vec
     if paths.is_empty() {
         let has_files = unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_ok();
         own.push(Item::new(PASTE, "Paste").glyph("\u{E77F}").keys("Ctrl+V").off(!has_files));
+        own.extend(entries::undo());
     }
     entries::arranged(found, own)
 }
@@ -168,7 +221,7 @@ fn entries_for(found: Vec<Found>, folder: &Path, paths: &[PathBuf], mut own: Vec
 /// Shows the menu and carries out what is picked, unless that is for the window to do. `before` runs in between.
 /// With Shift held it has everything in it, in the order of Windows.
 pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item>, before: &dyn Fn()) -> Picked {
-    let everything = kit::window::key_down(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT);
+    let everything = kit::window::key_down(VK_SHIFT);
     let Ok((menu, list)) = windows_menu(win, folder, paths, everything) else {
         before();
         return Picked::Nothing;
@@ -184,7 +237,11 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
             Picked::Nothing
         }
         Some(PASTE) => {
-            folder_command(win, folder, "paste");
+            paste(win, folder);
+            Picked::Nothing
+        }
+        Some(UNDO) => {
+            work::undo(win, false);
             Picked::Nothing
         }
         Some(NEW_FOLDER) => new_folder(folder).map_or(Picked::Nothing, Picked::Made),
@@ -193,6 +250,14 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
         Some(id) => match unsafe { verb_of(&menu, id - FIRST) }.as_str() {
             "rename" => Picked::Rename,
             "open" | "kfiles" if !paths.is_empty() => Picked::Open,
+            "delete" if !paths.is_empty() => {
+                command(win, paths, "delete", kit::window::key_down(VK_SHIFT));
+                Picked::Nothing
+            }
+            "paste" => {
+                paste(win, paths.first().map_or(folder, PathBuf::as_path));
+                Picked::Nothing
+            }
             // Windows would start once for each of them.
             "print" if paths.len() > 1 && print(paths) => Picked::Nothing,
             _ => {
@@ -317,18 +382,6 @@ pub fn finish_opening() {
     opening.into_iter().for_each(|work| _ = work.join());
 }
 
-/// Renames through Windows, which asks before it would ever replace another file.
-pub fn rename(win: Win, path: &Path, name: &str) -> Result<()> {
-    unsafe {
-        let work: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-        work.SetOwnerWindow(win.hwnd)?;
-        work.SetOperationFlags(FOF_ALLOWUNDO)?;
-        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None)?;
-        work.RenameItem(&item, &HSTRING::from(name), None)?;
-        work.PerformOperations()
-    }
-}
-
 /// Makes "New folder", or "New folder 2" and so on if that name is taken.
 pub fn new_folder(within: &Path) -> std::io::Result<PathBuf> {
     first_free(within, "New folder", "", |path| std::fs::create_dir(path))
@@ -338,14 +391,18 @@ pub fn new_text(within: &Path) -> std::io::Result<PathBuf> {
     first_free(within, "New text document", ".txt", |path| std::fs::File::create_new(path).map(drop))
 }
 
-/// The file that `run` leaves in the folder, if it is just one. The assistant for shortcuts asks for the name itself.
-pub fn made_by(folder: &Path, run: impl FnOnce()) -> Option<PathBuf> {
+fn new_in(folder: &Path, run: impl FnOnce()) -> Vec<PathBuf> {
     let names = || -> HashSet<PathBuf> { std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect() };
     let before = names();
     run();
-    let mut new = names().into_iter().filter(|path| !before.contains(path));
-    let only = new.next().filter(|path| path.extension().is_none_or(|kind| kind != "lnk"));
-    only.filter(|_| new.next().is_none())
+    names().into_iter().filter(|path| !before.contains(path)).collect()
+}
+
+/// The file that `run` leaves in the folder, if it is just one. The assistant for shortcuts asks for the name itself.
+pub fn made_by(folder: &Path, run: impl FnOnce()) -> Option<PathBuf> {
+    let [only] = <[PathBuf; 1]>::try_from(new_in(folder, run)).ok()?;
+    history::keep(vec![Step::Made(only.clone())]);
+    Some(only).filter(|path| path.extension().is_none_or(|kind| kind != "lnk"))
 }
 
 fn first_free(within: &Path, name: &str, kind: &str, make: impl Fn(&Path) -> std::io::Result<()>) -> std::io::Result<PathBuf> {
@@ -354,7 +411,11 @@ fn first_free(within: &Path, name: &str, kind: &str, make: impl Fn(&Path) -> std
         let path = within.join(format!("{name}{count}{kind}"));
         match make(&path) {
             Err(problem) if problem.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            result => return result.map(|_| path),
+            Ok(()) => {
+                history::keep(vec![Step::Made(path.clone())]);
+                return Ok(path);
+            }
+            Err(problem) => return Err(problem),
         }
     }
     unreachable!()
@@ -414,6 +475,8 @@ struct Target {
     dragged: RefCell<Vec<PathBuf>>,
     /// Draws the picture of the files beside the cursor.
     picture: Option<IDropTargetHelper>,
+    /// With the right mouse button, after which Windows asks what to do.
+    asks: Cell<bool>,
     /// Since when it is held at an end of the list.
     at_end: Cell<Option<Instant>>,
 }
@@ -425,7 +488,7 @@ pub fn accept_drops(win: Win, drops: SharedDrops) {
 
 fn target(win: Win, drops: SharedDrops) -> IDropTarget {
     let picture = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }.ok();
-    Target { win, drops, files: RefCell::new(None), folder: RefCell::new(None), dragged: RefCell::default(), picture, at_end: Cell::default() }.into()
+    Target { win, drops, files: RefCell::new(None), folder: RefCell::new(None), dragged: RefCell::default(), picture, asks: Cell::default(), at_end: Cell::default() }.into()
 }
 
 impl Target {
@@ -440,7 +503,7 @@ impl Target {
             self.win.redraw();
             self.win.post(WM_TIMER, 0, 0);
         }
-        let moves = drops.moves().is_some();
+        let moves = drops.moves().is_some() && !self.asks.get();
         drop(drops);
         let mut current = self.folder.borrow_mut();
         if moves {
@@ -450,7 +513,7 @@ impl Target {
             unsafe { *effect = DROPEFFECT_MOVE };
             return Ok(());
         }
-        let copies = keys & MK_CONTROL == MK_CONTROL;
+        let copies = keys & MK_CONTROL == MK_CONTROL || self.asks.get();
         let stays = self.dragged.borrow().iter().any(|p| *p == place || !copies && p.parent() == Some(&place));
         match current.as_ref() {
             Some((path, folder)) if *path == place && !stays => return unsafe { folder.DragOver(keys, *at, effect) },
@@ -491,6 +554,31 @@ impl Target {
         }
     }
 
+    /// Sees to plain files itself, so that it can be undone. Everything else is for Windows.
+    unsafe fn hand_over(&self, files: Option<&IDataObject>, place: &Path, folder: &IDropTarget, keys: MODIFIERKEYS_FLAGS, at: POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let is_bin = crate::bin::is(place);
+        let paths = files.filter(|_| is_bin || is_plain_folder(place)).and_then(plain_files);
+        let (Some(files), Some(paths), DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK) = (files, paths, *effect) else {
+            return folder.Drop(files, keys, at, effect);
+        };
+        let _ = folder.DragLeave();
+        let wish = if self.asks.get() && !is_bin { kit::window::modal(|| ask_how(self.win, POINT { x: at.x, y: at.y })) } else { *effect };
+        // Whoever dragged them must not take them away after that.
+        *effect = if wish == DROPEFFECT_COPY { wish } else { DROPEFFECT_NONE };
+        // Programs for archives delete what they unpacked for the drag as soon as it is over.
+        let is_brief = paths.iter().any(|path| path.starts_with(std::env::temp_dir()));
+        let seats = self.drops.borrow().moves();
+        match wish {
+            DROPEFFECT_NONE => {}
+            DROPEFFECT_MOVE if seats.is_some() => self.win.post(seats.unwrap_or_default(), 0, 0),
+            _ if is_bin => work::delete(self.win, paths, keys & MK_SHIFT == MK_SHIFT),
+            DROPEFFECT_LINK => link(files, place, at),
+            _ if is_brief => kit::window::modal(|| work::bring(&paths, place, wish == DROPEFFECT_MOVE)),
+            _ => work::bring_aside(paths, place.into(), wish == DROPEFFECT_MOVE),
+        }
+        Ok(())
+    }
+
     fn done(&self) {
         self.at_end.set(None);
         self.files.replace(None);
@@ -504,6 +592,7 @@ impl Target {
 impl IDropTarget_Impl for Target_Impl {
     fn DragEnter(&self, files: Ref<IDataObject>, keys: MODIFIERKEYS_FLAGS, at: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         self.files.replace(files.clone());
+        self.asks.set(keys & MK_RBUTTON == MK_RBUTTON);
         self.dragged.replace(files.as_ref().map(paths_in).unwrap_or_default());
         self.answer(keys, at, effect);
         if let Some(picture) = &self.picture {
@@ -540,16 +629,47 @@ impl IDropTarget_Impl for Target_Impl {
         let folder = self.folder.take();
         let mut drops = self.drops.borrow_mut();
         drops.landed = Some((POINT { x: at.x, y: at.y }, Instant::now()));
-        if let Some(message) = drops.moves() {
+        if let Some(message) = drops.moves().filter(|_| !self.asks.get()) {
             self.win.post(message, 0, 0);
             // The files stay where they are, so whoever dragged them must not take them away.
             unsafe { *effect = DROPEFFECT_NONE };
         }
         drop(drops);
-        let result = folder.map_or(Ok(()), |(_, folder)| unsafe { folder.Drop(files.as_ref(), keys, *at, effect) });
+        let result = folder.map_or(Ok(()), |(place, folder)| unsafe { self.hand_over(files.as_ref(), &place, &folder, keys, *at, effect) });
         self.done();
         result
     }
+}
+
+/// What to do with files that were dragged with the right mouse button.
+fn ask_how(win: Win, at: POINT) -> DROPEFFECT {
+    let items = vec![
+        Item::new(1, "Copy here").glyph("\u{E8C8}"),
+        Item::new(2, "Move here").glyph("\u{E8DE}"),
+        Item::new(3, "Create shortcuts here").glyph("\u{E71B}"),
+        Item::line(),
+        Item::new(4, "Cancel").glyph("\u{E711}"),
+    ];
+    match popup::show(win, at, items) {
+        Some(1) => DROPEFFECT_COPY,
+        Some(2) => DROPEFFECT_MOVE,
+        Some(3) => DROPEFFECT_LINK,
+        _ => DROPEFFECT_NONE,
+    }
+}
+
+/// Has Windows make shortcuts, as if the files had been dropped with both keys for that held down.
+fn link(files: &IDataObject, folder: &Path, at: POINTL) {
+    let make = || unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(folder.as_os_str()), None)?;
+        let target: IDropTarget = item.BindToHandler(None, &BHID_SFUIObject)?;
+        let (keys, mut effect) = (MK_CONTROL | MK_SHIFT, DROPEFFECT_LINK);
+        target.DragEnter(files, keys | MK_LBUTTON, at, &mut effect)?;
+        effect = DROPEFFECT_LINK;
+        target.Drop(files, keys, at, &mut effect)
+    };
+    let made = new_in(folder, || _ = make());
+    history::keep(made.into_iter().filter(|path| path.extension().is_some_and(|kind| kind == "lnk")).map(Step::Made).collect());
 }
 
 fn paths_in(files: &IDataObject) -> Vec<PathBuf> {
@@ -696,11 +816,11 @@ mod tests {
         std::fs::write(&first, "text").unwrap();
         unsafe { OleInitialize(None).unwrap() };
 
-        rename(NOWHERE, &first, "kfiles test b.txt").unwrap();
+        work::rename(NOWHERE, &first, "kfiles test b.txt").unwrap();
         assert!(second.exists() && !first.exists(), "renaming");
 
         command(NOWHERE, &[second.clone()], "copy", false);
-        folder_command(NOWHERE, &inner, "paste");
+        paste(NOWHERE, &inner);
         let copy = inner.join("kfiles test b.txt");
         assert!(wait_for(|| copy.exists()) && second.exists(), "copying");
         std::fs::remove_file(&copy).unwrap();
@@ -719,6 +839,58 @@ mod tests {
 
         command(NOWHERE, &[copy.clone()], "delete", false);
         assert!(wait_for(|| !copy.exists()), "deleting");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// `cargo test -p kfiles everything_can_be_undone -- --ignored`: uses the Recycle Bin and the list of the windows.
+    #[test]
+    #[ignore = "uses the Recycle Bin"]
+    fn everything_can_be_undone() {
+        let base = std::env::temp_dir().join(format!("kfiles-undo-{}", std::process::id()));
+        let inner = base.join("Inner");
+        std::fs::create_dir_all(inner.join("Deep")).unwrap();
+        let (first, second) = (base.join("first.txt"), base.join("second.txt"));
+        std::fs::write(&first, "text").unwrap();
+        std::fs::write(inner.join("Deep/file.txt"), "deep").unwrap();
+        unsafe { OleInitialize(None).unwrap() };
+        let there = |yes: &[&PathBuf], no: &[&PathBuf]| wait_for(|| yes.iter().all(|path| path.exists()) && no.iter().all(|path| !path.exists()));
+        let undo = |again| {
+            work::undo(NOWHERE, again);
+            finish_opening();
+        };
+
+        work::rename(NOWHERE, &first, "second.txt").unwrap();
+        undo(false);
+        assert!(there(&[&first], &[&second]), "undoing a rename");
+        undo(true);
+        assert!(there(&[&second], &[&first]), "doing it again");
+
+        let moved = inner.join("second.txt");
+        work::bring(&[second.clone()], &inner, true);
+        assert!(there(&[&moved], &[&second]), "moving");
+        undo(false);
+        assert!(there(&[&second], &[&moved]), "undoing a move");
+
+        let (copy, twin) = (base.join("Copies/Inner"), base.join("second - Copy.txt"));
+        std::fs::create_dir(base.join("Copies")).unwrap();
+        work::bring(&[inner.clone()], &base.join("Copies"), false);
+        work::bring(&[second.clone()], &base, false);
+        assert!(there(&[&copy.join("Deep/file.txt"), &twin], &[]), "copying");
+        undo(false);
+        undo(false);
+        assert!(there(&[&inner, &second], &[&copy, &twin]), "undoing two copies");
+        undo(true);
+        assert!(there(&[&copy.join("Deep/file.txt")], &[&twin]), "copying again");
+
+        command(NOWHERE, &[second.clone(), inner.clone()], "delete", false);
+        finish_opening();
+        assert!(there(&[], &[&second, &inner]), "deleting");
+        undo(false);
+        assert!(there(&[&second, &inner.join("Deep/file.txt")], &[]), "undoing a deletion");
+        assert!(crate::bin::read().unwrap().iter().all(|entry| entry.name != "second.txt"), "nothing of it is left in the bin");
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "text");
+        undo(true);
+        assert!(there(&[], &[&second, &inner]), "deleting again");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

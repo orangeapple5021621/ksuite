@@ -198,7 +198,10 @@ fn file_name(path: &str) -> String {
     let stem = std::path::Path::new(path).file_stem().unwrap_or_default().to_string_lossy();
     match stem.as_ref() {
         "chrome" if path.contains("chrome-win") => "Chromium".into(),
-        other => other[..1].to_uppercase() + &other[1..],
+        other => {
+            let mut letters = other.chars();
+            letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+        }
     }
 }
 
@@ -212,6 +215,12 @@ mod tests {
         assert!(!wanted("Homepage", "https://example.com"));
         assert!(!wanted("Read Me", r"D:\x\ReadMe.htm"));
         assert!(wanted("Discord", "com.squirrel.Discord.Discord"));
+    }
+
+    #[test]
+    fn programs_without_a_shortcut_are_named_after_their_file() {
+        let names = [r"C:\a\notes.exe", "C:\\a\\\u{fc}bung.exe", "C:\\a\\\u{5fae}\u{4fe1}.exe", ""].map(file_name);
+        assert_eq!(names, ["Notes", "\u{dc}bung", "\u{5fae}\u{4fe1}", ""]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use kit::settings::Settings;
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -14,9 +15,9 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
-use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const MEDIA_CHANGED: u32 = WM_APP + 5;
@@ -62,6 +63,8 @@ impl Status {
 pub struct Reader {
     processor: Processor,
     browser: String,
+    /// When Windows was last asked for its browser, unless the settings name one.
+    asked: Option<Instant>,
     known: HashMap<u32, bool>,
     /// Present only while the bar shows it.
     gpu: Option<Gpu>,
@@ -72,9 +75,11 @@ pub struct Reader {
 impl Reader {
     pub fn new(settings: &Settings, with_gpu: bool) -> Self {
         let chosen = settings.text("browser");
-        let browser = if chosen.is_empty() { default_browser().unwrap_or_default() } else { chosen.to_string() };
+        let is_open = chosen.is_empty();
+        let browser = if is_open { default_browser().unwrap_or_default() } else { chosen.to_string() };
         Self {
             browser: browser.to_lowercase(),
+            asked: is_open.then(Instant::now),
             gpu: with_gpu.then(Gpu::find).flatten(),
             half_day: settings.text("clock") == "12",
             ..Default::default()
@@ -85,7 +90,20 @@ impl Reader {
         &self.browser
     }
 
+    fn ask_again(&mut self) {
+        if self.asked.is_none_or(|asked| asked.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        self.asked = Some(Instant::now());
+        let now = default_browser().unwrap_or_default().to_lowercase();
+        if now != self.browser {
+            self.browser = now;
+            self.known.clear();
+        }
+    }
+
     pub fn read(&mut self, long_clock: bool) -> Status {
+        self.ask_again();
         let mut status = Status {
             cpu: (self.processor.load().unwrap_or(0.0) * 100.0).round() as u32,
             memory: memory(),
@@ -183,19 +201,12 @@ fn process(is_it: impl Fn(&PROCESSENTRY32W) -> bool) -> Option<PROCESSENTRY32W> 
     }
 }
 
-fn default_browser() -> Option<String> {
-    const CHOICE: PCWSTR = w!(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice");
-    let id = registry_text(HKEY_CURRENT_USER, CHOICE, w!("ProgId"))?;
-    let command = HSTRING::from(format!(r"{id}\shell\open\command"));
-    let command = registry_text(HKEY_CLASSES_ROOT, PCWSTR(command.as_ptr()), PCWSTR::null())?;
-    Some(command.trim_start_matches('"').split('"').next()?.to_string())
-}
-
-fn registry_text(root: HKEY, key: PCWSTR, value: PCWSTR) -> Option<String> {
-    let (mut text, mut size) = ([0u16; 512], 1024);
-    let into = Some(text.as_mut_ptr() as *mut _);
-    unsafe { RegGetValueW(root, key, value, RRF_RT_REG_SZ, None, into, Some(&mut size)).ok().ok()? };
-    Some(String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]))
+/// The one that Windows opens pages with, even if the user's choice has been uninstalled.
+pub fn default_browser() -> Option<String> {
+    let (mut path, mut length) = ([0u16; 1024], 1024);
+    let into = PWSTR(path.as_mut_ptr());
+    unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, w!("https"), w!("open"), Some(into), &mut length).ok().ok()? };
+    unsafe { into.to_string().ok() }
 }
 
 fn memory() -> u32 {

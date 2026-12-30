@@ -186,6 +186,7 @@ pub fn shell_path(path: &str) -> String {
 
 /// How the ids of Windows' own Settings app start.
 const WINDOWS_SETTINGS: &str = "windows.immersivecontrolpanel";
+const WINDOWS_SECURITY: &str = "Microsoft.SecHealthUI_";
 const SETTINGS: &str = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 const EXPLORER: &str = "Microsoft.Windows.Explorer";
 pub const TASK_MANAGER: &str = "{F38BF404-1D43-42F2-9305-67DE0B28FC23}\\Taskmgr.exe";
@@ -224,6 +225,7 @@ pub fn snip(what: usize) {
     let words: &[&str] = match what {
         what if what == crate::keys::Snip::Film as usize => &["--film"],
         what if what == crate::keys::Snip::Text as usize => &["--text"],
+        what if what == crate::keys::Snip::Whole as usize => &["--whole"],
         _ => &[],
     };
     let Some(program) = kit::sibling(SNIPPING) else { return };
@@ -311,8 +313,8 @@ pub fn open(path: &str, verb: &str) {
         return crate::system::power(action);
     }
     let address = if path.starts_with(WINDOWS_SETTINGS) { "ms-settings:" } else { path };
-    if let (Some(page), Some(own)) = (kit::pages::own(address), kit::sibling("ksettings.exe")) {
-        return execute_with(&own, page, verb);
+    if page(address).is_some() {
+        return follow(address);
     }
     if let Some(theirs) = path.strip_prefix("windows:") {
         let address = format!("ms-settings:{theirs}");
@@ -320,6 +322,20 @@ pub fn open(path: &str, verb: &str) {
         return execute(&address, verb);
     }
     execute(&own_version(path).unwrap_or_else(|| shell_path(path)), verb);
+}
+
+/// The suite's page for an address. The window of Windows Security only opens with Explorer.
+pub fn page(address: &str) -> Option<&'static str> {
+    let is_security = || address.starts_with("windowsdefender:") || address.starts_with(WINDOWS_SECURITY);
+    kit::pages::own(address).or_else(|| (is_security() && crate::host::is_on()).then_some("protection"))
+}
+
+/// Where a notification leads to.
+pub fn follow(address: &str) {
+    match (page(address), kit::sibling("ksettings.exe")) {
+        (Some(page), Some(own)) => execute_with(&own, page, "open"),
+        _ => execute(address, "open"),
+    }
 }
 
 pub fn execute(target: &str, verb: &str) {

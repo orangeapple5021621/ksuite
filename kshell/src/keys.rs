@@ -1,5 +1,5 @@
-//! Notices a lone tap of the Windows key, Win+E, Win+N, Win+Shift+S, Print Screen, Ctrl+Shift+Esc and Alt+Tab,
-//! and leaves every other key alone. Without Explorer it also sees to Win+D and Win with an arrow.
+//! Notices a lone tap of the Windows key, that key together with some others, Print Screen, Ctrl+Esc, Ctrl+Shift+Esc
+//! and Alt+Tab, and leaves every other key alone. Without Explorer it also sees to what Explorer would answer.
 
 use crate::snap::Way;
 use std::cell::RefCell;
@@ -28,8 +28,18 @@ pub const INSERT: u32 = WM_APP + 45;
 pub const DESKTOP: u32 = WM_APP + 43;
 /// Win with an arrow; carries a `Way`, and whether Shift was held.
 pub const MOVE: u32 = WM_APP + 44;
+/// Win with one of `MORE`; carries that key.
+pub const WITH: u32 = WM_APP + 46;
+/// Comes the same way from the desktop, where Alt+F4 turns the PC off.
+pub const LEAVE: usize = VK_F4.0 as usize;
 /// Tells the window switcher what to do; carries a `Turn`.
 pub const SWITCH: u32 = WM_APP + 10;
+
+/// Keys that do something with Win and nothing else: search, the menu for the PC, accessibility, about this PC,
+/// programs in the background, the next language, everything but this window, and the pinned programs.
+const MORE: [VIRTUAL_KEY; 17] = [VK_S, VK_Q, VK_X, VK_U, VK_PAUSE, VK_B, VK_SPACE, VK_HOME, VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9];
+/// Those of them that Explorer answers well while it is there.
+const EXPLORERS: [VIRTUAL_KEY; 3] = [VK_B, VK_SPACE, VK_HOME];
 
 /// Marks the key we send ourselves.
 const OURS: usize = 0x6B73;
@@ -57,6 +67,8 @@ pub enum Snip {
     Picture,
     Film,
     Text,
+    /// Everything on all screens, straight into the folder.
+    Whole,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,6 +120,7 @@ enum Meaning {
     Move(Way),
     Emoji,
     Clips,
+    With(VIRTUAL_KEY),
 }
 
 #[derive(Default)]
@@ -151,6 +164,7 @@ impl Watcher {
                     VK_RIGHT if self.held => return Meaning::Move(Way::Right),
                     VK_UP if self.held => return Meaning::Move(Way::Up),
                     VK_DOWN if self.held => return Meaning::Move(Way::Down),
+                    key if self.held && !repeat && MORE.contains(&key) => return Meaning::With(key),
                     _ => {}
                 }
             }
@@ -195,9 +209,17 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && info.dwExtraInfo != OURS {
         let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let meaning = WATCHER.with_borrow_mut(|watcher| watcher.key(info.vkCode as u16, down));
-        let meaning = if meaning == Meaning::Film && held(VK_SHIFT) { Meaning::Snip(Snip::Film) } else { meaning };
+        let meaning = match meaning {
+            Meaning::Film if held(VK_SHIFT) => Meaning::Snip(Snip::Film),
+            Meaning::Snip(Snip::Picture) if !held(VK_SHIFT) => Meaning::With(VK_S),
+            other => other,
+        };
         if down && info.vkCode == VK_ESCAPE.0 as u32 && held(VK_CONTROL) && held(VK_SHIFT) && !held(VK_MENU) {
             post(TASKS);
+            return LRESULT(1);
+        }
+        if down && info.vkCode == VK_ESCAPE.0 as u32 && held(VK_CONTROL) && ![VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(|key| held(key)) {
+            post(TAPPED);
             return LRESULT(1);
         }
         if down && [VK_VOLUME_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE].contains(&VIRTUAL_KEY(info.vkCode as u16)) {
@@ -207,6 +229,13 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if down {
                 press_mask();
                 send(&TARGET, SNIP, Snip::Picture as usize);
+            }
+            return LRESULT(1);
+        }
+        if info.vkCode == VK_SNAPSHOT.0 as u32 && takes_everything() {
+            if down {
+                press_mask();
+                send(&TARGET, SNIP, Snip::Whole as usize);
             }
             return LRESULT(1);
         }
@@ -264,6 +293,11 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 send(&TARGET, INSERT, (meaning == Meaning::Clips) as usize);
                 return LRESULT(1);
             }
+            Meaning::With(key) if (ALONE.load(Relaxed) || !EXPLORERS.contains(&key)) && ![VK_CONTROL, VK_MENU, VK_SHIFT].into_iter().any(|key| held(key)) && (held(VK_LWIN) || held(VK_RWIN)) => {
+                press_mask();
+                send(&TARGET, WITH, key.0 as usize);
+                return LRESULT(1);
+            }
             Meaning::Move(way) if ALONE.load(Relaxed) && !held(VK_CONTROL) && !held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN)) => {
                 press_mask();
                 let _ = PostMessageW(Some(HWND(TARGET.load(Relaxed) as *mut _)), MOVE, WPARAM(way as usize), LPARAM(held(VK_SHIFT) as isize));
@@ -281,6 +315,11 @@ unsafe fn prints_to_us() -> bool {
     SNIPS.load(Relaxed)
         && ![VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN].into_iter().any(|key| held(key))
         && kit::registry::number(kit::registry::USER, r"Control Panel\Keyboard", "PrintScreenKeyForSnippingEnabled") != Some(0)
+}
+
+/// Win+Print Screen, which Explorer would answer.
+unsafe fn takes_everything() -> bool {
+    ALONE.load(Relaxed) && SNIPS.load(Relaxed) && (held(VK_LWIN) || held(VK_RWIN)) && ![VK_MENU, VK_CONTROL, VK_SHIFT].into_iter().any(|key| held(key))
 }
 
 /// Handles Alt+Tab. Returns true for keys that no other program should see.
@@ -390,6 +429,8 @@ mod tests {
         assert_eq!(press(&[(VK_SHIFT.0, true), (VK_S.0, true), (VK_S.0, false)]), []);
         assert_eq!(press(&[(VK_I.0, true), (VK_I.0, false)]), []);
         assert_eq!(press(&[(d, true), (d, false)]), []);
+        assert_eq!(press(&[(WIN, true), (VK_3.0, true), (VK_3.0, true), (VK_3.0, false), (WIN, false)]), [Meaning::With(VK_3)]);
+        assert_eq!(press(&[(VK_X.0, true), (VK_X.0, false)]), []);
         let tab = VK_TAB.0;
         assert_eq!(press(&[(WIN, true), (tab, true), (tab, true), (tab, true), (tab, false), (WIN, false)]), [Meaning::Overview]);
         assert_eq!(press(&[(tab, true), (tab, false)]), []);

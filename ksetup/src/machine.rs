@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::HKEY_USERS;
 use windows::Win32::System::TaskScheduler::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Variant::VARIANT;
@@ -16,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 const OPTIONS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
 const GUARD: &str = "K Suite";
 /// What an update of Windows brings back, until `watch` runs.
-const GUARDED: [Part; 3] = [Part::Replace, Part::Screens, Part::Tune];
+const GUARDED: [Part; 4] = [Part::Replace, Part::Screens, Part::Links, Part::Tune];
 /// Programs that Windows itself starts. Those must lie where only administrators can change them.
 const REPLACING: [&str; 4] = ["ktask.exe", "knote.exe", "kfiles.exe", "ksetup.exe"];
 
@@ -41,15 +42,19 @@ pub enum Part {
     Sound,
     /// Windows' own Settings, Control Panel, consoles and small tools leave.
     Screens,
+    /// Addresses of Windows' own Settings open ours. Goes with leaving out Explorer: without it Windows' own cannot
+    /// open, and whoever asked for them waits forever.
+    Links,
 }
 
 impl Part {
-    pub const ALL: [Self; 6] = [Self::Replace, Self::Tune, Self::Apps, Self::SignIn, Self::Sound, Self::Screens];
+    /// Taking `Screens` back may leave `Links`, so that one comes last.
+    pub const ALL: [Self; 7] = [Self::Replace, Self::Tune, Self::Apps, Self::SignIn, Self::Sound, Self::Screens, Self::Links];
 
     /// Not part of installing. Files in the place of Windows' own are what virus scanners look for, so this only
     /// happens where somebody wants it.
     pub fn is_asked_for(self) -> bool {
-        self == Self::Screens
+        matches!(self, Self::Screens | Self::Links)
     }
 
     /// Reads names with commas between them.
@@ -65,6 +70,7 @@ impl Part {
             Self::SignIn => "signin",
             Self::Sound => "sound",
             Self::Screens => "screens",
+            Self::Links => "links",
         }
     }
 
@@ -78,6 +84,7 @@ impl Part {
             Self::SignIn => SIGN_IN.map(|(key, name)| number(true, &format!(r"SOFTWARE\Policies\Microsoft\{key}"), name, 1)).into(),
             Self::Sound => sound::changes(&folder().join(sound::FILE)),
             Self::Screens => screens::changes(user),
+            Self::Links => screens::links(),
         }
     }
 
@@ -88,6 +95,7 @@ impl Part {
             Self::Tune => &["ksetup.exe"],
             Self::Sound => &[sound::FILE],
             Self::Screens => &screens::COPIES,
+            Self::Links => &screens::LINK_COPIES,
             _ => &[],
         }
     }
@@ -171,13 +179,21 @@ pub fn run(parts: &[Part], how: &str, user: &str, topics: Option<&[&str]>) -> st
     let refused = folder().join("refused.txt");
     let _ = std::fs::remove_file(&refused);
     let mut left = Vec::new();
-    for part in parts {
-        left.extend(turn(*part, how, user, topics)?);
+    // Versions before 1.9.1 left Explorer out without it.
+    let owed = (how == "again" && !parts.contains(&Part::Links) && needs_links(user)).then_some(Part::Links);
+    for part in parts.iter().copied().chain(owed) {
+        left.extend(turn(part, how, user, topics)?);
     }
     if !left.is_empty() {
         std::fs::write(refused, left.concat())?;
     }
     Ok(left.is_empty())
+}
+
+/// `Screens` sees to the addresses as well.
+pub fn needs_links(user: &str) -> bool {
+    let shell = kit::registry::string(HKEY_USERS, &format!(r"{user}\Software\Microsoft\Windows NT\CurrentVersion\Winlogon"), "Shell");
+    !Part::Screens.record().exists() && shell.is_some_and(|shell| shell.to_lowercase().contains("kshell.exe"))
 }
 
 fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::Result<Vec<String>> {
@@ -199,7 +215,13 @@ fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::
         if std::fs::remove_dir(&folder).is_err() {
             remove_at_the_next_start(&folder);
         }
-        return Ok(Vec::new());
+        return if part == Part::Screens && needs_links(user) { turn(Part::Links, "on", user, None) } else { Ok(Vec::new()) };
+    }
+    match part {
+        Part::Links if Part::Screens.record().exists() => return Ok(Vec::new()),
+        // What was there before is known to the record of the links.
+        Part::Screens => change::undo(&Part::Links.record()),
+        _ => {}
     }
     std::fs::create_dir_all(&folder)?;
     let from = std::env::current_exe()?;

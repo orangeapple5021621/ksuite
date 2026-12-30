@@ -7,14 +7,17 @@ mod desk;
 mod entries;
 mod folder;
 mod ground;
+mod history;
 mod host;
 mod icons;
 mod native;
 mod places;
+mod reception;
 mod seats;
 mod shell;
 mod unpack;
 mod view;
+mod work;
 
 use ask::Ask;
 use kit::{Event, Win};

@@ -197,6 +197,18 @@ pub fn show_desktop() {
     }
 }
 
+/// Win+Home: all windows but the one in front make way, and come back the second time.
+pub fn only_the_front() {
+    let (front, others): (Vec<_>, Vec<_>) = crate::running::list().into_iter().partition(crate::running::is_in_front);
+    if front.is_empty() {
+        return;
+    }
+    let is_open = |window: HWND| !unsafe { IsIconic(window) }.as_bool();
+    let all_away = !others.iter().any(|task| is_open(task.window));
+    let how = if all_away { SW_SHOWNOACTIVATE } else { SW_SHOWMINNOACTIVE };
+    others.iter().rev().filter(|task| is_open(task.window) != all_away).for_each(|task| _ = unsafe { ShowWindowAsync(task.window, how) });
+}
+
 /// The same place on the screen next to it.
 unsafe fn change_screen(window: HWND, way: Way) {
     let mut screens = kit::window::screens();

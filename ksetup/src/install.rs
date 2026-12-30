@@ -161,7 +161,9 @@ pub fn install(bundle: &Bundle, say: Say) -> Result<bool> {
     run(&home, BAR, &["--claim", "on"]);
     run(&home, BROWSER, &["--register"]);
     let without = without();
-    let parts: Vec<Part> = Part::ALL.into_iter().filter(|part| !without.contains(part) && (!part.is_asked_for() || part.record().exists())).collect();
+    let owes_links = kit::program::own_user().is_ok_and(|user| machine::needs_links(&user));
+    let is_wanted = |part: &Part| !part.is_asked_for() || part.record().exists() || *part == Part::Links && owes_links;
+    let parts: Vec<Part> = Part::ALL.into_iter().filter(|part| !without.contains(part) && is_wanted(part)).collect();
     if parts.contains(&Part::Tune) {
         tune::turn_off_own(None);
     }

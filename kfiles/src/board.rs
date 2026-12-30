@@ -3,10 +3,11 @@
 use crate::desk::{self, Looks, Outcome, Wish};
 use crate::folder::{self, By, Entry, Watch};
 use crate::icons::Icons;
+use crate::reception::Reception;
 use crate::seats::{Seat, Seats};
 use crate::shell::{self, Picked, SharedDrops};
 use crate::view::{draw_band, in_two_lines};
-use crate::{bin, ground};
+use crate::{bin, ground, work};
 use kit::canvas::rgba;
 use kit::window::{key_down, later, modal};
 use kit::{theme, Align, Button, Canvas, Event, Input, Rect, Shuffle, Spot, Style, Text, View, Win};
@@ -59,13 +60,12 @@ struct Special {
     shown: bool,
 }
 
-const RECYCLE_BIN: &str = "{645FF040-5081-101B-9F08-00AA002F954E}";
 const THIS_PC: &str = "{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 const OWN_FILES: &str = "{59031A47-3F72-44A7-89C5-5595FE6B30EE}";
 const SPECIALS: [Special; 3] = [
     Special { class: THIS_PC, name: "This PC", shown: false },
     Special { class: OWN_FILES, name: "My files", shown: false },
-    Special { class: RECYCLE_BIN, name: "Recycle Bin", shown: true },
+    Special { class: bin::ID, name: "Recycle Bin", shown: true },
 ];
 
 fn specials() -> Vec<Entry> {
@@ -78,7 +78,7 @@ fn specials() -> Vec<Entry> {
         folder: true,
         size: 0,
         // A bin with something in it looks different.
-        modified: (special.class == RECYCLE_BIN && bin::is_filled()) as u64,
+        modified: (special.class == bin::ID && bin::is_filled()) as u64,
         attributes: FILE_ATTRIBUTE_READONLY.0,
         within: None,
     };
@@ -92,7 +92,7 @@ fn is_special(path: &Path) -> bool {
 /// What Files is to show for it.
 fn place_behind(path: &Path) -> PathBuf {
     match path.to_string_lossy().trim_start_matches("::") {
-        RECYCLE_BIN => bin::PLACE.into(),
+        bin::ID => bin::PLACE.into(),
         THIS_PC => crate::view::first_folder(),
         OWN_FILES => shell::known_folder(&FOLDERID_Profile).unwrap_or_default(),
         _ => path.into(),
@@ -155,6 +155,7 @@ pub fn run() {
     win.tell(Event::User(START, 0, 0));
     shell::accept_drops(win, drops);
     win.show(SW_SHOWNOACTIVATE);
+    let _reception = Reception::new(win);
     kit::window::trim_memory();
     kit::window::run();
 }
@@ -368,9 +369,9 @@ impl Board {
         }
     }
 
-    fn folder_command(&self, win: Win, verb: &'static str) {
+    fn paste(&self, win: Win) {
         let here = self.folders[0].clone();
-        later(move || modal(|| shell::folder_command(win, &here, verb)));
+        later(move || modal(|| shell::paste(win, &here)));
     }
 
     fn start_rename(&mut self) {
@@ -394,7 +395,7 @@ impl Board {
         self.shuffle.rename(&path, &new);
         self.expected = Some((new, false));
         later(move || {
-            let _ = modal(|| shell::rename(win, &path, &name));
+            let _ = modal(|| work::rename(win, &path, &name));
             win.post(CHANGED, 0, 0);
         });
     }
@@ -501,8 +502,9 @@ impl Board {
             VK_A if ctrl => self.chosen = self.entries.iter().map(|entry| entry.path.clone()).collect(),
             VK_C if ctrl => self.command(win, "copy"),
             VK_X if ctrl => self.command(win, "cut"),
-            VK_V if ctrl => self.folder_command(win, "paste"),
-            VK_Z if ctrl => self.folder_command(win, "undo"),
+            VK_V if ctrl => self.paste(win),
+            VK_Z if ctrl => work::undo(win, shift),
+            VK_Y if ctrl => work::undo(win, true),
             VK_N if ctrl && shift => {
                 self.expected = shell::new_folder(&self.folders[0]).ok().map(|path| (path, true));
                 self.load();
@@ -542,10 +544,19 @@ impl Board {
             return naming.input.click(&mut self.text, LABEL, area.x + 6.0, x);
         }
         self.finish_rename(win);
+        let over = self.item_at(x, y);
+        if button == Button::Right {
+            if let Some(i) = over {
+                if !self.chosen.contains(&self.entries[i].path) {
+                    self.choose_only(i);
+                }
+                self.press = Some(Press { at: (x, y), on: Some(i), alone: false, before: HashSet::new() });
+            }
+        }
         if button != Button::Left {
             return;
         }
-        match self.item_at(x, y) {
+        match over {
             Some(i) => {
                 let path = self.entries[i].path.clone();
                 let mut alone = false;
@@ -604,7 +615,8 @@ impl Board {
             if let (Some(i), true) = (press.on, press.alone) {
                 self.choose_only(i);
             }
-        } else if button == Button::Right {
+        }
+        if button == Button::Right {
             self.show_menu(win, win.screen(x, y));
         }
     }
@@ -714,6 +726,8 @@ impl View for Board {
                 None => self.down(win, Button::Left, x, y),
             },
             Event::Key(key) => self.key(win, key),
+            // Alt+F4 with nothing else in front.
+            Event::Close => _ = kit::sibling("kshell.exe").map(|bar| std::process::Command::new(bar).arg("--leave").spawn()),
             Event::Char(c) => self.char(c),
             Event::Active(false) => {
                 self.finish_rename(win);

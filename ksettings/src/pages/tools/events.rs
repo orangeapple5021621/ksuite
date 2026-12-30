@@ -64,7 +64,7 @@ fn rows(event: &Event) -> Vec<Row> {
     let often = if event.count > 1 { format!("  \u{B7}  {} times", event.count) } else { String::new() };
     let first = event.words.lines().next().unwrap_or_default().to_string();
     let title = event.source.trim_start_matches("Microsoft-Windows-").to_string();
-    LIST.entry(&format!("{} {}", event.source, event.number), glyph, title, format!("{}{often}", when(event.at)), || {
+    LIST.entry(&format!("{} {}", event.source, event.number), glyph, title, format!("{}{often}", dates::moment(event.at)), || {
         vec![
             Row::value("", "What happened", "").note(if event.words.is_empty() { "The program left no words for it".to_string() } else { event.words.clone() }),
             Row::value("", "Number", event.number.to_string()),
@@ -73,15 +73,10 @@ fn rows(event: &Event) -> Vec<Row> {
     }).into_iter().enumerate().map(|(i, row)| if i == 0 && !first.is_empty() { let time = row.note.clone(); row.note(format!("{time}  \u{B7}  {first}")) } else { row }).collect()
 }
 
-fn when(time: u64) -> String {
-    let parts = dates::here(time);
-    format!("{} {:02}:{:02}", dates::date(&parts, None), parts.wHour, parts.wMinute)
-}
-
 /// What a part of Windows said last, and when.
 pub fn last_words(source: &str) -> Option<String> {
     let last = events("System", &format!("*[System[Provider[@Name='{source}']]]")).ok()?.into_iter().next()?;
-    Some(format!("{}: {}", when(last.at), last.words.lines().next()?))
+    Some(format!("{}: {}", dates::moment(last.at), last.words.lines().next()?))
 }
 
 /// The newest events, those of the same kind as one.

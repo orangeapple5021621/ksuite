@@ -458,6 +458,17 @@ impl View for Start {
                     crate::snap::go(*way, far != 0);
                 }
             }
+            Event::User(crate::keys::WITH, key, _) => match VIRTUAL_KEY(key as u16) {
+                VK_S | VK_Q => self.toggle(win),
+                VK_X => crate::spawn(&["--links"]),
+                VK_U => crate::spawn(&["--open", "ms-settings:easeofaccess", "open"]),
+                VK_PAUSE => crate::spawn(&["--open", "ms-settings:about", "open"]),
+                VK_B => crate::flyout::open_in_the_middle(crate::flyout::Kind::Tray),
+                VK_F4 => crate::flyout::open_in_the_middle(crate::flyout::Kind::Power),
+                VK_HOME => crate::snap::only_the_front(),
+                VK_SPACE => crate::quick::next_language(),
+                number => crate::quick::program((number.0 - VK_1.0) as usize),
+            },
             Event::User(crate::keys::FILES, ..) => crate::spawn(&["--open", "Microsoft.Windows.Explorer", "open"]),
             Event::User(message, what, window) if message == crate::window_news() => {
                 let window = HWND(window as *mut _);

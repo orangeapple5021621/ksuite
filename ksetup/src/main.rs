@@ -43,6 +43,7 @@ fn main() {
         ["--tune", on] => switch(Part::Tune, on == "on", |on| optimise(on, "")),
         ["--tune", on, topics] => optimise(on == "on", topics),
         ["--screens", on] => switch(Part::Screens, on == "on", open_ours),
+        ["--links", on] => link(on == "on"),
         ["--apps", on] => switch(Part::Apps, on == "on", clear),
         ["--signin", on] => switch(Part::SignIn, on == "on", |on| machine::ask(&[Part::SignIn], on, &|| ())),
         ["--sound", on] => switch(Part::Sound, on == "on", connect),
@@ -118,6 +119,12 @@ fn open_ours(on: bool) -> bool {
         return asked;
     }
     asked & packages::bring_back(&kit::settings::folder().join(install::SCREENS)).is_ok_and(|missing| missing.is_empty())
+}
+
+/// Belongs to leaving out Explorer, so it is not a choice of its own. Only asks if there is something to do.
+fn link(on: bool) -> bool {
+    let is_settled = if on { Part::Screens.record().exists() } else { !Part::Links.record().exists() };
+    is_settled || machine::ask(&[Part::Links], on, &|| ())
 }
 
 /// Turns off what Windows does for Microsoft, or gives it back: the topics with these names, or everything.

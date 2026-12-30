@@ -6,7 +6,7 @@ use kit::Win;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use windows::core::*;
-use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Foundation::{E_INVALIDARG, PROPERTYKEY};
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -19,8 +19,11 @@ const ABOUT: GUID = GUID::from_u128(0x9b174b33_40ff_11d2_a27e_00c04fc30871);
 const CAME_FROM: PROPERTYKEY = PROPERTYKEY { fmtid: ABOUT, pid: 2 };
 const THROWN_AWAY: PROPERTYKEY = PROPERTYKEY { fmtid: ABOUT, pid: 3 };
 
+/// The name of its icon on the desktop.
+pub const ID: &str = "{645FF040-5081-101B-9F08-00AA002F954E}";
+
 pub fn is(folder: &Path) -> bool {
-    folder.as_os_str() == PLACE
+    folder.as_os_str() == PLACE || folder.to_string_lossy().strip_prefix("::") == Some(ID)
 }
 
 fn itself() -> Result<IShellItem> {
@@ -38,6 +41,12 @@ fn items() -> Result<Vec<IShellItem2>> {
         }
     }
     Ok(all)
+}
+
+/// What lies in the bin under this path.
+pub fn item(path: &Path) -> Result<IShellItem> {
+    let all = items()?.into_iter().filter_map(|item| item.cast::<IShellItem>().ok());
+    all.into_iter().find(|item| unsafe { place_of(item) }.is_some_and(|place| place == path)).ok_or(E_INVALIDARG.into())
 }
 
 /// For a thread of its own.

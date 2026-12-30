@@ -41,7 +41,6 @@ fn main() {
         _ if target.starts_with("ms-settings:") => show(&target),
         Way::Page(page) => show(page),
         Way::Program(program, words) => start(program, &words),
-        Way::Address(address) => run(Path::new(address), &[]),
         Way::Original => false,
     };
     if !done && !original(&target, &words) {

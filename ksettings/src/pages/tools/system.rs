@@ -171,8 +171,8 @@ fn points() -> Vec<Row> {
         let (id, rest) = line.split_once('\t')?;
         let (time, name) = rest.split_once('\t')?;
         let id = id.to_string();
-        let parts = dates::here(time.parse().ok()?);
-        Some(Row::careful("\u{E81C}", name, "Go back", move || ask(&["points", &id])).note(format!("{} {:02}:{:02}. Restarts the PC", dates::date(&parts, None), parts.wHour, parts.wMinute)))
+        let time = dates::moment(time.parse().ok()?);
+        Some(Row::careful("\u{E81C}", name, "Go back", move || ask(&["points", &id])).note(format!("{time}. Restarts the PC")))
     }).collect();
     rows.extend(if known.is_empty() { vec![Row::value("\u{E81C}", "There are none yet", "")] } else { known });
     rows
@@ -214,15 +214,9 @@ pub fn list_points(to: &str) -> Result<()> {
         return Err(Error::empty());
     }
     let (directory, _) = restore()?;
-    let line = |point: &Thing| Some(format!("{}\t{}\t{}\n", point.number("SequenceNumber"), time(&point.text("CreationTime"))?, point.text("Description")));
+    let line = |point: &Thing| Some(format!("{}\t{}\t{}\n", point.number("SequenceNumber"), dates::from_wmi(&point.text("CreationTime"))?, point.text("Description")));
     let all: String = directory.find("SELECT * FROM SystemRestore")?.iter().filter_map(line).collect();
     std::fs::write(to, all).map_err(|_| Error::empty())
-}
-
-/// Windows' directory writes times as `20261229045500.000000-000`.
-fn time(text: &str) -> Option<u64> {
-    let part = |from: usize, to: usize| text.get(from..to);
-    dates::read_stamp(&[part(0, 4)?, part(4, 6)?, part(6, 8)?, part(8, 10)?, part(10, 12)?, part(12, 14)?].join("-"))
 }
 
 /// Windows starts from a copy of its own entry, and only once. Whatever happens there, the start after it is a normal one.
@@ -280,6 +274,6 @@ mod tests {
     fn only_what_is_listed_is_done() {
         assert!(!set_page_file("0") && !set_page_file("all") && !set_permission("9") && !set_permission("") && !set_remote_desktop("maybe") && !start_safely("now"));
         assert!(list_points(r"C:\Windows\win.ini").is_err());
-        assert!(time("20261229045500.000000-000") > time("20261229045459.000000-000") && time("soon").is_none());
+        assert!(dates::from_wmi("20261229045500.000000-000") > dates::from_wmi("20261229045459.000000-000") && dates::from_wmi("soon").is_none());
     }
 }

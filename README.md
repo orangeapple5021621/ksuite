@@ -64,6 +64,10 @@ cursor blur, whose source it looks for in `kblur` here and then in the folder of
   copy of its own, so `sfc /scannow` can always repair them. Nothing that runs on the sign-in screen is on the list, because there a
   program in Windows' place would be a way in without a password (`kway/src/ways.rs` has a test for it). A PIN for an account
   without Microsoft can only be set in Windows' own Settings: bring them back for that, it keeps working afterwards.
+- Without Explorer, `ms-settings:` addresses hang the program that opens them. `ksetup --links on` leads them to our Settings for
+  the whole PC; it comes with "Leave out Explorer" and has a switch of its own there ("Let programs open Settings"). Windows
+  Security does not open without Explorer either: Settings > Tools > "Virus protection" shows what it says, looks for viruses and
+  has no way to switch anything off.
 - Icons of your own: `kcord.ico` in `%LOCALAPPDATA%\ksuite\icons` takes the place of Kcord's icon at the next update, and so on
   for the other programs.
 - `release.sh PROGRAM...` builds single programs for others, without the names of folders or people in them. `licences.py`
@@ -151,11 +155,16 @@ follows straight away. The file is `%LOCALAPPDATA%\ksuite\settings.txt`; every l
 
 | Keys                          | What happens                          |
 |-------------------------------|---------------------------------------|
-| Win                           | Start menu                            |
+| Win, Ctrl+Esc, Win+S          | Start menu, where typing searches     |
+| Win+1 to Win+9                | the first nine programs pinned in Start: opens them, goes to them, puts them away |
+| Win+X                         | a menu of what has to do with the PC itself |
+| Win+U, Win+Pause              | Accessibility, This PC                |
 | Win+E, Win+I                  | Files, Settings                       |
+| Win+B, Win+Home               | programs in the background, puts away every window but this one |
 | Win+N, Win+P                  | notifications, screens                |
 | Win+R                         | opens a program, folder or address by its name; Ctrl+Shift+Enter as administrator |
 | Win+Shift+S, Print Screen     | takes a part of the screen: drag, or click a window |
+| Win+Print Screen              | takes everything, straight into the folder for screenshots |
 | Win+Shift+R                   | films a part of the screen; the same keys end the film |
 | Win+Shift+T                   | copies the text in a part of the screen |
 | Alt+Tab, Alt+Shift+Tab        | next or previous window; also with the arrows or the mouse |
@@ -168,6 +177,8 @@ follows straight away. The file is `%LOCALAPPDATA%\ksuite\settings.txt`; every l
 | In Files: Ctrl+1, Ctrl+2      | icons or list                         |
 | In Files: Ctrl+H              | show or hide hidden files             |
 | In Files: Ctrl+Shift+N        | new folder                            |
+| In Files: Ctrl+Z, Ctrl+Y      | undoes what was done with files last, or does it again; also on the desktop |
+| In Files: right-drag          | asks whether to copy, move or link    |
 | In Files: Ctrl+Shift+C        | copy the path                         |
 
 ## Working on it

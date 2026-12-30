@@ -227,7 +227,7 @@ fn run(line: &str, as_administrator: bool) -> bool {
         };
         unsafe { ShellExecuteExW(&mut what) }.is_ok()
     };
-    if kit::pages::own(&target).is_some() {
+    if crate::apps::page(&target).is_some() {
         crate::apps::open(&target, "open");
         return true;
     }

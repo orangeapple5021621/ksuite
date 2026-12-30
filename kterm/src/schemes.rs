@@ -84,7 +84,7 @@ pub fn hex(text: &str) -> Option<u32> {
     let text = text.trim().trim_start_matches('#');
     match text.len() {
         3 => u32::from_str_radix(text, 16).ok().map(|c| (c >> 8 & 15) * 0x11_0000 | (c >> 4 & 15) * 0x1100 | (c & 15) * 0x11),
-        6 | 8 => u32::from_str_radix(&text[..6], 16).ok(),
+        6 | 8 => u32::from_str_radix(text.get(..6)?, 16).ok(),
         _ => None,
     }
 }

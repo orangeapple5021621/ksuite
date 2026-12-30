@@ -15,6 +15,7 @@ pub const FIRST: u32 = 100;
 pub const LAST: u32 = 0x7FFF;
 pub const NEW_FOLDER: u32 = 92;
 pub const NEW_TEXT: u32 = 93;
+pub const UNDO: u32 = 94;
 const PICTURE: i32 = 16;
 /// The Terminal of Windows adds itself under this name.
 pub const THEIR_TERMINAL: &str = "{9F156763-7844-4DC4-B2B1-901F640F5155}";
@@ -171,6 +172,11 @@ pub fn dressed(found: Found) -> Item {
         }
     }
     item
+}
+
+/// Takes back what was done last, if anything was.
+pub fn undo() -> Option<Item> {
+    crate::history::name().map(|name| Item::new(UNDO, name).glyph("\u{E7A7}").keys("Ctrl+Z"))
 }
 
 fn group_of(found: &Found) -> Group {

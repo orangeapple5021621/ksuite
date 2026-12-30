@@ -20,6 +20,7 @@ mod level;
 mod lock;
 mod notices;
 mod overview;
+mod quick;
 mod running;
 mod screens;
 mod snap;
@@ -64,10 +65,11 @@ fn main() {
         ["--fill", window] => with_shell(|| dialogs::fill(HWND(window.parse::<isize>().unwrap_or(0) as *mut _))),
         ["--usurp", window] => usurp::usurp(HWND(window.parse::<isize>().unwrap_or(0) as *mut _)),
         ["--command"] => with_shell(command::show),
+        ["--links"] => with_shell(quick::show),
         ["--insert", page] => insert::show(insert::Page::named(page)),
         ["--shot-insert", page, path] => insert::shot(page, path).unwrap(),
         ["--shot-command", path] => command::shot(path).unwrap(),
-        ["--run", target] => with_shell(|| apps::execute(target, "open")),
+        ["--run", target] => with_shell(|| apps::follow(target)),
         ["--answer", app, words] => with_shell(|| notices::answer(app, words)),
         ["--forget", ref apps @ ..] => with_shell(|| notices::forget(apps)),
         ["--screens", way] => screens::show(way),
@@ -82,6 +84,7 @@ fn main() {
         ["--desktop", _] => {
             claims::leave_shell();
             host::give_back();
+            claims::link(false);
         }
         ["--claim", "off"] => claims::withdraw(),
         ["--claim", when] => claims::make(when == "on"),
@@ -94,11 +97,12 @@ fn main() {
         ["--shot-index", folder] => std::process::exit(index::shot(folder).is_err() as i32),
         ["--shot-level", path] => level::shot(path).unwrap(),
         ["--shot-notices", scene, path] => with_shell(|| notices::shot(scene, path).unwrap()),
-        ["--toggle"] => tell_running(keys::TAPPED),
-        ["--overview"] => tell_running(keys::OVERVIEW),
+        ["--leave"] => tell_running(keys::WITH, keys::LEAVE),
+        ["--toggle"] => tell_running(keys::TAPPED, 0),
+        ["--overview"] => tell_running(keys::OVERVIEW, 0),
         ["--quit"] => {
             host::end();
-            tell_running(QUIT);
+            tell_running(QUIT, 0);
         }
         ["--again"] => run(true),
         _ => run(false),
@@ -197,6 +201,10 @@ pub fn media_key(command: usize) {
         // The key with the calculator on it.
         APPCOMMAND_LAUNCH_APP2 => _ = kit::sibling("kcalc.exe").map(|program| std::process::Command::new(program).spawn()),
         APPCOMMAND_LAUNCH_APP1 => spawn(&["--open", "Microsoft.Windows.Explorer", "open"]),
+        APPCOMMAND_LAUNCH_MEDIA_SELECT => _ = kit::sibling("kmusic.exe").map(|program| std::process::Command::new(program).spawn()),
+        APPCOMMAND_LAUNCH_MAIL => spawn(&["--run", "mailto:"]),
+        APPCOMMAND_BROWSER_HOME => _ = status::default_browser().map(|browser| spawn(&["--browser", &browser, "--new-window"])),
+        APPCOMMAND_BROWSER_SEARCH => tell_running(keys::TAPPED, 0),
         _ => {}
     }
 }
@@ -242,8 +250,8 @@ fn running() -> Option<HWND> {
 }
 
 /// Sends a message to the copy that is already running.
-fn tell_running(message: u32) {
+fn tell_running(message: u32, what: usize) {
     if let Some(window) = running() {
-        let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
+        let _ = unsafe { PostMessageW(Some(window), message, WPARAM(what), LPARAM(0)) };
     }
 }
