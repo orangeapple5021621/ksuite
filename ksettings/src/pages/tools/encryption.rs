@@ -65,6 +65,7 @@ pub fn read() -> Vec<Group> {
         let title = if groups.is_empty() { "Is a drive encrypted?" } else { "Something else may have changed since" };
         groups.push(Group::new("", vec![Row::button("\u{E72E}", title, "Look", || ask(&["encryption", "", "look", "", ""])).note("Without Explorer, Windows only tells that with administrator rights")]));
     }
+    groups.push(super::hidden::group());
     groups.push(Group::new("What the PC brings along for it", vec![chip(), safe_start()]));
     groups
 }

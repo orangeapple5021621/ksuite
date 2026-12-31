@@ -1,7 +1,7 @@
 //! The window: a sidebar with search, and the page as cards of rows.
 
-use crate::pages::{display, is_panel, panel, sidebar, Page, INDEX};
-use crate::rows::{Act, Change, Control, Group, Row, Shape};
+use crate::pages::{display, file, is_file, is_panel, panel, sidebar, Page, INDEX};
+use crate::rows::{Act, Change, Chart, Control, Group, Row, Shape};
 use crate::worker;
 use kit::canvas::Cut;
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Hit, Icon, Input, Rect, Scroll, Shelf, Spring, Stretch, Style, Text, Win};
@@ -19,6 +19,8 @@ pub const WIDTH: i32 = 900;
 pub const HEIGHT: i32 = 690;
 /// The size of the Control Panel.
 pub const PANEL: (i32, i32) = (1000, 720);
+/// The size of the window about files.
+pub const FILE: (i32, i32) = (560, 690);
 
 const SIDE: f32 = 208.0;
 const HEADER: f32 = 58.0;
@@ -36,10 +38,15 @@ const CHOICE: f32 = 32.0;
 const SLIDER: f32 = 190.0;
 const FIELD: f32 = 250.0;
 /// The least width of a tile, its height, and what lies between two; then the same for a card.
-const TILE: (f32, f32, f32) = (225.0, 70.0, 10.0);
-const CARD: (f32, f32, f32) = (330.0, 116.0, 12.0);
+const TILE: (f32, f32, f32) = (225.0, 62.0, 6.0);
+const CARD: (f32, f32, f32) = (330.0, 118.0, 8.0);
+/// How large their pictures are, and those in the sidebar.
+const PICTURES: (f32, f32, f32) = (32.0, 48.0, 20.0);
 /// How many lines of words a tile has room for.
 const TILE_LINES: usize = 3;
+/// The same for one with a picture, and how tall the picture is.
+const CHART: (f32, f32, f32) = (136.0, 188.0, 12.0);
+const PICTURE: f32 = 116.0;
 /// Where the words of a row begin.
 const LEFT: f32 = 50.0;
 const SURE: &str = "Sure?";
@@ -524,6 +531,9 @@ impl View {
             }
             VK_TAB => {
                 let entries = sidebar();
+                if entries.is_empty() {
+                    return;
+                }
                 let step = if kit::window::key_down(VK_SHIFT) { entries.len() - 1 } else { 1 };
                 self.go(entries[(self.seat() + step) % entries.len()].0);
             }
@@ -531,6 +541,7 @@ impl View {
             VK_UP => self.scroll.go(self.scroll.goal() - ROW),
             VK_NEXT => self.scroll.go(self.scroll.goal() + ROW * 8.0),
             VK_PRIOR => self.scroll.go(self.scroll.goal() - ROW * 8.0),
+            _ if is_file() => {}
             _ => {
                 let before = self.find.text().to_string();
                 self.find.key(key);
@@ -543,7 +554,7 @@ impl View {
 
     /// The groups, the rows and the full height of the page, before scrolling.
     fn layout(&self) -> (Vec<Rect>, Vec<(At, Rect)>, f32) {
-        let (x, w) = (SIDE + EDGE, room_in(self.size.0));
+        let (x, w) = (side() + EDGE, room_in(self.size.0));
         let (mut blocks, mut rows, mut y) = (Vec::new(), Vec::new(), HEADER + 2.0);
         for ((g, group), room) in self.groups.iter().enumerate().zip(&self.rooms) {
             y += room.lead.x.max(0.0);
@@ -570,9 +581,47 @@ fn title_of(group: &Group) -> f32 {
     if group.title.is_empty() { 0.0 } else { TITLE }
 }
 
+/// Every line has to be as thin as one point of the screen, so nothing here follows the size of text and apps.
+fn squares(c: &mut Canvas, chart: Chart, area: Rect) {
+    let area = c.grow(area);
+    let area = Rect::new(area.x.round(), area.y.round(), area.w.round(), area.h.round());
+    let grey = |value: u32| rgb(value * 0x010101);
+    let shown = |values: [u32; 4]| {
+        let side = (area.w / 4.0).min(area.h) * 0.62;
+        let step = area.w / 4.0;
+        values.into_iter().enumerate().map(move |(i, value)| (Rect::around(area.x + step * (i as f32 + 0.5), area.centre().1, side, side), grey(value)))
+    };
+    c.exactly(|c| match chart {
+        Chart::Middle => {
+            c.fill(area, 0.0, grey(0));
+            (0..area.h as u32).step_by(2).for_each(|y| c.fill(Rect::new(area.x, area.y + y as f32, area.w, 1.0), 0.0, grey(255)));
+            // Half the light of white, in the numbers of a picture.
+            let side = area.h * 0.5;
+            c.fill(Rect::around(area.centre().0, area.centre().1, side, side), 0.0, grey(188));
+        }
+        Chart::Dark => {
+            c.fill(area, 0.0, grey(0));
+            shown([6, 12, 20, 30]).for_each(|(place, ink)| c.fill(place, 0.0, ink));
+        }
+        Chart::Light => {
+            c.fill(area, 0.0, grey(255));
+            shown([252, 247, 240, 230]).for_each(|(place, ink)| c.fill(place, 0.0, ink));
+        }
+        Chart::Grey => {
+            c.fill(area, 0.0, grey(128));
+            shown([40, 90, 170, 220]).for_each(|(place, ink)| c.fill(place, 0.0, ink));
+        }
+    });
+}
+
+/// How wide the sidebar is, where there is one.
+fn side() -> f32 {
+    if is_file() { 0.0 } else { SIDE }
+}
+
 /// How wide the rows of a page are in a window.
 fn room_in(window: f32) -> f32 {
-    window - SIDE - EDGE * 2.0
+    window - side() - EDGE * 2.0
 }
 
 /// Where the rows of a group lie, counted from its corner.
@@ -588,6 +637,7 @@ fn cells(group: &Group, notes: &[Vec<String>], w: f32) -> Vec<Rect> {
         }
         Shape::Tiles => TILE,
         Shape::Cards => CARD,
+        Shape::Charts => CHART,
     };
     let across = (((w + gap) / (least + gap)) as usize).max(1);
     let wide = (w - gap * (across - 1) as f32) / across as f32;
@@ -608,10 +658,11 @@ fn notes_of(text: &mut Text, group: &Group, window: f32) -> Vec<Vec<String>> {
         return group.rows.iter().map(|row| lines_of(text, row, w)).collect();
     }
     let wide = cells(group, &[], w).first().map_or(w, |cell| cell.w);
-    group.rows.iter().map(|row| broken(text, &row.note, SMALL, beside_sign(wide), TILE_LINES - 1)).collect()
+    let room = if group.shape == Shape::Charts { wide - 28.0 } else { beside_sign(wide) };
+    group.rows.iter().map(|row| broken(text, &row.note, SMALL, room, TILE_LINES - 1)).collect()
 }
 
-/// The room for words next to the sign of a tile that is `wide`.
+/// The room for words next to the picture of a tile that is `wide`.
 fn beside_sign(wide: f32) -> f32 {
     (wide - 77.0).max(40.0)
 }
@@ -657,7 +708,7 @@ fn beside(text: &mut Text, control: &Control, w: f32) -> f32 {
         Control::Field { .. } => FIELD,
         Control::Meter(_, value) => 164.0 + wide(value, 1.0),
         Control::Button(label) | Control::Careful(label) => text.width(label, LABEL) + 28.0,
-        Control::Link | Control::Fold(_) | Control::Ways(_) => 12.0,
+        Control::Link | Control::Fold(_) | Control::Ways(_) | Control::Chart(_) => 12.0,
     }
 }
 
@@ -804,7 +855,7 @@ impl kit::View for View {
                 }
             }
             Event::Char(c) if self.menu.is_some() => self.jump(c),
-            Event::Char(c) if !c.is_control() => {
+            Event::Char(c) if !c.is_control() && !is_file() => {
                 self.find.char(c);
                 self.search();
             }
@@ -834,7 +885,7 @@ impl View {
             }
         }
         self.size = (w, h);
-        let area = Rect::new(SIDE, HEADER, w - SIDE, h - HEADER);
+        let area = Rect::new(side(), HEADER, w - side(), h - HEADER);
         if let Some((down, title)) = self.turning.take() {
             self.leaving = Some(Leaving { picture: c.cut(area), title, down, way: Spring::default(), patience: 0.3 });
         }
@@ -874,11 +925,13 @@ impl View {
         if self.groups.iter().all(|group| group.rows.is_empty()) && there > 0.0 {
             self.text.draw(c, words, PLAIN, (area.centre().0, area.y + 60.0), Align::Centre, theme::muted().fade(there));
         }
-        self.sidebar(c, h);
+        if !is_file() {
+            self.sidebar(c, h);
+        }
         self.header(c, w);
         moving |= self.choices(c, dt);
         self.trial(c, w, h);
-        moving
+        moving | self.icons.is_waiting()
     }
 
     /// Moves everything on by `dt`. Returns true while something is on its way.
@@ -950,8 +1003,12 @@ impl View {
             let top = rows.first().map_or(0.0, |(_, r)| r.y);
             for (at, r) in rows {
                 let r = Rect { y: card.y + r.y - top, ..r };
-                if r.bottom() > HEADER && r.y < self.size.1 {
-                    self.draw_tile(c, at, r);
+                if r.bottom() <= HEADER || r.y >= self.size.1 {
+                    continue;
+                }
+                match self.groups[g].rows[at.1].control {
+                    Control::Chart(chart) => self.draw_chart(c, at, chart, r),
+                    _ => self.draw_tile(c, at, r),
                 }
             }
         } else if card.h > 1.0 {
@@ -974,7 +1031,7 @@ impl View {
 
     fn header(&mut self, c: &mut Canvas, w: f32) {
         let y = HEADER / 2.0 + 1.0;
-        let (place, style) = ((SIDE + EDGE + 3.0, y), Style::ui(19.0, 600));
+        let (place, style) = ((side() + EDGE + 3.0, y), Style::ui(19.0, 600));
         let gone = self.leaving.as_ref().map_or(1.0, |old| old.way.x.clamp(0.0, 1.0));
         if let Some(old) = &self.leaving {
             self.text.draw(c, &old.title, style, place, Align::Left, theme::ink().fade(1.0 - gone));
@@ -1017,11 +1074,13 @@ impl View {
         let item = item_height(h);
         let (from, to) = (self.marker.low.x * item, self.marker.high.x * item);
         let marker = Rect::new(12.0, ITEMS_TOP + from + 1.0, SIDE - 24.0, (to - from - 2.0).max(1.0));
+        // The pictures have the highlight colour themselves.
+        let has_art = is_panel();
         if !seeking {
-            c.fill(marker, 10.0, theme::accent());
+            c.fill(marker, 10.0, if has_art { theme::shade(34) } else { theme::accent() });
         }
         let seat = self.seat();
-        for (i, (_, title, glyph)) in sidebar().iter().enumerate() {
+        for (i, (page, title, glyph)) in sidebar().iter().enumerate() {
             let area = Rect::new(12.0, ITEMS_TOP + i as f32 * item + 1.0, SIDE - 24.0, item - 2.0);
             let y = area.centre().1;
             let is_chosen = !seeking && i == seat;
@@ -1029,15 +1088,18 @@ impl View {
                 c.fill(area.inset(self.pressed(Hot::Page(i)) * 1.5), 10.0, theme::hover().fade(self.glow(Hot::Page(i))));
             }
             // The words change colour as the marker passes over them.
-            let covered = !seeking && marker.y < y && marker.bottom() > y;
+            let covered = !has_art && !seeking && marker.y < y && marker.bottom() > y;
             let ink = if covered { theme::WHITE } else { theme::ink() };
             let hop = if is_chosen { self.hop.x } else { 0.0 };
-            if hop.abs() > 0.004 {
+            if has_art {
+                let side = PICTURES.2 * (1.0 + hop);
+                self.draw_art(c, Some(kit::art::name(panel::art(*page), PICTURES.2)), glyph, Rect::around(area.x + 21.0, y, side, side));
+            } else if hop.abs() > 0.004 {
                 self.text.draw_zoomed(c, glyph, Style::icon(15.0), (area.x + 19.0, y), 1.0 + hop, Align::Centre, ink);
             } else {
                 self.text.draw(c, glyph, Style::icon(15.0), (area.x + 19.0, y), Align::Centre, ink);
             }
-            self.text.draw(c, title, PLAIN, (area.x + 38.0, y - 0.5), Align::Left, ink);
+            self.text.draw(c, title, PLAIN, (area.x + if has_art { 41.0 } else { 38.0 }, y - 0.5), Align::Left, ink);
             self.hot.push((area, Hot::Page(i)));
         }
     }
@@ -1047,23 +1109,13 @@ impl View {
         const RADIUS: f32 = 14.0;
         let row = self.groups[at.0].rows[at.1].clone();
         let (glow, frame) = (self.glow(Hot::Row(at)), r.inset(self.pressed(Hot::Row(at)) * 1.5));
-        c.fill(frame, RADIUS, theme::card());
         c.fill(frame, RADIUS, theme::hover().fade(glow));
-        c.stroke(frame, RADIUS, 1.0, theme::line());
         if row.act.is_some() {
             self.hot.push((r, Hot::Row(at)));
         }
-        let (side, middle) = if matches!(row.control, Control::Ways(_)) { (44.0, r.y + 37.0) } else { (38.0, r.centre().1) };
-        let spot = Rect::around(r.x + 14.0 + side / 2.0, middle, side, side);
-        match row.icon.as_ref().map_or(Icon::Missing, |path| self.icons.get(path)) {
-            Icon::Ready(icon) => c.sprite(icon, spot.inset(2.0), 1.0),
-            Icon::Coming => {}
-            Icon::Missing => {
-                c.fill(spot, side * 0.27, rgb(row.colour));
-                c.stroke(spot, side * 0.27, 1.0, rgba(0xFFFFFF, 34));
-                self.text.draw(c, row.glyph, Style::icon(side * 0.47), spot.centre(), Align::Centre, theme::WHITE);
-            }
-        }
+        let (side, top) = if matches!(row.control, Control::Ways(_)) { (PICTURES.1, r.y + 14.0) } else { (PICTURES.0, r.centre().1 - PICTURES.0 / 2.0) };
+        let spot = Rect::new(r.x + 14.0, top, side, side);
+        self.draw_art(c, row.art.map(|art| kit::art::name(art, side)).or(row.icon), row.glyph, spot);
         let (left, room) = (spot.right() + 13.0, beside_sign(r.w));
         if let Control::Ways(ways) = &row.control {
             self.text.draw_fit(c, &row.title, Style::ui(15.0, 600), (left, r.y + 24.0), room, theme::ink());
@@ -1078,12 +1130,39 @@ impl View {
             return;
         }
         let title = broken(&mut self.text, &row.title, PLAIN, room, TILE_LINES - 1);
-        let notes: Vec<String> = self.rooms[at.0].notes[at.1].iter().filter(|line| !line.is_empty()).take(TILE_LINES - title.len()).cloned().collect();
+        let mut notes: Vec<String> = self.rooms[at.0].notes[at.1].iter().filter(|line| !line.is_empty()).cloned().collect();
+        let most = TILE_LINES - title.len();
+        if notes.len() > most {
+            let rest = notes.split_off(most - 1).join(" ");
+            notes.push(self.text.fit(&rest, SMALL, room));
+        }
         let mut y = r.centre().1 - (title.len() + notes.len() - 1) as f32 * LINE / 2.0 - 0.5;
         let lines = title.iter().map(|line| (line, PLAIN, theme::ink())).chain(notes.iter().map(|line| (line, SMALL, theme::muted())));
         for (line, style, ink) in lines {
             self.text.draw_fit(c, line, style, (left, y), room, ink);
             y += LINE;
+        }
+    }
+
+    /// Draws a picture, or its sign where this Windows does not have it.
+    fn draw_art(&mut self, c: &mut Canvas, name: Option<String>, glyph: &str, spot: Rect) {
+        match name.map_or(Icon::Missing, |name| self.icons.get(&name)) {
+            Icon::Ready(picture) => c.sprite(picture, c.settled(spot), 1.0),
+            Icon::Coming => {}
+            Icon::Missing => _ = self.text.draw(c, glyph, Style::icon(spot.w * 0.75), spot.centre(), Align::Centre, theme::accent()),
+        }
+    }
+
+    fn draw_chart(&mut self, c: &mut Canvas, at: At, chart: Chart, r: Rect) {
+        const RADIUS: f32 = 14.0;
+        c.fill(r, RADIUS, theme::card());
+        c.stroke(r, RADIUS, 1.0, theme::line());
+        squares(c, chart, Rect { h: PICTURE, ..r }.inset(8.0));
+        let (left, mut y) = (r.x + 14.0, r.y + PICTURE + 12.0);
+        self.text.draw_fit(c, &self.groups[at.0].rows[at.1].title, PLAIN, (left, y), r.w - 28.0, theme::ink());
+        for line in &self.rooms[at.0].notes[at.1] {
+            y += LINE;
+            self.text.draw_fit(c, line, SMALL, (left, y), r.w - 28.0, theme::muted());
         }
     }
 
@@ -1242,7 +1321,7 @@ impl View {
                 }
                 pill.x
             }
-            Control::Link | Control::Fold(_) | Control::Ways(_) => {
+            Control::Link | Control::Fold(_) | Control::Ways(_) | Control::Chart(_) => {
                 let glyph = if matches!(control, Control::Fold(true)) { "\u{E70D}" } else { "\u{E76C}" };
                 self.text.draw(c, glyph, Style::icon(10.0), (right - 4.0, y), Align::Centre, theme::faint());
                 right - 12.0
@@ -1355,7 +1434,8 @@ pub fn shot(what: &str, path: &str) {
     worker::prepare();
     kit::settings::Settings::load();
     let mut parts = what.split(',');
-    let page = parts.next().and_then(Page::named).unwrap_or(Page::Display);
+    let what = parts.next().unwrap_or_default();
+    let page = if is_file() { file::choose(&[what]); Page::File } else { Page::named(what).unwrap_or(Page::Display) };
     let mut view = View::new(page);
     view.show(page.read());
     for (name, value) in parts.filter_map(|part| part.split_once('=')) {
@@ -1369,7 +1449,11 @@ pub fn shot(what: &str, path: &str) {
             _ => view.scroll.go(number as f32),
         }
     }
-    let (w, h) = if is_panel() { PANEL } else { (WIDTH, HEIGHT) };
+    let (w, h) = match () {
+        _ if is_file() => FILE,
+        _ if is_panel() => PANEL,
+        _ => (WIDTH, HEIGHT),
+    };
     let mut canvas = Canvas::new(w, h);
     while view.draw(&mut canvas, 1.0 / 60.0) {}
     let _ = canvas.save(path);

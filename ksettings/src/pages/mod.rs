@@ -6,6 +6,7 @@ pub mod account;
 mod apps;
 mod devices;
 pub mod display;
+pub mod file;
 mod gaming;
 mod hello;
 mod hotspot;
@@ -29,7 +30,7 @@ mod wallpaper;
 
 use crate::rows::Group;
 use crate::Program;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
@@ -52,6 +53,8 @@ pub enum Page {
     Updates,
     Tools,
     About,
+    /// What there is to say about files, in a window of their own.
+    File,
     Drivers,
     Disks,
     Adapters,
@@ -92,6 +95,10 @@ pub enum Page {
     Parts,
     Sources,
     Distant,
+    Firewall,
+    Calibrate,
+    Mobile,
+    Drawn,
     Speech,
     Touch,
     Speed,
@@ -110,20 +117,29 @@ pub enum Page {
     PanelAll,
 }
 
-/// Whether the pages stand in the Control Panel instead of in Settings.
-static IS_PANEL: AtomicBool = AtomicBool::new(false);
+/// The program that the pages stand in.
+static PROGRAM: AtomicU8 = AtomicU8::new(Program::Settings as u8);
 
 pub fn belong_to(program: Program) {
-    IS_PANEL.store(program == Program::Panel, Relaxed);
+    PROGRAM.store(program as u8, Relaxed);
 }
 
 pub fn is_panel() -> bool {
-    IS_PANEL.load(Relaxed)
+    PROGRAM.load(Relaxed) == Program::Panel as u8
+}
+
+/// Whether the window is about files and has nothing beside its page.
+pub fn is_file() -> bool {
+    PROGRAM.load(Relaxed) == Program::File as u8
 }
 
 /// What the sidebar has: the page, its name and its sign.
 pub fn sidebar() -> &'static [(Page, &'static str, &'static str)] {
-    if is_panel() { &panel::PAGES } else { &PAGES }
+    match () {
+        _ if is_file() => &[],
+        _ if is_panel() => &panel::PAGES,
+        _ => &PAGES,
+    }
 }
 
 pub const PAGES: [(Page, &str, &str); 19] = [
@@ -149,13 +165,15 @@ pub const PAGES: [(Page, &str, &str); 19] = [
 ];
 
 /// The pages behind "Tools": what they are called and for, and with which others they stand.
-pub const TOOLS: [(Page, &str, &str, &str, &str); 44] = [
+pub const TOOLS: [(Page, &str, &str, &str, &str); 48] = [
     (Page::Drivers, "Devices and drivers", "\u{E950}", "Every part of this PC, and what makes it work", "The PC"),
     (Page::Disks, "Disks", "\u{EDA2}", "Drives, their letters and sizes, checking and formatting", "The PC"),
     (Page::Pools, "Storage pools", "\u{EDA2}", "Several drives as one, or everything kept twice", "The PC"),
     (Page::Distant, "Drives in the network", "\u{E839}", "Drives of another machine that count as drives of this PC", "The PC"),
     (Page::Adapters, "Network adapters and VPN", "\u{E839}", "Cables, Wi-Fi, fixed addresses and VPN connections", "The PC"),
     (Page::Speed, "Network speed", "\u{E774}", "Measure the way to a game, and what slows it down", "The PC"),
+    (Page::Mobile, "On the go", "\u{E7F8}", "Brightness, sound and battery close at hand, and a quiet PC for a talk", "The PC"),
+    (Page::Calibrate, "Colours of the screen", "\u{E790}", "Set them right by eye", "The PC"),
     (Page::Delay, "Input delay", "\u{E962}", "What lies between your hand and the picture", "The PC"),
     (Page::Sounds, "Sound devices", "\u{E7F5}", "Quality, effects and names of speakers and microphones", "The PC"),
     (Page::Controllers, "Game controllers", "\u{E7FC}", "What sticks and buttons say, and whether they shake", "The PC"),
@@ -171,6 +189,7 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 44] = [
     (Page::Care, "Security and maintenance", "\u{EA18}", "Whether everything is all right with this PC", "Safety"),
     (Page::Internet, "Internet options", "\u{E909}", "Encryption, zones and saved files of older programs", "Safety"),
     (Page::Protection, "Virus protection", "\u{EA18}", "What Windows watches, has found, and where to look again", "Safety"),
+    (Page::Firewall, "Firewall", "\u{EA18}", "What may come in from the network, and what may go out", "Safety"),
     (Page::Backups, "Backups", "\u{E777}", "Copies of your files on another drive, again and again", "Safety"),
     (Page::Encryption, "Encryption", "\u{E72E}", "Whether a stolen drive can be read", "Safety"),
     (Page::Rules, "Rules", "\u{E72E}", "For passwords and signing in, and what somebody set for the whole PC", "Safety"),
@@ -189,6 +208,7 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 44] = [
     (Page::Tasks, "Scheduled tasks", "\u{E823}", "What starts by itself, and when", "Windows"),
     (Page::Features, "Windows features", "\u{E9F5}", "Parts of Windows to switch on and off", "Windows"),
     (Page::Folders, "Files and folders", "\u{E8B7}", "Hidden files, endings of names, and what is remembered", "Windows"),
+    (Page::Drawn, "Characters of your own", "\u{E70F}", "Draw a letter or a sign that every program can show", "Windows"),
     (Page::Indexing, "Search index", "\u{E721}", "What Windows reads beforehand to find it faster", "Windows"),
     (Page::Registry, "Registry", "\u{E8F1}", "Every setting of Windows and its programs as it is kept", "Windows"),
     (Page::Variables, "Variables", "\u{E943}", "Names and folders that every program can read", "Windows"),
@@ -252,6 +272,8 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Videos", "default apps player open with", Page::Apps),
     ("Temporary files", "free up space clean storage", Page::Storage),
     ("Recycle Bin", "free up space empty trash", Page::Storage),
+    ("Deleted files go to the bin first", "recycle nuke on delete at once", Page::Storage),
+    ("Room for the bin", "recycle size capacity maximum", Page::Storage),
     ("Leftovers of Windows updates", "free up space clean storage component", Page::Storage),
     ("Clean up when space runs low", "storage sense automatic", Page::Storage),
     ("Game Mode", "fps performance", Page::Gaming),
@@ -340,6 +362,16 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("A stick for the day when nothing starts", "recovery drive usb repair stick recoverydrive rescue boot", Page::Repairs),
     ("Programs cannot read what is in this PC", "wmi winmgmt repository wmimgmt", Page::Repairs),
     ("Letters on a flat screen", "cleartype cttune font smoothing blurry text", Page::Effects),
+    ("Keep the PC awake for a talk", "presentation settings mode caffeine awake sleep mobility center mblctr", Page::Mobile),
+    ("Middle tones", "calibrate display colour color calibration gamma dccw", Page::Calibrate),
+    ("Keep a program away from the network", "firewall block program app internet outbound rule wf.msc", Page::Firewall),
+    ("Let others reach a program", "firewall allow app through host server inbound", Page::Firewall),
+    ("Open a port", "firewall port forward server minecraft tcp udp inbound", Page::Firewall),
+    ("Rules", "firewall advanced security inbound outbound rules wf.msc", Page::Firewall),
+    ("Encrypt a folder", "efs encrypting file system cipher secret hide files", Page::Encryption),
+    ("Keep a copy of the key", "efs rekeywiz certificate encrypted files backup", Page::Encryption),
+    ("Draw one", "private character editor eudcedit own letter symbol font signature", Page::Drawn),
+    ("Make one from a picture", "private character editor eudcedit logo signature font", Page::Drawn),
     ("Scheduled tasks", "task scheduler taskschd", Page::Tasks),
     ("Disks", "disk management diskmgmt format partition letter size volume drive usb stick", Page::Disks),
     ("Network adapters and VPN", "ncpa.cpl network connections adapter ethernet fixed ip address", Page::Adapters),
@@ -448,7 +480,10 @@ impl Page {
             Self::Controllers => Some(50),
             Self::Encryption | Self::Indexing => Some(1500),
             Self::Pools => Some(3000),
+            // Paint may have saved a drawing meanwhile.
+            Self::Drawn => Some(2000),
             Self::Speed | Self::Delay => tools::is_measuring().then_some(400),
+            Self::File => file::is_busy().then_some(400),
             _ => None,
         }
     }
@@ -457,13 +492,14 @@ impl Page {
     pub fn looks(self) -> (&'static str, &'static str) {
         let own = PAGES.iter().map(|(page, name, glyph)| (*page, *name, *glyph));
         let tools = TOOLS.iter().map(|(page, name, glyph, ..)| (*page, *name, *glyph));
-        own.chain(tools).chain(panel::PAGES).find(|(page, ..)| *page == self).map_or(("", ""), |(_, name, glyph)| (name, glyph))
+        own.chain(tools).chain(panel::PAGES).chain([(Self::File, "Properties", "\u{E946}")]).find(|(page, ..)| *page == self).map_or(("", ""), |(_, name, glyph)| (name, glyph))
     }
 
     /// Asks Windows how everything on the page is set. Can take a while.
     pub fn read(self) -> Vec<Group> {
         let mut groups = match self {
             Page::Display => display::read(),
+            Page::File => file::read(),
             Page::Sound => sound::read(),
             Page::Notifications => notifications::read(),
             Page::Network => network::read(),
@@ -531,6 +567,7 @@ mod tests {
                         Control::Field { text, hint, .. } => format!("({text}) {hint}"),
                         Control::Ways(ways) => ways.join(", "),
                         Control::Link | Control::Fold(_) => ">".into(),
+                        Control::Chart(chart) => format!("{chart:?}"),
                     };
                     println!("    {} | {} | {control}", row.title, row.note);
                 }

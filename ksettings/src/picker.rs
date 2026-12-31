@@ -13,6 +13,7 @@ pub const SOUNDS: (PCWSTR, PCWSTR) = (w!("Sounds"), w!("*.wav"));
 pub const PROFILES: (PCWSTR, PCWSTR) = (w!("Colour profiles"), w!("*.icc;*.icm"));
 pub const REGISTRY: (PCWSTR, PCWSTR) = (w!("Files for the registry"), w!("*.reg"));
 pub const FONTS: (PCWSTR, PCWSTR) = (w!("Fonts"), w!("*.ttf;*.otf;*.ttc"));
+pub const ICONS: (PCWSTR, PCWSTR) = (w!("Icons and programs"), w!("*.ico;*.exe;*.dll"));
 
 /// The window of the dialog needs a thread of its own kind, so it gets one.
 pub fn ask((name, pattern): (PCWSTR, PCWSTR)) -> Option<String> {

@@ -66,8 +66,9 @@ impl View for Holder {
 }
 
 /// Pages of Settings in the menu, by their number in it.
-const PAGES: [(&str, &str, &str); 8] = [
+const PAGES: [(&str, &str, &str); 9] = [
     ("Installed apps", "\u{E71D}", "apps"),
+    ("On the go", "\u{E7F8}", "mobile"),
     ("Power", "\u{E945}", "power"),
     ("Events", "\u{E7BA}", "events"),
     ("This PC", "\u{E977}", "about"),

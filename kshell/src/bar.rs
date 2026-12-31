@@ -549,6 +549,7 @@ impl View for Bar {
                     crate::taskbar::keep_its_space_free();
                 }
                 hub.refresh();
+                crate::talk::keep_awake();
                 // About every half minute; ticks are further apart during a game.
                 if self.ticks % if self.in_game { 2 } else { 15 } == 1 {
                     // Windows was told to leave notifications to us, or got them back.

@@ -5,6 +5,7 @@ mod others;
 use super::Page;
 use crate::rows::{Group, Row};
 use crate::worker;
+use kit::art::Art;
 use kit::panel::{items, Item, Kind, To, KINDS};
 
 /// The sidebar.
@@ -25,18 +26,29 @@ pub const PAGES: [(Page, &str, &str); 12] = [
 
 /// How many items a category shows on the front page.
 const SHOWN: usize = 3;
-const OTHERS: u32 = 0x6E6E78;
+
+/// The picture of a page in the sidebar.
+pub fn art(page: Page) -> Art {
+    const WHOLE: Art = ("imageres.dll", 27);
+    const OTHERS: Art = ("imageres.dll", 15);
+    const ALL: Art = ("imageres.dll", 5308);
+    match page {
+        Page::PanelOthers => OTHERS,
+        Page::PanelAll => ALL,
+        page => kind(page).map_or(WHOLE, |kind| kind.art),
+    }
+}
 
 fn kind(page: Page) -> Option<&'static Kind> {
     KINDS.iter().find(|kind| page.is(kind.page))
 }
 
-fn tile(item: &'static Item, colour: u32) -> Row {
+fn tile(item: &'static Item) -> Row {
     let row = match item.to {
         To::Page(page, row) => Row::lead(item.glyph, item.name, known(page), row),
         To::Program(file, told) => Row::program(item.glyph, item.name, kit::sibling(file).unwrap_or(file.into()), told),
     };
-    row.note(item.about).colour(colour)
+    row.note(item.about).art(item.art)
 }
 
 fn known(page: &str) -> Page {
@@ -49,7 +61,7 @@ fn is_here(item: &Item) -> bool {
 }
 
 fn tiles(kind: &'static Kind) -> impl Iterator<Item = Row> {
-    kind.items.iter().filter(|item| is_here(item)).map(|item| tile(item, kind.colour))
+    kind.items.iter().filter(|item| is_here(item)).map(tile)
 }
 
 /// The front page: each category with what people look for most.
@@ -60,7 +72,7 @@ fn front() -> Vec<Group> {
             let To::Page(page, row) = item.to else { unreachable!("the first items are pages") };
             (item.name, known(page), row)
         });
-        Some(Row::card(glyph, *name, *page, links.collect()).colour(kind.colour))
+        Some(Row::card(glyph, *name, *page, links.collect()).art(kind.art))
     };
     vec![Group::cards(PAGES.iter().filter_map(card).collect())]
 }
@@ -68,9 +80,9 @@ fn front() -> Vec<Group> {
 pub fn read(page: Page) -> Vec<Group> {
     match page {
         Page::Panel => front(),
-        Page::PanelOthers => vec![Group::tiles("", others::read(OTHERS))],
+        Page::PanelOthers => vec![Group::tiles("", others::read())],
         Page::PanelAll => {
-            let mut all: Vec<Row> = KINDS.iter().flat_map(tiles).chain(others::read(OTHERS)).collect();
+            let mut all: Vec<Row> = KINDS.iter().flat_map(tiles).chain(others::read()).collect();
             all.sort_by_key(|row| row.title.to_lowercase());
             vec![Group::tiles("", all)]
         }
@@ -86,9 +98,7 @@ pub fn above(page: Page) -> Option<Page> {
 
 /// The items where every word of the search begins one of theirs.
 pub fn found(fits: impl Fn(&str) -> bool) -> Vec<Row> {
-    KINDS.iter().flat_map(|kind| kind.items.iter().map(move |item| (kind, item)))
-        .filter(|(_, item)| is_here(item) && fits(&format!("{} {} {}", item.name, item.about, item.words)))
-        .map(|(kind, item)| tile(item, kind.colour)).collect()
+    items().filter(|item| is_here(item) && fits(&format!("{} {} {}", item.name, item.about, item.words))).map(tile).collect()
 }
 
 /// An item by its name: its place among all of them, its page and the row on it.

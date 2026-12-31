@@ -1,10 +1,13 @@
 //! Icons of programs, read on a thread of their own so a window never waits for the disk.
 
 use crate::canvas::Sprite;
-use crate::{icon, scale};
+use crate::{art, icon, scale};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+/// Before the path of any file or folder: it then gets the picture that Windows shows for it, whatever it is.
+pub const FILE: &str = "file:";
 
 /// A program's path, and its icon if it has one.
 type Found = (String, Option<Sprite>);
@@ -46,8 +49,8 @@ impl Shelf {
         }
     }
 
-    /// Takes in what has arrived. Returns true while icons are still on their way, so that
-    /// a window keeps drawing until it has them all.
+    /// Takes in what has arrived. Returns true while more is on its way, so that a window keeps drawing until it
+    /// has them all.
     pub fn collect(&mut self) -> bool {
         if let Some((_, ready)) = &self.loader {
             for (path, icon) in ready.try_iter() {
@@ -55,6 +58,11 @@ impl Shelf {
                 self.coming -= 1;
             }
         }
+        self.is_waiting()
+    }
+
+    /// Whether icons are on their way, also those that were only asked for while drawing.
+    pub fn is_waiting(&self) -> bool {
         self.coming > 0
     }
 }
@@ -71,6 +79,12 @@ fn start(size: i32) -> (Sender<String>, Receiver<Found>) {
         for path in paths {
             // Apps from the Store have no program file with an icon in it, and a picture shows itself.
             let icon = match &*path {
+                file if file.starts_with(FILE) => {
+                    let file = &file[FILE.len()..];
+                    let small = is_picture(file).then(|| icon::thumbnail(file, size)).flatten();
+                    small.or_else(|| icon::load(file, size))
+                }
+                own if own.starts_with(art::MARK) => art::load(own),
                 app if app.starts_with("shell:") => icon::load(app, size),
                 picture if is_picture(picture) => icon::thumbnail(picture, size),
                 program => icon::of_program(program, size),
@@ -92,7 +106,7 @@ mod tests {
     fn icons_arrive_and_missing_ones_do_not_keep_a_window_awake() {
         let mut shelf = Shelf::new(32);
         assert!(!shelf.collect(), "nothing was asked for");
-        let paths = ["C:\\Windows\\explorer.exe", "C:\\nothing\\here.exe", ""];
+        let paths = ["C:\\Windows\\explorer.exe", "C:\\nothing\\here.exe", "", "file:C:\\Windows", "file:C:\\nothing here"];
         assert!(paths.iter().all(|path| matches!(shelf.get(path), Icon::Coming)));
         let start = Instant::now();
         while shelf.collect() {
@@ -101,5 +115,6 @@ mod tests {
         }
         assert!(matches!(shelf.get(paths[0]), Icon::Ready(icon) if icon.size == 32));
         assert!(matches!(shelf.get(paths[1]), Icon::Missing) && matches!(shelf.get(paths[2]), Icon::Missing));
+        assert!(matches!(shelf.get(paths[3]), Icon::Ready(_)) && matches!(shelf.get(paths[4]), Icon::Missing));
     }
 }

@@ -1589,7 +1589,7 @@ impl Files {
         let note = match (&self.problem, chosen.len()) {
             (Some(problem), _) if !self.entries.is_empty() => problem.clone(),
             (_, 0) => count(self.entries.len()),
-            (_, n) if bytes > 0 => format!("{n} of {} chosen, {}", count(self.entries.len()), folder::size(bytes)),
+            (_, n) if bytes > 0 => format!("{n} of {} chosen, {}", count(self.entries.len()), kit::amount(bytes)),
             (_, n) => format!("{n} of {} chosen", count(self.entries.len())),
         };
         let y = h - FOOTER / 2.0 - 1.0;
@@ -1677,7 +1677,12 @@ impl Files {
                     [one] => one.name.clone(),
                     _ => format!("{} files", chosen.len()),
                 };
-                self.text.draw_fit(c, &line, PLAIN, (area.x + 6.0, y - 0.5), inner.w + 8.0, theme::ink());
+                let question = self.ask.as_ref().and_then(Ask::question).map(str::to_string);
+                let below = if question.is_some() { 9.0 } else { -0.5 };
+                if let Some(question) = question {
+                    self.text.draw_fit(c, &question, SMALL, (area.x + 6.0, y - 10.0), inner.w + 8.0, theme::muted());
+                }
+                self.text.draw_fit(c, &line, PLAIN, (area.x + 6.0, y + below), inner.w + 8.0, theme::ink());
             }
         }
     }
@@ -1880,7 +1885,7 @@ impl Files {
                 }
                 let muted = theme::muted().fade(opacity);
                 self.text.draw(c, &folder::date(entry.modified), SMALL, (date_x, y - 0.5), Align::Left, muted);
-                let size = if entry.folder { "\u{2013}".into() } else { folder::size(entry.size) };
+                let size = if entry.folder { "\u{2013}".into() } else { kit::amount(entry.size) };
                 self.text.draw(c, &size, SMALL, (size_x, y - 0.5), Align::Right, muted);
             }
             draw_band(c, band);

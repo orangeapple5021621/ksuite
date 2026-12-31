@@ -92,6 +92,16 @@ pub fn thumbnails() -> Vec<(String, Sprite)> {
     found
 }
 
+/// What the desktop shows, as `apply` takes it.
+pub fn now() -> Option<String> {
+    if let Ok(name) = std::fs::read_to_string(kept().join("now.txt")) {
+        return Some(kept().join(name.trim()).join("preview").to_string_lossy().into_owned());
+    }
+    let mut path = [0u16; 260];
+    unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, Some(path.as_mut_ptr().cast()), Default::default()) }.ok()?;
+    Some(String::from_utf16_lossy(&path).trim_end_matches('\0').to_string())
+}
+
 /// `--wallpaper PATH|random`
 pub fn apply(choice: &str) {
     let mut path = choice.to_string();

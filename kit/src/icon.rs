@@ -35,12 +35,22 @@ pub fn thumbnail(path: &str, size: i32) -> Option<Sprite> {
 
 /// The icon stored inside a program file, read without the shell to stay light.
 pub fn of_program(path: &str, size: i32) -> Option<Sprite> {
+    extracted(path, 0, size)
+}
+
+/// The icon with this number in a file of Windows.
+pub fn in_file(path: &str, number: u16, size: i32) -> Option<Sprite> {
+    extracted(path, -(number as i32), size)
+}
+
+/// `which` counts from the first one, or is a number of its own if it is negative.
+fn extracted(path: &str, which: i32, size: i32) -> Option<Sprite> {
     let mut name = [0u16; 260];
     let text: Vec<u16> = path.encode_utf16().collect();
     name.get_mut(..text.len()).filter(|n| !n.is_empty() && n.len() < 260)?.copy_from_slice(&text);
     let mut icons = [HICON::default()];
     unsafe {
-        PrivateExtractIconsW(&name, 0, size, size, Some(&mut icons), None, 0);
+        PrivateExtractIconsW(&name, which, size, size, Some(&mut icons), None, 0);
         let sprite = drawn(icons[0]);
         let _ = DestroyIcon(icons[0]);
         sprite

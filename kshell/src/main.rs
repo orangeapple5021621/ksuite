@@ -31,6 +31,7 @@ mod start;
 mod status;
 mod switch;
 mod system;
+mod talk;
 mod taskbar;
 mod thrift;
 mod tile;
@@ -92,6 +93,7 @@ fn main() {
         ["--claim", when] => claims::make(when == "on"),
         ["--lock-picture"] => std::process::exit(lock::dress().is_err() as i32),
         ["--wallpaper", choice] => wallpaper::apply(choice),
+        ["--talk", what] => with_shell(|| talk::set(what == "on")),
         ["--shot-bar", cursor, path] => bar::shot(cursor, path).unwrap(),
         ["--shot-flyout", kind, path] => with_shell(|| flyout::shot(kind.parse().unwrap_or(0), bar::sample(), path).unwrap()),
         ["--shot", scene, over, path] => start::shot(scene, over == "window", path).unwrap(),

@@ -20,17 +20,21 @@ const PAGES: &[(&str, &[&str])] = &[
     ("care", &["wscui.cpl"]),
     ("certificates", &["certmgr.msc", "certlm.msc"]),
     ("checks", &["sigverif.exe"]),
+    ("calibrate", &["dccw.exe"]),
     ("backups", &["filehistory.exe", "sdclt.exe"]),
     ("controllers", &["joy.cpl"]),
     ("devices", &["bthprops.cpl", "irprops.cpl", "printmanagement.msc", "devicepairingwizard.exe"]),
     ("disks", &["diskmgmt.msc", "dfrgui.exe"]),
     ("display", &["desk.cpl", "colorcpl.exe", "dpiscaling.exe"]),
     ("distant", &["iscsicpl.exe", "iscsicpl.cpl"]),
+    ("drawn", &["eudcedit.exe"]),
     ("drivers", &["devmgmt.msc", "hdwwiz.cpl", "hdwwiz.exe"]),
     ("effects", &["systempropertiesperformance.exe", "cttune.exe"]),
-    ("encryption", &["tpm.msc", "bitlockerwizard.exe", "bitlockerwizardelev.exe"]),
+    ("encryption", &["tpm.msc", "bitlockerwizard.exe", "bitlockerwizardelev.exe", "rekeywiz.exe"]),
     ("events", &["eventvwr.exe", "eventvwr.msc"]),
     ("features", &["optionalfeatures.exe"]),
+    ("firewall", &["wf.msc", "firewall.cpl"]),
+    ("mobile", &["mblctr.exe", "presentationsettings.exe"]),
     ("mouse", &["main.cpl"]),
     ("internet", &["inetcpl.cpl"]),
     ("parts", &["dcomcnfg.exe", "comexp.msc"]),
@@ -38,7 +42,6 @@ const PAGES: &[(&str, &[&str])] = &[
     ("phone", &["telephon.cpl"]),
     ("power", &["powercfg.cpl"]),
     ("registry", &["regedt32.exe"]),
-    ("protection", &["firewall.cpl"]),
     ("repairs", &["msdt.exe", "mdsched.exe", "recoverydrive.exe", "recdisc.exe", "wmimgmt.msc"]),
     ("policies", &["gpedit.msc", "rsop.msc"]),
     ("rules", &["secpol.msc"]),
@@ -80,10 +83,12 @@ const PANELS: &[(&str, &[&str])] = &[
     ("display", &["display", "colormanagement"]),
     ("drivers", &["devicemanager"]),
     ("encryption", &["bitlockerdriveencryption"]),
+    ("firewall", &["windowsfirewall"]),
     ("folders", &["folderoptions", "folders"]),
     ("indexing", &["indexingoptions"]),
     ("internet", &["internetoptions"]),
     ("look", &["personalization", "desktop", "color", "fonts", "taskbar", "taskbarandstartmenu"]),
+    ("mobile", &["mobilitycenter", "windowsmobilitycenter"]),
     ("mouse", &["mouse", "keyboard"]),
     ("network", &["networkandsharingcenter"]),
     ("notifications", &["notificationareaicons"]),
@@ -93,7 +98,7 @@ const PANELS: &[(&str, &[&str])] = &[
     ("plugged", &["autoplay"]),
     ("pools", &["storagespaces"]),
     ("power", &["poweroptions"]),
-    ("protection", &["windowsfirewall", "windowsdefender"]),
+    ("protection", &["windowsdefender"]),
     ("remote", &["remoteappanddesktopconnections"]),
     ("repairs", &["troubleshooting"]),
     ("secrets", &["credentialmanager"]),
@@ -119,6 +124,7 @@ pub fn lead(program: &str, words: &[String]) -> Way {
         "notepad.exe" => Way::Program("knote.exe", words.into()),
         "calc.exe" => Way::Program("kcalc.exe", Vec::new()),
         "charmap.exe" => Way::Program("kshell.exe", vec!["--insert".into(), "symbols".into()]),
+        "presentationsettings.exe" if ["/start", "/stop"].contains(&first.as_str()) => Way::Program("kshell.exe", vec!["--talk".into(), if first == "/start" { "on" } else { "off" }.into()]),
         name if TALKATIVE.contains(&name) && first.starts_with(['/', '-']) => Way::Original,
         name => page(PAGES, name),
     }
@@ -177,16 +183,19 @@ mod tests {
         assert_eq!(go("calc", &[]), Way::Program("kcalc.exe", Vec::new()));
         assert_eq!(go(r"C:\Windows\System32\comexp.msc", &[]), Way::Page("parts"));
         assert_eq!(go("sigverif", &[]), Way::Page("checks"));
+        assert_eq!(go("control", &["/name", "Microsoft.MobilityCenter"]), item("mobile"));
+        assert_eq!(go("PresentationSettings.exe", &["/start"]), Way::Program("kshell.exe", vec!["--talk".into(), "on".into()]));
+        assert_eq!(go("PresentationSettings.exe", &[]), Way::Page("mobile"));
         assert_eq!(go("notepad.exe", &[r"C:\a b.txt"]), Way::Program("knote.exe", vec![r"C:\a b.txt".into()]));
     }
 
     #[test]
     fn the_firewall_is_found_by_its_old_names() {
-        let security = Way::Page("protection");
-        assert_eq!(go("control", &["firewall.cpl"]), item("protection"));
-        assert_eq!(go("control", &["/name", "Microsoft.WindowsFirewall"]), item("protection"));
-        assert_eq!(go(r"C:\Windows\System32\firewall.cpl", &[]), security);
-        assert_eq!(go(r"C:\Windows\System32\wf.msc", &[]), Way::Original);
+        let wall = Way::Page("firewall");
+        assert_eq!(go("control", &["firewall.cpl"]), item("firewall"));
+        assert_eq!(go("control", &["/name", "Microsoft.WindowsFirewall"]), item("firewall"));
+        assert_eq!(go(r"C:\Windows\System32\firewall.cpl", &[]), wall);
+        assert_eq!(go(r"C:\Windows\System32\wf.msc", &[]), wall);
     }
 
     #[test]
@@ -194,7 +203,7 @@ mod tests {
         assert_eq!(go("cleanmgr.exe", &["/autoclean", "/d", "C:"]), Way::Original);
         assert_eq!(go("cleanmgr.exe", &[]), Way::Page("storage"));
         assert_eq!(go("dxdiag.exe", &["/t", "about.txt"]), Way::Original);
-        assert_eq!(go("control", &["/name", "Microsoft.MobilityCenter"]), Way::Original);
+        assert_eq!(go("control", &["/name", "Microsoft.WorkFolders"]), Way::Original);
     }
 
     /// Some windows share the name of a program that Windows cannot live without, and some programs also run

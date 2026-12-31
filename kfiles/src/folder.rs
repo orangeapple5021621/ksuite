@@ -215,17 +215,6 @@ impl Drop for Watch {
     }
 }
 
-pub fn size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
-    let (mut value, mut unit) = (bytes as f64, 0);
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    let digits = if unit == 0 || value >= 100.0 { 0 } else if value >= 10.0 { 1 } else { 2 };
-    format!("{value:.digits$} {}", UNITS[unit])
-}
-
 pub fn date(stamp: u64) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let stamp = FILETIME { dwLowDateTime: stamp as u32, dwHighDateTime: (stamp >> 32) as u32 };
@@ -261,11 +250,10 @@ mod tests {
     }
 
     #[test]
-    fn names_and_sizes_read_well() {
+    fn names_read_well() {
         assert_eq!(entry("Game.lnk", false, 0).label(), "Game");
         assert_eq!(entry("photo.final.png", false, 0).stem_length(), 11);
         assert_eq!((entry(".gitignore", false, 0).stem_length(), entry("v1.2", true, 0).stem_length()), (10, 4));
-        assert_eq!((size(512).as_str(), size(1500).as_str(), size(20 << 30).as_str()), ("512 bytes", "1.46 KB", "20.0 GB"));
     }
 
     #[test]

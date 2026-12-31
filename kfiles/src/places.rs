@@ -62,7 +62,7 @@ pub fn all() -> Vec<Place> {
     places.push(place("Recycle Bin".into(), crate::bin::PLACE.into(), "\u{E74D}", Kind::Bin));
     for drive in drives() {
         let full = 1.0 - drive.free as f32 / drive.total.max(1) as f32;
-        let note = format!("{} free", crate::folder::size(drive.free));
+        let note = format!("{} free", kit::amount(drive.free));
         places.push(Place { name: drive.name, path: drive.path, glyph: "\u{EDA2}", kind: Kind::Drive(full), note });
     }
     places

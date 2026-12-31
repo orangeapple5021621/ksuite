@@ -10,15 +10,19 @@ mod delay;
 pub mod devices;
 pub mod disks;
 mod distant;
+mod drawn;
 mod effects;
 mod encryption;
 pub mod events;
 pub mod features;
+mod firewall;
 mod folders;
+pub mod hidden;
 mod indexing;
 mod internet;
 mod lean;
 mod leftovers;
+mod mobile;
 mod oldparts;
 mod parts;
 pub mod people;
@@ -197,6 +201,8 @@ pub fn run(arguments: &[&str]) -> bool {
         ["distant drives", what] => distant::switch(*what == "on"),
         ["distant machine", name, port, what] => distant::set_machine(name, port, what).is_ok(),
         ["distant drive", name, what] => distant::set_drive(name, what).is_ok(),
+        ["firewall", what @ ..] => firewall::run(what),
+        ["load colours"] => super::display::calibrate::load_at_start(),
         ["repair stick", number] => rescue::make(number),
         ["registry", file, sum] => registry::run(file, sum),
         ["look for devices"] => admin::quietly("pnputil.exe", &["/scan-devices"]),
@@ -250,6 +256,10 @@ pub fn read_one(page: Page) -> Vec<Group> {
         Page::Parts => parts::read(),
         Page::Sources => sources::read(),
         Page::Distant => distant::read(),
+        Page::Firewall => firewall::read(),
+        Page::Calibrate => super::display::calibrate::read(),
+        Page::Mobile => mobile::read(),
+        Page::Drawn => drawn::read(),
         _ => Vec::new(),
     })
 }

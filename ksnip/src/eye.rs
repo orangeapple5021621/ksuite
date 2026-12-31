@@ -51,10 +51,14 @@ pub fn device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
 
 impl Eye {
     pub fn open(screen: HMONITOR, pointer: bool) -> Result<Self> {
+        let items = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        Self::on(unsafe { items.CreateForMonitor(screen) }?, pointer)
+    }
+
+    fn on(item: GraphicsCaptureItem, pointer: bool) -> Result<Self> {
         let (device, context) = device()?;
         // The encoder works with the same card from threads of its own.
         let _ = unsafe { device.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true) };
-        let item: GraphicsCaptureItem = unsafe { windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(screen)? };
         let size = item.Size()?;
         let theirs: IDirect3DDevice = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)?.cast()? };
         const PICTURES: i32 = 3;
@@ -155,4 +159,57 @@ pub fn still(screen: HMONITOR) -> Result<Shot> {
     let eye = Eye::open(screen, false)?;
     let look = eye.wait()?;
     eye.fetch(&look, moved(RECT { left: 0, top: 0, right: eye.size.0, bottom: eye.size.1 }, 0, 0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    /// Looks once at the screen and once at the window in front, and keeps nothing of it.
+    #[test]
+    #[ignore]
+    fn windows_lets_us_look() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let screen = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let items = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().unwrap();
+        for (what, item) in [("screen", unsafe { items.CreateForMonitor(screen) }), ("window", unsafe { items.CreateForWindow(GetForegroundWindow()) })] {
+            let eye = item.and_then(|item| Eye::on(item, false)).unwrap_or_else(|why| panic!("the {what} may not be captured: {why}"));
+            let look = eye.wait().unwrap_or_else(|why| panic!("no picture of the {what}: {why}"));
+            let shot = eye.fetch(&look, RECT { left: 0, top: 0, right: eye.size.0, bottom: eye.size.1 }).unwrap();
+            assert!(shot.px.iter().any(|pixel| *pixel != shot.px[0]), "the picture of the {what} is empty");
+        }
+    }
+    /// Somebody has to close the window in front meanwhile.
+    #[test]
+    #[ignore]
+    fn a_closed_window_says_so() {
+        use windows::Foundation::TypedEventHandler;
+        use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, IsWindow, PeekMessageW, MSG, PM_REMOVE};
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let items = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().unwrap();
+        let window = unsafe { GetForegroundWindow() };
+        let item: GraphicsCaptureItem = unsafe { items.CreateForWindow(window) }.unwrap();
+        let (tell, told) = std::sync::mpsc::channel();
+        item.Closed(&TypedEventHandler::new(move |_, _| {
+            let _ = tell.send(());
+            Ok(())
+        }))
+        .unwrap();
+        let eye = Eye::on(item.clone(), false).unwrap();
+        let (begin, mut pictures, mut said, mut message) = (Instant::now(), 0, None, MSG::default());
+        while begin.elapsed() < Duration::from_secs(10) && said.is_none() {
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&message) };
+            }
+            pictures += usize::from(eye.look().is_some());
+            said = told.try_recv().ok().map(|_| begin.elapsed());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        println!("{pictures} pictures, said after {said:?}");
+        assert!(said.is_some() && !unsafe { IsWindow(Some(window)) }.as_bool());
+    }
 }

@@ -2,6 +2,7 @@
 
 use kit::Sprite;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use windows::core::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -12,6 +13,8 @@ use windows::Win32::System::Com::*;
 /// Letters that keyboards do not have. Each line has one and its name, and after a `|` what else people call it.
 pub struct Set {
     all: &'static str,
+    /// Whether the characters that somebody drew stand among them.
+    has_own: bool,
     /// Where the last ones that were used are kept.
     file: &'static str,
     font: &'static str,
@@ -19,8 +22,8 @@ pub struct Set {
     wide: f32,
 }
 
-pub const EMOJI: Set = Set { all: include_str!("emoji.txt"), file: "emoji.txt", font: "Segoe UI Emoji", wide: 1.4 };
-pub const SYMBOLS: Set = Set { all: include_str!("symbols.txt"), file: "symbols.txt", font: "Segoe UI", wide: 1.6 };
+pub const EMOJI: Set = Set { all: include_str!("emoji.txt"), has_own: false, file: "emoji.txt", font: "Segoe UI Emoji", wide: 1.4 };
+pub const SYMBOLS: Set = Set { all: include_str!("symbols.txt"), has_own: true, file: "symbols.txt", font: "Segoe UI", wide: 1.6 };
 const RECENT: usize = 18;
 
 pub struct Group {
@@ -29,13 +32,27 @@ pub struct Group {
     pub letters: Vec<(&'static str, &'static str)>,
 }
 
+/// The characters that somebody drew, in the same form.
+fn own() -> &'static str {
+    static OWN: OnceLock<String> = OnceLock::new();
+    OWN.get_or_init(|| {
+        let all = kit::own::characters();
+        let line = |(one, number): (&kit::own::Character, usize)| if one.name.is_empty() { format!("{} character {number}\n", one.letter) } else { format!("{} {}\n", one.letter, one.name.to_lowercase()) };
+        if all.is_empty() { String::new() } else { format!("# Yours\n{}", all.iter().zip(1..).map(line).collect::<String>()) }
+    })
+}
+
 impl Set {
+    fn lines(&self) -> impl Iterator<Item = &'static str> {
+        if self.has_own { own() } else { "" }.lines().chain(self.all.lines())
+    }
+
     /// Those whose words begin with everything in `wanted`, or all of them. The letter itself finds it as well.
     pub fn find(&self, wanted: &str) -> Vec<Group> {
         let wanted = wanted.to_lowercase();
         let fits = |words: &str| wanted.split_whitespace().all(|start| words.split([' ', '|', '-']).any(|word| word.starts_with(start)));
         let mut groups: Vec<Group> = Vec::new();
-        for line in self.all.lines() {
+        for line in self.lines() {
             match (line.strip_prefix("# "), line.split_once(' '), groups.last_mut()) {
                 (Some(name), ..) => groups.push(Group { name, letters: Vec::new() }),
                 (None, Some((letter, words)), Some(group)) if fits(words) || letter == wanted => group.letters.push((letter, words)),
@@ -51,7 +68,7 @@ impl Set {
     }
 
     pub fn words(&self, letter: &str) -> Option<(&'static str, &'static str)> {
-        self.all.lines().filter(|line| !line.starts_with("# ")).filter_map(|line| line.split_once(' ')).find(|(known, _)| *known == letter)
+        self.lines().filter(|line| !line.starts_with("# ")).filter_map(|line| line.split_once(' ')).find(|(known, _)| *known == letter)
     }
 
     /// The last ones that were used, the newest first.

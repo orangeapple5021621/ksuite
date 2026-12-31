@@ -1,5 +1,6 @@
 //! Resolution, refresh rate, scale, brightness and HDR of every screen, and what they show together.
 
+pub mod calibrate;
 mod colours;
 mod letters;
 mod together;
@@ -12,6 +13,10 @@ use windows::core::*;
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::ColorSystem::{WCS_PROFILE_MANAGEMENT_SCOPE, WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER};
+
+/// Colour profiles are chosen for this person alone.
+const MINE: WCS_PROFILE_MANAGEMENT_SCOPE = WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER;
 
 /// How long a new picture stays without a yes. Afterwards the old one comes back by itself.
 const TRIAL: Duration = Duration::from_secs(12);
@@ -203,7 +208,7 @@ fn rows(screen: &Screen) -> Vec<Row> {
         }));
     }
     rows.extend(scale(screen));
-    rows.extend(brightness(screen));
+    rows.extend(dial(screen, "\u{E706}", "Brightness", Dial::Brightness));
     rows.extend(hdr(screen));
     rows.extend(turned(screen));
     rows.extend(colours::rows(screen));
@@ -359,19 +364,52 @@ fn hdr(screen: &Screen) -> Option<Row> {
     }))
 }
 
-/// The screen's own backlight, set through the monitor cable. Not every screen listens.
-fn brightness(screen: &Screen) -> Option<Row> {
-    let (lowest, now, highest) = with_monitor(&screen.device, |monitor| unsafe {
+/// What a screen has buttons for itself.
+#[derive(Clone, Copy)]
+enum Dial {
+    Brightness,
+    Contrast,
+}
+
+impl Dial {
+    /// The lowest, the present and the highest value.
+    fn read(self, monitor: HANDLE) -> Option<(u32, u32, u32)> {
         let (mut lowest, mut now, mut highest) = (0, 0, 0);
-        (GetMonitorBrightness(monitor, &mut lowest, &mut now, &mut highest) != 0).then_some((lowest, now, highest))
-    })??;
+        let done = unsafe {
+            match self {
+                Self::Brightness => GetMonitorBrightness(monitor, &mut lowest, &mut now, &mut highest),
+                Self::Contrast => GetMonitorContrast(monitor, &mut lowest, &mut now, &mut highest),
+            }
+        };
+        (done != 0).then_some((lowest, now, highest))
+    }
+
+    fn set(self, monitor: HANDLE, value: u32) {
+        unsafe {
+            match self {
+                Self::Brightness => SetMonitorBrightness(monitor, value),
+                Self::Contrast => SetMonitorContrast(monitor, value),
+            }
+        };
+    }
+}
+
+/// Set through the cable of the screen. Not every screen listens.
+fn dial(screen: &Screen, glyph: &'static str, title: &str, dial: Dial) -> Option<Row> {
+    let (lowest, now, highest) = with_monitor(&screen.device, |monitor| dial.read(monitor))??;
     let span = highest.checked_sub(lowest).filter(|span| *span > 0)? as f32;
     let device = screen.device.clone();
     let at = now.saturating_sub(lowest) as f32 / span;
-    Some(Row::level("\u{E706}", "Brightness", at, percent, move |at| {
-        let value = lowest + (at * span).round() as u32;
-        with_monitor(&device, |monitor| unsafe { SetMonitorBrightness(monitor, value) });
+    Some(Row::level(glyph, title, at, percent, move |at| {
+        with_monitor(&device, |monitor| dial.set(monitor, lowest + (at * span).round() as u32));
     }))
+}
+
+/// What people want close at hand: how bright each screen is, and what they show together.
+pub fn at_hand() -> Vec<Row> {
+    let screens = screens();
+    let title = |screen: &Screen| if screens.len() == 1 { "Brightness".to_string() } else { format!("Brightness of {}", screen.name) };
+    screens.iter().filter_map(|screen| dial(screen, "\u{E706}", &title(screen), Dial::Brightness)).chain(together::row()).collect()
 }
 
 fn with_monitor<T>(device: &str, job: impl FnOnce(HANDLE) -> T) -> Option<T> {

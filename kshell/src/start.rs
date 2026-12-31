@@ -145,9 +145,10 @@ impl Start {
                 Some(old) => self.icons.remove(old),
                 None => Icon {
                     app: *app,
-                    sprite: match self.library.sign(*app) {
-                        Some(sign) => Some(crate::tile::sign(sign, &mut text).with_shadow()),
-                        None => self.library.icon(*app),
+                    sprite: match (self.library.art(*app), self.library.sign(*app)) {
+                        (Some(picture), _) => Some(picture.with_shadow()),
+                        (_, Some(sign)) => Some(crate::tile::sign(sign, &mut text).with_shadow()),
+                        _ => self.library.icon(*app),
                     }
                     .map(Rc::new),
                     x: Spring::at(x),

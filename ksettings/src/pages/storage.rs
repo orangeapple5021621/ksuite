@@ -18,6 +18,11 @@ pub const ABOUT: &str = "Temporary files, the Recycle Bin, and what newer update
 /// Programs that run may still need what they put aside lately.
 const OLD: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// What the Recycle Bin of each drive may do, by the name that Windows has for the drive.
+const BINS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume";
+/// How many hundredths of a drive the bin may fill.
+const SHARES: [u32; 5] = [1, 3, 5, 10, 20];
+
 /// How much of the temporary files is old, once it was counted.
 static SPARE: Mutex<Option<u64>> = Mutex::new(None);
 static CLEANING: Mutex<bool> = Mutex::new(false);
@@ -52,6 +57,7 @@ pub fn read() -> Vec<Group> {
             }),
             leftovers,
         ]),
+        Group::new("Recycle Bin", bin_rows()),
         Group::new("By itself", vec![
             Row::switch("\u{E823}", "Clean up when space runs low", number(USER, SENSE, "01") == Some(1), |on| {
                 set_number(SENSE, "01", on as u32);
@@ -114,6 +120,45 @@ fn drives() -> Vec<Row> {
         Some(Row::meter("\u{EDA2}", name, full, format!("{} free of {}", size(free), size(total))))
     };
     (0..26).filter(|i| present >> i & 1 == 1).filter_map(drive).collect()
+}
+
+/// The settings for each drive that has a bin, and how many megabytes the drive has.
+fn bins() -> Vec<(String, u32)> {
+    let present = unsafe { GetLogicalDrives() };
+    (0..26u8).filter(|i| present >> i & 1 == 1).filter_map(|i| {
+        let place = HSTRING::from(format!(r"{}:\", (b'A' + i) as char));
+        let (mut name, mut total) = ([0u16; 64], 0u64);
+        unsafe {
+            if GetDriveTypeW(&place) != 3 {
+                return None;
+            }
+            GetVolumeNameForVolumeMountPointW(&place, &mut name).ok()?;
+            GetDiskFreeSpaceExW(&place, None, Some(&mut total), None).ok()?;
+        }
+        let name = String::from_utf16_lossy(&name);
+        let id = &name[name.find('{')?..=name.find('}')?];
+        Some((format!(r"{BINS}\{id}"), (total >> 20) as u32))
+    }).collect()
+}
+
+fn bin_rows() -> Vec<Row> {
+    let bins = bins();
+    let is_used = bins.iter().all(|(key, _)| number(USER, key, "NukeOnDelete") != Some(1));
+    let mut rows = vec![Row::switch("\u{E74D}", "Deleted files go to the bin first", is_used, {
+        let bins = bins.clone();
+        move |on| bins.iter().for_each(|(key, _)| set_number(key, "NukeOnDelete", !on as u32))
+    }).note("Otherwise they are gone at once")];
+    if is_used {
+        let shares = bins.iter().filter_map(|(key, total)| Some(number(USER, key, "MaxCapacity")? as f32 * 100.0 / (*total).max(1) as f32));
+        let most = shares.fold(0.0, f32::max);
+        let distance = |share: &u32| (*share as f32 - most).abs();
+        let chosen = (0..SHARES.len()).min_by(|a, b| distance(&SHARES[*a]).total_cmp(&distance(&SHARES[*b]))).filter(|_| most > 0.0).unwrap_or(2);
+        let names = SHARES.map(|share| format!("{share}% of each drive")).to_vec();
+        rows.push(Row::pick("\u{EDA2}", "Room for the bin", names, chosen, move |i| {
+            bins.iter().for_each(|(key, total)| set_number(key, "MaxCapacity", (*total as u64 * SHARES[i] as u64 / 100) as u32));
+        }).note("When it is full, what was deleted first goes for good"));
+    }
+    rows
 }
 
 fn size(bytes: u64) -> String {

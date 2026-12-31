@@ -40,7 +40,7 @@ fn safety() -> Vec<Row> {
     let updates = !services::is_off("wuauserv");
     vec![
         state(is_well(WSC_SECURITY_PROVIDER_ANTIVIRUS), "Virus protection", Page::Protection, "", "Something watches for viruses", "Nothing watches, or it needs you"),
-        state(is_well(WSC_SECURITY_PROVIDER_FIREWALL), "Firewall", Page::Protection, "Firewall of Windows", "Others in the network cannot reach in", "It is not on everywhere"),
+        state(is_well(WSC_SECURITY_PROVIDER_FIREWALL), "Firewall", Page::Firewall, "", "Others in the network cannot reach in", "It is not on everywhere"),
         state(updates, "Updates", Page::Updates, "", "Windows can get them", "Windows Update is switched off"),
         state(asks, "Permission", Page::System, "Ask before Windows is changed", "Programs have to ask before they change Windows", "Every program may change Windows without asking"),
     ]

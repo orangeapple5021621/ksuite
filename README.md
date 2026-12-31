@@ -328,13 +328,15 @@ how Discord should be shown, and nothing is sent to Discord before that.
   when the network changes. Remove the word `mullvad` from `settings.txt` to hide it.
 - Settings covers what people change most, with a page "Tools" for what used to be in the Control Panel and its consoles: devices and
   drivers, disks, services, tasks, events, accounts, variables, Windows' features, restore points, network cards, VPN, power plans,
-  visual effects, mouse pointers, saved passwords, certificates, controllers, databases, shared components, drives in the network, a check
+  visual effects, colours of the screen, the firewall, characters of one's own, mouse pointers, saved passwords, certificates, controllers, databases, shared components, drives in the network, a check
   of all drivers and a stick that starts a broken PC (`pages/tools/rescue.rs`). Printers are under Devices, the hotspot under
   Network, PIN, fingerprint and face under Account. When another program opens Windows' Settings, the bar hides that window
   and shows ours at the same page (`kshell/src/usurp.rs`). A new resolution or refresh rate goes back by itself after
   12 seconds without a "Keep".
 - `cargo test -p ksettings set_again -- --ignored` gives Windows the values it already has. The bar starts
   afresh during it, as it does whenever a screen changes.
+- The pictures in the Control Panel are Windows' own. `kit::art` reads them from the PC and gives them the highlight colour, so none of
+  them ships with the suite. Which one belongs to which item stands in `kit/src/panel.rs`; a Windows without it shows a sign.
 - Every colour comes from `kit::theme`, which knows a light and a dark value for each; never write a white or black into
   a view, unless it stays white in both (`theme::WHITE`, on the highlight colour). `mode` in `settings.txt` decides.
   `settings::change` tells all open windows of the suite, the bar does the same when it starts. Windows' own menus turn
@@ -359,7 +361,11 @@ how Discord should be shown, and nothing is sent to Discord before that.
   Explorer's window.
 - Programs that save or open a file get Files too: `kpick.dll` stands in for Windows' two dialog objects, for this user
   only, and starts `kfiles --pick`. Older programs, and those that were open before the suite was installed, still make
-  Windows' own window; the bar keeps that one invisible, shows Files and hands the choice to it (`kshell/src/dialogs.rs`).
+  Windows' own window; the bar keeps that one invisible, shows Files and hands the choice to it (`kshell/src/dialogs.rs`). The
+  same goes for "Browse For Folder".
+- `ksettings --file PATH…` is the window with the properties of files, which Files opens. Other programs still get Windows' own, as that
+  one runs inside of them.
+- Without Explorer nobody tells Windows' screen capture which screens and windows there are. Our desktop does (`kfiles/src/screens.rs`).
   Windows' window stays for programs that run as administrator and those that add controls of their own to it.
   `replace explorer = no` gives it back everywhere. `cargo run -p kpick --example who` shows whose window comes.
 - The lock and sign-in screens belong to Windows, and replacing them would mean handling passwords. The bar only gives

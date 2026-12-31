@@ -29,6 +29,11 @@ pub fn read() -> Vec<Group> {
     ]
 }
 
+/// How loud the speakers are, and whether they are muted.
+pub fn at_hand() -> Vec<Row> {
+    side(eRender, "\u{E7F5}", "Speakers", "Volume")
+}
+
 /// One row for each program, however many sounds it plays at once.
 fn programs() -> Result<Vec<Row>> {
     let mut found: Vec<(String, f32)> = Vec::new();

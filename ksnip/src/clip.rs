@@ -196,9 +196,9 @@ pub fn cut(path: &Path, from: i64, to: i64, out: &Path, mut tell: impl FnMut(f32
         let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), &ways)?;
         let writer = MFCreateSinkWriterFromURL(&HSTRING::from(out), None, None)?;
         let from = from.max(0);
-        let whole = whole_before(&reader, from)?;
+        let (whole, lead) = whole_before(&reader, from)?;
         let mut raw = if from - whole > SECOND / 20 { Some(ask_raw(&reader)?) } else { None };
-        let begin = if raw.is_some() { from } else { whole };
+        let (begin, lead) = if raw.is_some() { (from, 0) } else { (whole, lead) };
 
         let about = reader.GetNativeMediaType(VIDEO, 0)?;
         let video = match &raw {
@@ -237,7 +237,10 @@ pub fn cut(path: &Path, from: i64, to: i64, out: &Path, mut tell: impl FnMut(f32
                 Some(lie) => trimmed(&sample, lie)?,
                 None => sample,
             };
-            sample.SetSampleTime(at - begin)?;
+            if let Ok(ready) = sample.GetUINT64(&MFSampleExtension_DecodeTimestamp) {
+                sample.SetUINT64(&MFSampleExtension_DecodeTimestamp, (ready as i64 - begin + lead).max(0) as u64)?;
+            }
+            sample.SetSampleTime(at - begin + lead)?;
             sample.SetSampleDuration(long)?;
             writer.WriteSample(into, &sample)?;
             if is_video && !tell((at - begin) as f32 / (to - begin).max(1) as f32) {
@@ -259,12 +262,16 @@ unsafe fn copied(writer: &IMFSinkWriter, about: &IMFMediaType) -> Result<u32> {
     Ok(into)
 }
 
-/// When the last picture comes that needs none before it.
-fn whole_before(reader: &IMFSourceReader, at: i64) -> Result<i64> {
+/// When the last picture comes that needs none before it, and how much earlier it has to be ready. Films whose
+/// pictures lean on later ones have such a lead.
+fn whole_before(reader: &IMFSourceReader, at: i64) -> Result<(i64, i64)> {
     go(reader, at)?;
     loop {
         match read(reader, VIDEO)? {
-            Read::Sample(at, ..) => return Ok(at),
+            Read::Sample(at, sample, ..) => {
+                let ready = unsafe { sample.GetUINT64(&MFSampleExtension_DecodeTimestamp) }.map_or(at, |ready| ready as i64);
+                return Ok((at, (at - ready).max(0)));
+            }
             Read::Nothing => continue,
             Read::End => return Err(E_FAIL.into()),
         }
@@ -466,7 +473,7 @@ mod tests {
             assert!(at < SECOND / 20, "{at}");
             let part = |p: u32| (p & 255) as i32;
             assert!(part(first.at(10, 10)) < 40, "{:x}", first.at(10, 10));
-            let keys = whole_before(&clip_reader(&film)?, 3 * SECOND)?;
+            let (keys, _) = whole_before(&clip_reader(&film)?, 3 * SECOND)?;
             for (from, blue) in [(keys, keys / SECOND * 40), (3 * SECOND + SECOND / 10, 120)] {
                 cut(&film, from, 5 * SECOND, &short, |_| true)?;
                 let clip = Clip::open(&short)?;

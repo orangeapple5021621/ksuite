@@ -25,6 +25,11 @@ const LIST: i32 = 1120;
 /// Only in the look of Windows 2000, which programs still get that watch the window while it is open.
 const FOLDERS: i32 = 1137;
 const LABEL_OF_FOLDERS: i32 = 1091;
+/// In "Browse For Folder": what the program asks, a field for the path, and all other numbers that Windows uses there.
+/// The field takes a path even where it is hidden. Only the oldest look has none, and stays as it is.
+const QUESTION: i32 = 14146;
+const PATH: i32 = 14148;
+const OF_TREE: std::ops::RangeInclusive<i32> = 14145..=14153;
 /// "Save in:" among the texts of Windows.
 const SAVE_IN: u32 = 368;
 const OK: i32 = 1;
@@ -47,7 +52,7 @@ pub fn made(window: HWND) {
                 prepare(window);
                 is_prepared = true;
             }
-            if inside(window, &["DUIViewWndClassName"]).is_some() || is_of_2000(window) {
+            if inside(window, &["DUIViewWndClassName"]).is_some() || is_of_2000(window) || is_tree(window) {
                 veil(window, true);
                 if is_veiled(window) {
                     crate::spawn(&["--fill", &(window.0 as isize).to_string()]);
@@ -61,6 +66,11 @@ pub fn made(window: HWND) {
 
 fn is_of_2000(window: HWND) -> bool {
     part_of(window, FOLDERS).is_some() && inside(window, &["SHELLDLL_DefView", "SysListView32"]).is_some()
+}
+
+/// "Browse For Folder", with its folders as a tree.
+fn is_tree(window: HWND) -> bool {
+    part_of(window, QUESTION).is_some() && part_of(window, PATH).is_some_and(|field| class_of(field) == "Edit")
 }
 
 /// Windows does not let anyone touch the windows of programs that run as administrator.
@@ -93,6 +103,10 @@ pub fn fill(window: HWND) {
         if !form.is_refused() {
             return;
         }
+        // It may want a printer or another PC, which only its own tree shows.
+        if is_tree(window) {
+            return veil(window, false);
+        }
         // It may have gone into the chosen folder instead of taking it.
         if form.mode == "folder" && form.folder().as_ref() == paths.first() {
             form.press(OK as usize);
@@ -112,6 +126,9 @@ struct Form {
 
 impl Form {
     fn of(window: HWND) -> Option<Self> {
+        if is_tree(window) {
+            return Some(Self { window, mode: "folder", name: part_of(window, PATH)?, types: None });
+        }
         let named = || part_of(window, NAME_TO_OPEN).and_then(|name| inside(name, &["ComboBox", "Edit"]));
         if is_of_2000(window) {
             let list = inside(window, &["SHELLDLL_DefView", "SysListView32"])?;
@@ -138,6 +155,10 @@ impl Form {
 
     /// True if the program has added something of its own, which Files cannot show.
     fn has_more(&self) -> bool {
+        if is_tree(self.window) {
+            let own = |part: HWND| OF_TREE.contains(&unsafe { GetDlgCtrlID(part) }) || [OK, CANCEL as i32].contains(&unsafe { GetDlgCtrlID(part) });
+            return children(self.window).any(|part| !own(part) && !class_of(part).starts_with("SHBrowseForFolder"));
+        }
         // When saving, Windows keeps one hidden button there itself.
         let mut spare = self.mode == "save";
         let mut is_added = |part: HWND| match class_of(part).as_str() {
@@ -161,7 +182,13 @@ impl Form {
         let program = kit::program::path_of(process);
         let program = Path::new(&program).file_name().unwrap_or_default().to_string_lossy();
         let owner = self.window.0 as isize;
-        let mut request = format!("mode\t{}\nowner\t{owner}\nprogram\t{program}\ntitle\t{}\nname\t{}\n", self.mode, text_of(self.window), text_of(self.name));
+        // Above the tree stands what the program wants to know; the field below only repeats what is chosen.
+        let (title, name) = match part_of(self.window, QUESTION).map(text_of).filter(|_| is_tree(self.window)) {
+            Some(question) if !question.trim().is_empty() => (question.split_whitespace().collect::<Vec<_>>().join(" "), String::new()),
+            Some(_) => (text_of(self.window), String::new()),
+            None => (text_of(self.window), text_of(self.name)),
+        };
+        let mut request = format!("mode\t{}\nowner\t{owner}\nprogram\t{program}\ntitle\t{title}\nname\t{name}\n", self.mode);
         if let Some(folder) = self.folder() {
             request += &format!("folder\t{}\n", folder.display());
         }
@@ -179,6 +206,9 @@ impl Form {
     fn folder(&self) -> Option<PathBuf> {
         if is_of_2000(self.window) {
             return None;
+        }
+        if is_tree(self.window) {
+            return preset(self.window);
         }
         let bar = inside(self.window, &["WorkerW", "ReBarWindow32", "Address Band Root", "msctls_progress32", "Breadcrumb Parent", "ToolbarWindow32"])?;
         path_in(&text_of(bar)).filter(|folder| folder.is_dir())
@@ -239,6 +269,43 @@ fn patterns_in(label: &str) -> String {
 fn path_in(text: &str) -> Option<PathBuf> {
     let at = text.find(":\\")?.checked_sub(1)?;
     text.is_char_boundary(at).then(|| text[at..].into())
+}
+
+/// The folder that a program has chosen beforehand in the tree. Windows goes there only after the window is up.
+fn preset(window: HWND) -> Option<PathBuf> {
+    const PATIENCE: Duration = Duration::from_millis(500);
+    let start = Instant::now();
+    loop {
+        match branch(window).ok().and_then(|names| path_along(&names)).filter(|folder| folder.is_dir()) {
+            None if start.elapsed() < PATIENCE => std::thread::sleep(Duration::from_millis(40)),
+            found => return found,
+        }
+    }
+}
+
+/// The names from the chosen folder of a tree up to its root.
+fn branch(window: HWND) -> Result<Vec<String>> {
+    unsafe {
+        let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let is_chosen = automation.CreatePropertyCondition(UIA_SelectionItemIsSelectedPropertyId, &VARIANT::from(true))?;
+        let walker = automation.ControlViewWalker()?;
+        let mut item = automation.ElementFromHandle(window)?.FindFirst(TreeScope_Descendants, &is_chosen)?;
+        let mut names = Vec::new();
+        while item.CurrentControlType()? == UIA_TreeItemControlTypeId {
+            names.push(item.CurrentName()?.to_string());
+            item = walker.GetParentElement(&item)?;
+        }
+        Ok(names)
+    }
+}
+
+/// `["Media", "Windows", "System (C:)", "This PC"]` is `C:\Windows\Media`.
+fn path_along(names: &[String]) -> Option<PathBuf> {
+    let drive_in = |name: &String| name.split('(').find_map(|part| part.split_once(":)")).map(|(letter, _)| letter.to_string()).filter(|letter| letter.len() == 1);
+    let (at, drive) = names.iter().enumerate().find_map(|(at, name)| Some((at, drive_in(name)?)))?;
+    let mut path = PathBuf::from(format!("{drive}:\\"));
+    path.extend(names[..at].iter().rev());
+    Some(path)
 }
 
 fn takes_several(page: HWND) -> bool {
@@ -322,6 +389,9 @@ mod tests {
         assert_eq!((path_in("Address: Downloads"), path_in(":\\")), (None, None));
         assert_eq!(names(&["C:\\a b.txt".into()]), "C:\\a b.txt");
         assert!(!text_of_windows(SAVE_IN).is_empty());
+        let along = |names: &[&str]| path_along(&names.iter().map(|name| name.to_string()).collect::<Vec<_>>());
+        assert_eq!(along(&["Media", "Windows", "System (C:)", "This PC"]), Some(r"C:\Windows\Media".into()));
+        assert_eq!((along(&["(D:) Films"]), along(&["Documents", "Desktop"]), along(&[])), (Some("D:\\".into()), None, None));
         assert_eq!(names(&["C:\\a b.txt".into(), "C:\\c".into()]), "\"C:\\a b.txt\" \"C:\\c\"");
     }
 }

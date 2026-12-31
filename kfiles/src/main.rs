@@ -13,6 +13,7 @@ mod icons;
 mod native;
 mod places;
 mod reception;
+mod screens;
 mod seats;
 mod shell;
 mod unpack;

@@ -51,6 +51,12 @@ pub fn read() -> Vec<Group> {
     groups
 }
 
+/// The plan, and the battery if there is one.
+pub fn at_hand() -> Vec<Row> {
+    let Some(first) = read().into_iter().next() else { return Vec::new() };
+    first.rows.into_iter().filter(|row| ["Power plan", "Battery"].contains(&row.title.as_str())).collect()
+}
+
 /// How full the battery is, or None if there is none.
 pub fn battery() -> Option<f32> {
     let mut status = SYSTEM_POWER_STATUS::default();

@@ -1,7 +1,7 @@
 //! The few settings that only an administrator may change. The window runs without those rights, so for each
 //! such change this program starts once more with them. That copy knows nothing but what is listed here.
 
-use crate::pages::{account, network, notifications, time, tools, updates};
+use crate::pages::{account, file, network, notifications, time, tools, updates};
 use kit::registry::MACHINE;
 use windows::core::*;
 use windows::Win32::Foundation::{CloseHandle, HLOCAL, WAIT_OBJECT_0};
@@ -107,6 +107,7 @@ pub fn run(arguments: &[&str]) -> bool {
         ["notifications"] => notifications::renew(),
         ["full name", user, name] => account::rename(user, name),
         ["picture", user, file] => account::use_picture(user, file),
+        ["rights" | "rights follow" | "owner", ..] => file::rights::run(arguments),
         _ => tools::run(arguments),
     }
 }

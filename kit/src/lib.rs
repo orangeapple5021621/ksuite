@@ -3,6 +3,7 @@
 
 pub mod act;
 pub mod app;
+pub mod art;
 pub mod canvas;
 pub mod cpu;
 pub mod crash;
@@ -18,6 +19,7 @@ pub mod menu;
 pub mod motion;
 pub mod mullvad;
 pub mod notices;
+pub mod own;
 pub mod pace;
 pub mod pages;
 pub mod panel;
@@ -33,6 +35,7 @@ pub mod policy;
 #[cfg(feature = "sound")]
 pub mod sound;
 pub mod startup;
+pub mod talk;
 pub mod text;
 pub mod theme;
 pub mod window;
@@ -52,6 +55,18 @@ pub fn sibling(name: &str) -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
+/// How much that is, such as "1.46 KB".
+pub fn amount(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
+    let (mut value, mut unit) = (bytes as f64, 0);
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let digits = if unit == 0 || value >= 100.0 { 0 } else if value >= 10.0 { 1 } else { 2 };
+    format!("{value:.digits$} {}", UNITS[unit])
+}
+
 /// Shows a file in its folder. Kcord may be installed without Files.
 pub fn show_in_folder(path: &std::path::Path) {
     use std::os::windows::process::CommandExt;
@@ -59,4 +74,12 @@ pub fn show_in_folder(path: &std::path::Path) {
         Some(files) => std::process::Command::new(files).arg("--select").arg(path).spawn(),
         None => std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn(),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn amounts_read_well() {
+        assert_eq!([512, 1500, 20 << 30].map(super::amount), ["512 bytes", "1.46 KB", "20.0 GB"]);
+    }
 }

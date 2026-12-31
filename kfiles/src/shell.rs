@@ -2,12 +2,14 @@
 
 use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT, UNDO};
 use crate::history::{self, Step};
-use crate::work;
+use crate::{bin, board, work};
 use kit::popup::{self, Item, Mark};
 use kit::Win;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
@@ -92,9 +94,33 @@ pub fn command(win: Win, paths: &[PathBuf], verb: &str, forever: bool) {
     if verb == "delete" && paths.iter().all(|path| path.is_absolute()) {
         return work::delete(win, paths.to_vec(), forever);
     }
+    if verb == "properties" && about(paths) {
+        return;
+    }
     if let Ok(menu) = helper::<IContextMenu>(win, paths) {
         run_verb(win, &menu, folder, verb, forever);
     }
+}
+
+/// Has Settings show what there is to say about files. Returns false for what only Windows knows, such as phones.
+fn about(paths: &[PathBuf]) -> bool {
+    let Some(settings) = kit::sibling("ksettings.exe") else { return false };
+    let mut start = Command::new(settings);
+    match paths {
+        [one] if board::is_special(one) && one.to_string_lossy().ends_with(board::THIS_PC) => start.arg("about"),
+        [one] if bin::is(one) => start.arg("storage"),
+        [one] if board::is_special(one) => start.arg("--file").arg(board::place_behind(one)),
+        all if !all.iter().all(|path| is_plain(path) && path.symlink_metadata().is_ok()) => return false,
+        [one] => start.arg("--file").arg(one),
+        _ => start.args(["--file", "-"]).stdin(Stdio::piped()),
+    };
+    let Ok(mut window) = start.spawn() else { return false };
+    // Hundreds of files are too many for a command line.
+    if let Some(mut list) = window.stdin.take() {
+        let all: Vec<_> = paths.iter().map(|path| path.to_string_lossy()).collect();
+        let _ = list.write_all(all.join("\n").as_bytes());
+    }
+    true
 }
 
 /// Brings what was copied or cut into a folder.
@@ -230,6 +256,7 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
     let items = if everything { found.into_iter().map(entries::dressed).collect() } else { entries_for(found, folder, paths, own) };
     let picked = popup::show(win, at, items);
     before();
+    let itself = [folder.to_path_buf()];
     let result = match picked {
         None => Picked::Nothing,
         Some(TERMINAL) => {
@@ -258,6 +285,9 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
                 paste(win, paths.first().map_or(folder, PathBuf::as_path));
                 Picked::Nothing
             }
+            "properties" if about(if paths.is_empty() { &itself } else { paths }) => Picked::Nothing,
+            // The page asks again, and has the letter and the name of the drive beside it.
+            "format" if kit::sibling("ksettings.exe").is_some_and(|settings| Command::new(settings).arg("disks").spawn().is_ok()) => Picked::Nothing,
             // Windows would start once for each of them.
             "print" if paths.len() > 1 && print(paths) => Picked::Nothing,
             _ => {
@@ -278,14 +308,14 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
 /// Prints several pictures in one go. Returns false if it is something else.
 fn print(paths: &[PathBuf]) -> bool {
     let is_picture = |path: &PathBuf| path.extension().is_some_and(|kind| PRINTED.iter().any(|known| kind.eq_ignore_ascii_case(known)));
-    paths.iter().all(is_picture) && kit::sibling("kprint.exe").is_some_and(|program| std::process::Command::new(program).args(paths).spawn().is_ok())
+    paths.iter().all(is_picture) && kit::sibling("kprint.exe").is_some_and(|program| Command::new(program).args(paths).spawn().is_ok())
 }
 
 const PRINTED: [&str; 11] = ["png", "jpg", "jpeg", "jfif", "bmp", "gif", "tif", "tiff", "webp", "heic", "avif"];
 
 pub fn open_terminal(folder: &Path) {
     if let Some(terminal) = kit::sibling("kterm.exe") {
-        let _ = std::process::Command::new(terminal).arg("-d").arg(folder).spawn();
+        let _ = Command::new(terminal).arg("-d").arg(folder).spawn();
     }
 }
 
@@ -313,7 +343,7 @@ pub fn path_of(item: &IShellItem) -> Option<PathBuf> {
 pub fn show_or_open(win: Win, path: &Path) {
     let is_place = path.is_dir() || path.to_string_lossy().starts_with("::");
     match std::env::current_exe() {
-        Ok(own) if is_place => _ = std::process::Command::new(own).arg(path).spawn(),
+        Ok(own) if is_place => _ = Command::new(own).arg(path).spawn(),
         _ => open(win, path),
     }
 }
@@ -331,7 +361,7 @@ static OPENING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 pub fn open(win: Win, path: &Path) {
     // Settings says what is in it before anything of it is written.
     if path.extension().is_some_and(|end| end.eq_ignore_ascii_case("reg")) {
-        if kit::sibling("ksettings.exe").is_some_and(|settings| std::process::Command::new(settings).arg("registry").arg(path).spawn().is_ok()) {
+        if kit::sibling("ksettings.exe").is_some_and(|settings| Command::new(settings).arg("registry").arg(path).spawn().is_ok()) {
             return;
         }
     }
@@ -368,7 +398,7 @@ pub fn tar_program() -> PathBuf {
 pub fn tar(archive: &Path, into: &Path) -> bool {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
-    let mut tar = std::process::Command::new(tar_program());
+    let mut tar = Command::new(tar_program());
     tar.arg("-xf").arg(archive).arg("-C").arg(into).creation_flags(NO_WINDOW).status().is_ok_and(|status| status.success())
 }
 
@@ -556,7 +586,7 @@ impl Target {
 
     /// Sees to plain files itself, so that it can be undone. Everything else is for Windows.
     unsafe fn hand_over(&self, files: Option<&IDataObject>, place: &Path, folder: &IDropTarget, keys: MODIFIERKEYS_FLAGS, at: POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        let is_bin = crate::bin::is(place);
+        let is_bin = bin::is(place);
         let paths = files.filter(|_| is_bin || is_plain_folder(place)).and_then(plain_files);
         let (Some(files), Some(paths), DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK) = (files, paths, *effect) else {
             return folder.Drop(files, keys, at, effect);

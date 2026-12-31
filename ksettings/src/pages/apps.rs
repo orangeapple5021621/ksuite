@@ -52,17 +52,19 @@ pub fn read() -> Vec<Group> {
 /// Asks Windows for another program. It lets nobody else decide that, so that no program can push itself in.
 fn opener((glyph, title, kind): (&'static str, &'static str, &'static str)) -> Row {
     let now = opened_by(kind);
-    let row = Row::button(glyph, title, "Change", move || {
-        let name = HSTRING::from(kind);
-        let of = if kind.starts_with('.') { OAIF_REGISTER_EXT } else { OAIF_URL_PROTOCOL };
-        let question = OPENASINFO { pcszFile: PCWSTR(name.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_FORCE_REGISTRATION | of };
-        let _ = unsafe { SHOpenWithDialog(None, &question) };
-    }).note(now.0);
+    let row = Row::button(glyph, title, "Change", move || choose_opener(kind)).note(now.0);
     if now.1.is_empty() { row } else { row.icon(now.1) }
 }
 
+pub fn choose_opener(kind: &str) {
+    let name = HSTRING::from(kind);
+    let of = if kind.starts_with('.') { OAIF_REGISTER_EXT } else { OAIF_URL_PROTOCOL };
+    let question = OPENASINFO { pcszFile: PCWSTR(name.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_FORCE_REGISTRATION | of };
+    let _ = unsafe { SHOpenWithDialog(None, &question) };
+}
+
 /// The name of the program and its file.
-fn opened_by(kind: &str) -> (String, String) {
+pub fn opened_by(kind: &str) -> (String, String) {
     let ask = |what| {
         let (mut units, mut length) = ([0u16; 520], 520);
         let found = unsafe { AssocQueryStringW(ASSOCF_NONE, what, &HSTRING::from(kind), None, Some(PWSTR(units.as_mut_ptr())), &mut length) };

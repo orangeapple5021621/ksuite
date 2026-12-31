@@ -219,7 +219,7 @@ unsafe fn group_name(group: WELL_KNOWN_SID_TYPE) -> Result<HSTRING> {
     Ok(HSTRING::from_wide(&name[..long as usize]))
 }
 
-unsafe fn id_of(user: &str) -> Result<String> {
+pub unsafe fn id_of(user: &str) -> Result<String> {
     let (mut id, mut size) = ([0u64; 9], 72);
     let id = PSID(id.as_mut_ptr().cast());
     let (mut place, mut wide, mut kind) = ([0u16; 256], 256, SID_NAME_USE::default());

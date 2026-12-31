@@ -8,15 +8,15 @@ use windows::Win32::System::Registry::HKEY;
 const NAMES: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ControlPanel\NameSpace";
 const FILES: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cpls";
 
-pub fn read(colour: u32) -> Vec<Row> {
+pub fn read() -> Vec<Row> {
     let mut all: Vec<Row> = Vec::new();
     for row in with_a_command().into_iter().chain(as_files()) {
         if !all.iter().any(|known| known.title.eq_ignore_ascii_case(&row.title)) {
-            all.push(row.colour(colour));
+            all.push(row);
         }
     }
     if all.is_empty() {
-        all.push(Row::value("\u{E74C}", "Nothing yet", "").note("Items that programs add to the Control Panel come here").colour(colour));
+        all.push(Row::value("\u{E74C}", "Nothing yet", "").note("Items that programs add to the Control Panel come here"));
     }
     all.sort_by_key(|row| row.title.to_lowercase());
     all

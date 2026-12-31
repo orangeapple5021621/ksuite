@@ -40,6 +40,12 @@ pub fn read() -> Vec<Group> {
     groups
 }
 
+/// Wi-Fi on or off, and the way to everything else about networks.
+pub fn at_hand() -> Vec<Row> {
+    let wifi = radio::state(RadioKind::WiFi).map(|on| Row::switch("\u{E701}", "Wi-Fi", on, |on| radio::set(RadioKind::WiFi, on)));
+    wifi.into_iter().chain([Row::inside("\u{E774}", "Networks", super::Page::Network).note("Choose another Wi-Fi, a hotspot or a VPN")]).collect()
+}
+
 fn proxy() -> Vec<Row> {
     let on = number(USER, INTERNET, "ProxyEnable") == Some(1);
     let server = text(USER, INTERNET, "ProxyServer").unwrap_or_default();

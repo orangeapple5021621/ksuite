@@ -89,7 +89,7 @@ fn rows(at: usize, one: &Certificate) -> Vec<Row> {
     LIST.entry(&format!("{at} {}", one.print), "\u{EB95}", if one.name.is_empty() { "Without a name" } else { &one.name }, note, || {
         let (print, name) = (one.print.clone(), one.name.clone());
         let gone = one.print.clone();
-        let mut rows = vec![Row::value("", "Valid until", crate::dates::stamp(one.until)), Row::value("", "Fingerprint", grouped(&one.print))];
+        let mut rows = vec![Row::value("", "Valid until", crate::dates::date(&crate::dates::here(one.until), None)), Row::value("", "Fingerprint", grouped(&one.print))];
         if one.has_key {
             rows.push(Row::value("", "Its key is on this PC", "It can sign"));
         }
@@ -175,6 +175,44 @@ unsafe fn fingerprint(one: *const CERT_CONTEXT) -> String {
     let (mut print, mut size) = ([0u8; 20], 20);
     let _ = CertGetCertificateContextProperty(one, CERT_HASH_PROP_ID, Some(print.as_mut_ptr().cast()), &mut size);
     print.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+/// Until when the key with this fingerprint is good, if this person has it.
+pub fn until(print: &str) -> Option<u64> {
+    let own = place(0, false).ok()?;
+    own.all().into_iter().find(|one| one.print == print && one.has_key).map(|one| one.until)
+}
+
+/// What came out of copying a key.
+pub enum Outcome {
+    Done,
+    /// It was made so that nobody can take it along.
+    Locked,
+    Failed,
+}
+
+/// Writes a certificate and its key into a file that only opens with the password.
+pub fn pack(print: &str, password: &str, to: &Path) -> Outcome {
+    match unsafe { packed(print, password) } {
+        Ok(bytes) => std::fs::write(to, bytes).map_or(Outcome::Failed, |()| Outcome::Done),
+        Err(_) => Outcome::Locked,
+    }
+}
+
+unsafe fn packed(print: &str, password: &str) -> Result<Vec<u8>> {
+    let one = place(0, false)?.find(print).ok_or_else(Error::from_thread)?;
+    let alone = Store(CertOpenStore(CERT_STORE_PROV_MEMORY, Default::default(), None, CERT_OPEN_STORE_FLAGS(0), None)?);
+    let added = CertAddCertificateContextToStore(Some(alone.0), one, CERT_STORE_ADD_ALWAYS, None);
+    let _ = CertFreeCertificateContext(Some(one));
+    added?;
+    let password = HSTRING::from(password);
+    let flags = EXPORT_PRIVATE_KEYS | REPORT_NO_PRIVATE_KEY | REPORT_NOT_ABLE_TO_EXPORT_PRIVATE_KEY;
+    let mut file = CRYPT_INTEGER_BLOB::default();
+    PFXExportCertStoreEx(alone.0, &mut file, &password, std::ptr::null(), flags)?;
+    let mut bytes = vec![0; file.cbData as usize];
+    file.pbData = bytes.as_mut_ptr();
+    PFXExportCertStoreEx(alone.0, &mut file, &password, std::ptr::null(), flags)?;
+    Ok(bytes)
 }
 
 fn save(at: usize, print: &str, to: &Path) -> Option<()> {

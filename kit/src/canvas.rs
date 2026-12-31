@@ -236,6 +236,12 @@ impl Canvas {
         Rect { x, y, w: long(r.x, r.w, x), h: long(r.y, r.h, y) }
     }
 
+    /// The same place on whole pixels, so that a picture of just that size stays sharp.
+    pub fn settled(&self, r: Rect) -> Rect {
+        let [x, y] = [r.x, r.y].map(|at| (at * self.scale).round() / self.scale);
+        Rect { x, y, ..r }
+    }
+
     fn spot(&self, at: f32) -> f32 {
         let real = at * self.scale;
         if at.fract() == 0.0 { real.round() } else { real }

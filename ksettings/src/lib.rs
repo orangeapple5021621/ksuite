@@ -1,8 +1,9 @@
-//! Settings and the Control Panel: two programs that share their pages.
+//! Settings, the Control Panel and the properties of files: programs that share their pages.
 
 mod admin;
 mod audio;
 mod dates;
+mod glyph;
 mod night;
 mod pages;
 mod picker;
@@ -26,11 +27,12 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Which of the two programs this is.
+/// Which of the programs this is.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Program {
     Settings,
     Panel,
+    File,
 }
 
 impl Program {
@@ -38,6 +40,7 @@ impl Program {
         match self {
             Self::Settings => w!("Settings"),
             Self::Panel => w!("Control Panel"),
+            Self::File => w!("Properties"),
         }
     }
 
@@ -45,6 +48,7 @@ impl Program {
         match self {
             Self::Settings => Page::Display,
             Self::Panel => Page::Panel,
+            Self::File => Page::File,
         }
     }
 
@@ -52,6 +56,7 @@ impl Program {
         match self {
             Self::Settings => (view::WIDTH, view::HEIGHT),
             Self::Panel => view::PANEL,
+            Self::File => view::FILE,
         }
     }
 }
@@ -65,6 +70,15 @@ pub fn main(program: Program) {
         [admin::SWITCH, ref change @ ..] => {
             worker::prepare();
             std::process::exit(!admin::run(change) as i32);
+        }
+        ["--file", "--shot", what, path] => {
+            pages::belong_to(Program::File);
+            view::shot(what, path);
+        }
+        ["--file", ref files @ ..] => {
+            pages::belong_to(Program::File);
+            pages::file::choose(files);
+            run(Program::File, None, None, false);
         }
         ["registry", file] => {
             pages::tools::registry::take_in(file);

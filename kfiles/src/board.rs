@@ -4,6 +4,7 @@ use crate::desk::{self, Looks, Outcome, Wish};
 use crate::folder::{self, By, Entry, Watch};
 use crate::icons::Icons;
 use crate::reception::Reception;
+use crate::screens::Sign;
 use crate::seats::{Seat, Seats};
 use crate::shell::{self, Picked, SharedDrops};
 use crate::view::{draw_band, in_two_lines};
@@ -60,7 +61,7 @@ struct Special {
     shown: bool,
 }
 
-const THIS_PC: &str = "{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+pub const THIS_PC: &str = "{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 const OWN_FILES: &str = "{59031A47-3F72-44A7-89C5-5595FE6B30EE}";
 const SPECIALS: [Special; 3] = [
     Special { class: THIS_PC, name: "This PC", shown: false },
@@ -85,12 +86,12 @@ fn specials() -> Vec<Entry> {
     SPECIALS.iter().filter(is_shown).map(entry).collect()
 }
 
-fn is_special(path: &Path) -> bool {
+pub fn is_special(path: &Path) -> bool {
     path.to_string_lossy().starts_with("::")
 }
 
 /// What Files is to show for it.
-fn place_behind(path: &Path) -> PathBuf {
+pub fn place_behind(path: &Path) -> PathBuf {
     match path.to_string_lossy().trim_start_matches("::") {
         bin::ID => bin::PLACE.into(),
         THIS_PC => crate::view::first_folder(),
@@ -156,6 +157,7 @@ pub fn run() {
     shell::accept_drops(win, drops);
     win.show(SW_SHOWNOACTIVATE);
     let _reception = Reception::new(win);
+    let _sign = Sign::new();
     kit::window::trim_memory();
     kit::window::run();
 }

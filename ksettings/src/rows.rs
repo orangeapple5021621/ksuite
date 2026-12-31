@@ -1,5 +1,6 @@
 //! What a page is made of. The pages describe themselves with these, and the view draws them.
 
+use kit::art::Art;
 use crate::pages::Page;
 use std::sync::Arc;
 
@@ -37,6 +38,17 @@ pub enum Control {
     Fold(bool),
     /// Several ways on, for a card.
     Ways(Vec<&'static str>),
+    Chart(Chart),
+}
+
+/// Squares that show whether a screen has its colours right.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Chart {
+    /// Lines of black and white around a grey that is as bright as both together.
+    Middle,
+    Dark,
+    Light,
+    Grey,
 }
 
 /// How the rows of a group lie.
@@ -45,10 +57,12 @@ pub enum Shape {
     /// One below the other.
     #[default]
     Rows,
-    /// Side by side, each with a large sign.
+    /// Side by side, each with a picture.
     Tiles,
     /// Large ones with several ways on.
     Cards,
+    /// Side by side, each with a picture above its words.
+    Charts,
 }
 
 #[derive(Clone)]
@@ -56,8 +70,8 @@ pub struct Row {
     pub glyph: &'static str,
     /// The program or file whose icon is shown instead of the glyph.
     pub icon: Option<String>,
-    /// What a tile's sign stands on.
-    pub colour: u32,
+    /// The picture of Windows that a tile shows instead of either.
+    pub art: Option<Art>,
     pub title: String,
     pub note: String,
     pub control: Control,
@@ -66,7 +80,7 @@ pub struct Row {
 
 impl Row {
     fn new(glyph: &'static str, title: impl Into<String>, control: Control, act: Option<Act>) -> Self {
-        Self { glyph, icon: None, colour: 0x5B6472, title: title.into(), note: String::new(), control, act }
+        Self { glyph, icon: None, art: None, title: title.into(), note: String::new(), control, act }
     }
 
     pub fn value(glyph: &'static str, title: impl Into<String>, value: impl Into<String>) -> Self {
@@ -140,6 +154,10 @@ impl Row {
         })))
     }
 
+    pub fn chart(chart: Chart, title: impl Into<String>, note: impl Into<String>) -> Self {
+        Self::new("", title, Control::Chart(chart), None).note(note)
+    }
+
     /// Opens something that is not part of this program.
     pub fn link(glyph: &'static str, title: impl Into<String>, target: impl Into<String>) -> Self {
         Self::program(glyph, title, target, "")
@@ -159,8 +177,8 @@ impl Row {
         Self { icon: Some(path.into()), ..self }
     }
 
-    pub fn colour(self, colour: u32) -> Self {
-        Self { colour, ..self }
+    pub fn art(self, art: Art) -> Self {
+        Self { art: Some(art), ..self }
     }
 }
 
@@ -178,6 +196,10 @@ impl Group {
 
     pub fn tiles(title: impl Into<String>, rows: Vec<Row>) -> Self {
         Self { shape: Shape::Tiles, ..Self::new(title, rows) }
+    }
+
+    pub fn charts(title: impl Into<String>, rows: Vec<Row>) -> Self {
+        Self { shape: Shape::Charts, ..Self::new(title, rows) }
     }
 
     pub fn cards(rows: Vec<Row>) -> Self {

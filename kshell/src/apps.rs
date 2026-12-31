@@ -121,6 +121,12 @@ impl Library {
         signs.nth(app.checked_sub(self.installed)?)
     }
 
+    /// Items of the Control Panel look here as they do in there.
+    pub fn art(&self, app: usize) -> Option<Sprite> {
+        let item = items().nth(app.checked_sub(self.installed + kit::pages::PAGES.len())?)?;
+        kit::art::load(&kit::art::name(item.art, ICON as f32 / kit::scale::largest()))
+    }
+
     pub fn icon(&self, app: usize) -> Option<Sprite> {
         let (file, start) = self.icons.as_ref().filter(|_| app < self.installed)?;
         let mut bytes = vec![0u8; ICON * ICON * 4];

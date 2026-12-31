@@ -110,6 +110,11 @@ impl Ask {
         folders.into_iter().flatten().find(|folder| folder.is_dir()).unwrap_or_else(|| "C:\\".into())
     }
 
+    /// What the folder is for, if the program says so.
+    pub fn question(&self) -> Option<&str> {
+        (self.mode == Mode::Folder && !["", "Open"].contains(&self.title.as_str())).then_some(&self.title)
+    }
+
     pub fn fits(&self, entry: &Entry) -> bool {
         let all = || self.types.get(self.kind).is_none_or(|t| t.endings.is_empty() || t.takes(&entry.name) || entry.ending() == "lnk");
         entry.folder || self.mode != Mode::Folder && all()

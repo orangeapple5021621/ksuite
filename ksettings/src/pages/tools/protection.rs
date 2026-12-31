@@ -105,7 +105,7 @@ fn unwatched(has_other: bool) -> Vec<Row> {
 fn firewall() -> Row {
     let profiles = Directory::open(r"root\StandardCimv2").and_then(|network| network.find("SELECT * FROM MSFT_NetFirewallProfile")).unwrap_or_default();
     let is_on = !services::is_off("mpssvc") && !profiles.is_empty() && profiles.iter().all(|profile| profile.number("Enabled") == 1);
-    Row::value("\u{E785}", "Firewall of Windows", if is_on { "On" } else { "Not everywhere on" }).note("Keeps other PCs from reaching into this one")
+    Row::inside("\u{EA18}", "Firewall of Windows", Page::Firewall).note(if is_on { "On. Keeps other PCs from reaching into this one" } else { "Not everywhere on, so other PCs may reach into this one" })
 }
 
 fn scans() -> Vec<Row> {

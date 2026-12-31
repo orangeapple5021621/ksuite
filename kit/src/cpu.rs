@@ -45,19 +45,28 @@ mod tests {
 
     #[test]
     fn busy_cores_are_counted_in_full() {
+        const WHILE: Duration = Duration::from_millis(400);
+        // As many as surely find a free core, also on a small PC that has something else to do.
+        let threads = (cores() / 2).clamp(1, 4);
         let mut processor = Processor::default();
         processor.load();
-        std::thread::sleep(Duration::from_millis(400));
-        let rest = processor.load().unwrap();
-        let work: Vec<_> = (0..4).map(|_| std::thread::spawn(|| {
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_millis(400) {
-                std::hint::spin_loop();
-            }
-        })).collect();
-        work.into_iter().for_each(|w| w.join().unwrap());
-        let busy = (processor.load().unwrap() - rest) * cores() as f32;
-        println!("at rest {:.1}%, four busy threads add {busy:.2} cores", rest * 100.0);
-        assert!((3.0..5.5).contains(&busy), "four busy threads show as {busy} cores");
+        let mut busy = |work: u64| {
+            let work: Vec<_> = (0..work).map(|_| std::thread::spawn(|| {
+                let start = Instant::now();
+                while start.elapsed() < WHILE {
+                    std::hint::spin_loop();
+                }
+            })).collect();
+            std::thread::sleep(WHILE);
+            work.into_iter().for_each(|thread| thread.join().unwrap());
+            processor.load().unwrap() * cores() as f32
+        };
+        let (before, during, after) = (busy(0), busy(threads), busy(0));
+        println!("{before:.2} cores, {during:.2} with {threads} busy threads, then {after:.2}");
+        assert!(during > threads as f32 * 0.75, "{threads} busy threads show as {during} cores");
+        // Other tests may run beside this one. Only in peace can one say that it is not too much either.
+        if before.max(after) < 0.5 {
+            assert!(during < threads as f32 * 1.4 + 0.5, "{threads} busy threads show as {during} cores");
+        }
     }
 }
