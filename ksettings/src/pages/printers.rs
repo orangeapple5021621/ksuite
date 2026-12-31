@@ -1,14 +1,13 @@
 //! Printers: which one is used, what waits in front of it, and finding new ones in the network.
 
+use super::nearby::{words, Finder, Question, Search};
 use super::tools::{ask, List};
-use super::Page;
 use crate::rows::{Group, Row};
 use crate::wmi::Directory;
 use crate::worker;
-use std::sync::Mutex;
 use windows::core::*;
 use windows::Devices::Enumeration::{DeviceInformation, DeviceInformationKind};
-use windows::Foundation::{IPropertyValue, IReference};
+use windows::Foundation::IReference;
 use windows::Win32::Graphics::Printing::*;
 
 const GLYPH: &str = "\u{E749}";
@@ -20,16 +19,8 @@ const ABOUT: &str = "System.Devices.Dnssd.TextAttributes";
 
 static LIST: List = List::new();
 
-enum Search {
-    Quiet,
-    Looking,
-    /// What each is called, and where it is.
-    Found(Vec<(String, String)>),
-    /// What is happening with this one.
-    Adding(String, &'static str),
-}
-
-static SEARCH: Mutex<Search> = Mutex::new(Search::Quiet);
+/// What each is called, and where it is.
+static FINDER: Finder<(String, String)> = Finder::new();
 
 pub fn read() -> Vec<Group> {
     let Some(names) = names() else {
@@ -69,18 +60,12 @@ fn one(name: String, usual: &str) -> Vec<Row> {
 
 fn add() -> Vec<Row> {
     let look = |label| Row::button("\u{E721}", "In this network", label, look_around).note("It has to be switched on");
-    let mut rows = match &*SEARCH.lock().unwrap() {
+    let mut rows = match &*FINDER.search() {
         Search::Quiet => vec![look("Look around")],
-        Search::Looking => vec![Row::value("\u{E721}", "In this network", "Looking around\u{2026}")],
-        Search::Adding(name, what) => vec![Row::value(GLYPH, name.as_str(), *what)],
-        Search::Found(found) => {
-            let row = |(name, place): &(String, String)| {
-                let (shown, to) = (name.clone(), place.clone());
-                Row::button(GLYPH, name.as_str(), "Add", move || begin(shown.clone(), to.clone())).note(place_only(place))
-            };
-            let again = look("Look again");
-            found.iter().map(row).chain([if found.is_empty() { again.note("Nothing was found. Is it switched on?") } else { again }]).collect()
-        }
+        Search::Busy(name, what) => vec![Row::value(GLYPH, name.as_str(), what.as_str())],
+        Search::Looking(found) => offers(found).chain([Row::value("\u{E721}", "In this network", "Looking around\u{2026}")]).collect(),
+        Search::Found(found) if found.is_empty() => vec![look("Look again").note("Nothing was found. Is it switched on?")],
+        Search::Found(found) => offers(found).chain([look("Look again")]).collect(),
     };
     rows.push(Row::field("\u{E774}", "By its address", "", r"Such as 192.168.1.20 or \\PC\printer", |text| {
         let text = text.trim();
@@ -89,6 +74,13 @@ fn add() -> Vec<Row> {
         }
     }).note("Of the printer itself, or of a PC that shares one"));
     rows
+}
+
+fn offers(found: &[(String, String)]) -> impl Iterator<Item = Row> + '_ {
+    found.iter().map(|(name, place)| {
+        let (shown, to) = (name.clone(), place.clone());
+        Row::button(GLYPH, name.as_str(), "Add", move || begin(shown.clone(), to.clone())).note(place_only(place))
+    })
 }
 
 fn place_only(place: &str) -> &str {
@@ -106,53 +98,40 @@ fn address(text: &str) -> String {
     }
 }
 
-fn set(search: Search) {
-    *SEARCH.lock().unwrap() = search;
-    worker::load(Page::Devices);
-}
-
 fn look_around() {
-    *SEARCH.lock().unwrap() = Search::Looking;
-    std::thread::spawn(|| {
-        worker::prepare();
-        set(Search::Found(nearby().unwrap_or_default()));
+    FINDER.look(vec![question()], place, |found, one| {
+        let is_new = !found.iter().any(|(_, place)| *place == one.1);
+        if is_new {
+            found.push(one);
+        }
+        is_new
     });
 }
 
-fn nearby() -> Result<Vec<(String, String)>> {
-    let wanted: Vec<HSTRING> = [ADDRESS, PORT, ABOUT].map(HSTRING::from).into();
-    let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&HSTRING::from(NEARBY), &windows_collections::IIterable::from(wanted), DeviceInformationKind::AssociationEndpointService)?.join()?;
-    let mut found: Vec<(String, String)> = Vec::new();
-    for one in all {
-        let about = one.Properties()?;
-        let value = |name: &str| about.Lookup(&HSTRING::from(name)).and_then(|value| value.cast::<IPropertyValue>());
-        let words = |name: &str| {
-            let mut words = Array::new();
-            value(name).and_then(|value| value.GetStringArray(&mut words)).map(|()| words.iter().map(HSTRING::to_string).collect::<Vec<_>>()).unwrap_or_default()
-        };
-        let Some(host) = words(ADDRESS).into_iter().find(|address| address.contains('.')) else { continue };
-        let port = about.Lookup(&HSTRING::from(PORT)).and_then(|port| port.cast::<IReference<u16>>()?.Value()).unwrap_or(631);
-        let path = words(ABOUT).iter().find_map(|line| line.strip_prefix("rp=").map(String::from)).unwrap_or("ipp/print".into());
-        let place = format!("ipp://{host}:{port}/{path}");
-        if !found.iter().any(|(_, known)| *known == place) {
-            found.push((one.Name()?.to_string(), place));
-        }
-    }
-    Ok(found)
+fn question() -> Question {
+    Question { which: NEARBY.into(), wanted: &[ADDRESS, PORT, ABOUT], kind: DeviceInformationKind::AssociationEndpointService }
+}
+
+/// What it is called, and where it is, once it has told both.
+fn place(one: &DeviceInformation) -> Option<(String, String)> {
+    let host = words(one, ADDRESS).into_iter().find(|address| address.contains('.'))?;
+    let port = one.Properties().and_then(|about| about.Lookup(&HSTRING::from(PORT))?.cast::<IReference<u16>>()?.Value()).unwrap_or(631);
+    let path = words(one, ABOUT).iter().find_map(|line| line.strip_prefix("rp=").map(String::from)).unwrap_or("ipp/print".into());
+    Some((one.Name().ok()?.to_string(), format!("ipp://{host}:{port}/{path}")))
 }
 
 fn begin(name: String, place: String) {
-    *SEARCH.lock().unwrap() = Search::Adding(name.clone(), "Adding it\u{2026}");
+    FINDER.busy(&name, "Adding it\u{2026}");
     std::thread::spawn(move || {
         worker::prepare();
         let is_shared = place.starts_with(r"\\");
         // Windows lets users add what another PC shares. For the rest somebody has to agree.
         let worked = if is_shared { connect(&place).is_ok() } else { crate::admin::ask(&["printer", &name, &place]) };
         if !worked {
-            set(Search::Adding(name, "It did not answer, or it was not allowed"));
+            FINDER.busy(&name, "It did not answer, or it was not allowed");
             std::thread::sleep(std::time::Duration::from_secs(4));
         }
-        set(Search::Quiet);
+        FINDER.set(Search::Quiet);
     });
 }
 
@@ -268,7 +247,19 @@ fn with(name: &str, rights: Option<u32>, act: impl FnOnce(PRINTER_HANDLE)) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::nearby::Nearby;
     use super::*;
+
+    /// Needs `pretend` of kpage's examples in the network.
+    #[test]
+    #[ignore = "needs a printer that listens"]
+    fn a_printer_tells_where_it_is() {
+        worker::prepare();
+        let begin = std::time::Instant::now();
+        let found = Nearby::new(&[question()]).filter_map(|one| place(&one)).find(|(name, _)| name.contains("Pretend"));
+        println!("{:?} {found:?}", begin.elapsed());
+        assert!(found.unwrap().1.ends_with(":8090/ipp/print"));
+    }
 
     #[test]
     fn addresses_are_completed() {

@@ -88,6 +88,14 @@ pub fn main(program: Program) {
             pages::tools::certificates::look_at(file);
             run(program, Some(Page::Certificates), None, false);
         }
+        ["saver", file] => {
+            pages::saver::choose(Some(file.as_ref()));
+            run(program, Some(Page::Look), None, false);
+        }
+        ["themes", file] => {
+            pages::tools::themes::look_at(file);
+            run(program, Some(Page::Themes), None, false);
+        }
         ["shares", folder] => {
             pages::tools::shares::choose(folder);
             run(program, Some(Page::Shares), None, false);

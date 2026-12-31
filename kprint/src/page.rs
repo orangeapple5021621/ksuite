@@ -1,7 +1,7 @@
 //! Puts the work on pages. The preview goes through the same steps as the printer, only smaller.
 
 use crate::printer::{Choices, Size};
-use crate::work::{Picture, Work, FEED};
+use crate::work::{Drawing, Picture, Work, FEED};
 use windows::core::{Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::*;
@@ -76,6 +76,7 @@ impl Pages {
         let mut rows: Vec<Vec<Row>> = Vec::new();
         let count = match work {
             Work::Pictures(all) => all.len(),
+            Work::Sheets(all) => all.len(),
             Work::Text { lines, font } => {
                 let room = paper.within(BORDER);
                 let most = ((room.bottom - room.top) / row_height(&paper) - if choices.numbers { 2 } else { 0 }).max(1) as usize;
@@ -113,6 +114,11 @@ impl Pages {
             Work::Pictures(all) => {
                 let (file, frame) = &all[page];
                 self.draw_picture(dc, &Picture::open(file, *frame, most)?, choices.size);
+            }
+            Work::Sheets(all) => {
+                let sheet = Drawing::open(&all[page])?;
+                let to = laid(sheet.size(), &self.paper);
+                unsafe { PlayEnhMetaFile(dc, sheet.0, &to) }.ok()?;
             }
             Work::Text { lines, font } => {
                 let room = self.paper.within(BORDER);
@@ -166,6 +172,18 @@ impl Pages {
     }
 }
 
+/// Where a sheet of so many hundredths of a millimetre lies on the paper: in the middle, and smaller only if it is
+/// larger than the paper.
+fn laid((w, h): (i32, i32), paper: &Paper) -> RECT {
+    const INCH: f32 = 2540.0;
+    let (w, h) = (w as f32 / INCH * paper.dots.0 as f32, h as f32 / INCH * paper.dots.1 as f32);
+    let (wide, high) = (paper.whole.0 as f32, paper.whole.1 as f32);
+    let by = (wide / w).min(high / h).min(1.0);
+    let (w, h) = (w * by, h * by);
+    let (x, y) = ((wide - w) / 2.0, (high - h) / 2.0);
+    RECT { left: x.round() as i32, top: y.round() as i32, right: (x + w).round() as i32, bottom: (y + h).round() as i32 }
+}
+
 /// Which part of a picture goes where on the paper.
 fn placed(pixels: (i32, i32), inches: (f32, f32), size: Size, paper: &Paper) -> (RECT, RECT) {
     let room = if size == Size::Fill { paper.reach } else { paper.within(0.25) };
@@ -201,6 +219,15 @@ mod tests {
     use super::*;
 
     const A4: Paper = Paper { whole: (2480, 3508), reach: RECT { left: 50, top: 50, right: 2430, bottom: 3458 }, dots: (300, 300) };
+
+    #[test]
+    fn sheets_keep_their_size_if_they_fit() {
+        assert_eq!(laid((21000, 29700), &A4), RECT { left: 0, top: 0, right: 2480, bottom: 3508 });
+        let small = laid((10500, 14850), &A4);
+        assert_eq!((small.right - small.left, small.left), (1240, 620), "half as wide, in the middle");
+        let large = laid((42000, 59400), &A4);
+        assert!(large.left == 0 && large.right == 2480 && large.bottom <= 3508);
+    }
 
     #[test]
     fn pictures_go_where_they_should() {

@@ -2,6 +2,7 @@
 //! and Alt+Tab, and leaves every other key alone. Without Explorer it also sees to what Explorer would answer.
 
 use crate::snap::Way;
+use crate::spaces::Step;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
@@ -26,6 +27,8 @@ pub const COMMAND: u32 = WM_APP + 29;
 pub const INSERT: u32 = WM_APP + 45;
 /// Win+D.
 pub const DESKTOP: u32 = WM_APP + 43;
+/// Another desktop; carries a `Step`.
+pub const SPACE: u32 = WM_APP + 47;
 /// Win with an arrow; carries a `Way`, and whether Shift was held.
 pub const MOVE: u32 = WM_APP + 44;
 /// Win with one of `MORE`; carries that key.
@@ -36,10 +39,10 @@ pub const LEAVE: usize = VK_F4.0 as usize;
 pub const SWITCH: u32 = WM_APP + 10;
 
 /// Keys that do something with Win and nothing else: search, the menu for the PC, accessibility, about this PC,
-/// programs in the background, the next language, everything but this window, and the pinned programs.
-const MORE: [VIRTUAL_KEY; 17] = [VK_S, VK_Q, VK_X, VK_U, VK_PAUSE, VK_B, VK_SPACE, VK_HOME, VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9];
+/// programs in the background, the next language, everything but this window, layouts, and the pinned programs.
+const MORE: [VIRTUAL_KEY; 18] = [VK_S, VK_Q, VK_X, VK_U, VK_PAUSE, VK_B, VK_SPACE, VK_HOME, VK_Z, VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9];
 /// Those of them that Explorer answers well while it is there.
-const EXPLORERS: [VIRTUAL_KEY; 3] = [VK_B, VK_SPACE, VK_HOME];
+const EXPLORERS: [VIRTUAL_KEY; 4] = [VK_B, VK_SPACE, VK_HOME, VK_Z];
 
 /// Marks the key we send ourselves.
 const OURS: usize = 0x6B73;
@@ -118,9 +121,24 @@ enum Meaning {
     Snip(Snip),
     Desktop,
     Move(Way),
+    Space(Step),
     Emoji,
     Clips,
     With(VIRTUAL_KEY),
+}
+
+impl Meaning {
+    /// Ctrl turns what is about windows into something about desktops.
+    fn with_control(self, shift: bool) -> Self {
+        Meaning::Space(match (self, shift) {
+            (Meaning::Desktop, false) => Step::New,
+            (Meaning::Move(Way::Left), false) => Step::Left,
+            (Meaning::Move(Way::Right), false) => Step::Right,
+            (Meaning::Move(Way::Left), true) => Step::TakeLeft,
+            (Meaning::Move(Way::Right), true) => Step::TakeRight,
+            (other, _) => return other,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -160,6 +178,7 @@ impl Watcher {
                     VK_D | VK_M if self.held && !repeat => return Meaning::Desktop,
                     VK_OEM_PERIOD | VK_OEM_1 if self.held && !repeat => return Meaning::Emoji,
                     VK_V if self.held && !repeat => return Meaning::Clips,
+                    VK_F4 if self.held && !repeat => return Meaning::Space(Step::Close),
                     VK_LEFT if self.held => return Meaning::Move(Way::Left),
                     VK_RIGHT if self.held => return Meaning::Move(Way::Right),
                     VK_UP if self.held => return Meaning::Move(Way::Up),
@@ -192,8 +211,17 @@ pub fn listen(target: HWND, switcher: Option<HWND>, overview: bool) {
         let hook = || SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), Some(module.into()), 0);
         let mut current = hook();
         SetTimer(None, 0, REFRESH, None);
+        let spare = if ALONE.load(Relaxed) { spare_keys() } else { Vec::new() };
+        for (id, key) in spare.iter().enumerate() {
+            let _ = RegisterHotKey(None, id as i32, MOD_WIN | MOD_NOREPEAT | key.with, key.code.0 as u32);
+        }
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
+            if message.message == WM_HOTKEY {
+                if let Some(key) = spare.get(message.wParam.0) {
+                    let _ = PostMessageW(Some(target_window()), key.message, WPARAM(key.what), LPARAM(key.more));
+                }
+            }
             if message.message == WM_TIMER {
                 // No key can arrive in between: Windows delivers them through this very loop.
                 if let Ok(old) = std::mem::replace(&mut current, hook()) {
@@ -204,6 +232,52 @@ pub fn listen(target: HWND, switcher: Option<HWND>, overview: bool) {
     });
 }
 
+struct Spare {
+    with: HOT_KEY_MODIFIERS,
+    code: VIRTUAL_KEY,
+    message: u32,
+    what: usize,
+    more: isize,
+}
+
+/// While a window of an administrator is in front, Windows keeps all keys from a listener, but not those that are
+/// registered. These only arrive if the listener has not seen them.
+fn spare_keys() -> Vec<Spare> {
+    const NONE: HOT_KEY_MODIFIERS = HOT_KEY_MODIFIERS(0);
+    let key = |with, code, message, what| Spare { with, code, message, what, more: 0 };
+    let mut keys = vec![
+        key(NONE, VK_E, FILES, 0),
+        key(NONE, VK_I, SETTINGS, 0),
+        key(NONE, VK_R, COMMAND, 0),
+        key(NONE, VK_D, DESKTOP, 0),
+        key(NONE, VK_M, DESKTOP, 0),
+        key(NONE, VK_V, INSERT, 1),
+        key(NONE, VK_OEM_PERIOD, INSERT, 0),
+        key(MOD_CONTROL, VK_D, SPACE, Step::New as usize),
+        key(MOD_CONTROL, VK_F4, SPACE, Step::Close as usize),
+    ];
+    if OVERVIEWS.load(Relaxed) {
+        keys.push(key(NONE, VK_TAB, OVERVIEW, 0));
+    }
+    if crate::notices::are_ours() {
+        keys.extend([key(NONE, VK_N, NOTICES, 0), key(NONE, VK_A, NOTICES, 0), key(NONE, VK_P, SCREENS, 0)]);
+    }
+    if SNIPS.load(Relaxed) {
+        keys.extend([(VK_S, Snip::Picture), (VK_R, Snip::Film), (VK_T, Snip::Text)].map(|(code, what)| key(MOD_SHIFT, code, SNIP, what as usize)));
+    }
+    keys.extend(MORE.map(|code| key(NONE, code, WITH, code.0 as usize)));
+    for (code, way, step, take) in [(VK_LEFT, Way::Left, Step::Left, Step::TakeLeft), (VK_RIGHT, Way::Right, Step::Right, Step::TakeRight)] {
+        keys.extend([key(MOD_CONTROL, code, SPACE, step as usize), key(MOD_CONTROL | MOD_SHIFT, code, SPACE, take as usize)]);
+        keys.extend([key(NONE, code, MOVE, way as usize), Spare { more: 1, ..key(MOD_SHIFT, code, MOVE, way as usize) }]);
+    }
+    keys.extend([key(NONE, VK_UP, MOVE, Way::Up as usize), key(NONE, VK_DOWN, MOVE, Way::Down as usize)]);
+    keys
+}
+
+fn target_window() -> HWND {
+    HWND(TARGET.load(Relaxed) as *mut _)
+}
+
 unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let info = &*(l.0 as *const KBDLLHOOKSTRUCT);
     if code == HC_ACTION as i32 && info.dwExtraInfo != OURS {
@@ -212,6 +286,7 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let meaning = match meaning {
             Meaning::Film if held(VK_SHIFT) => Meaning::Snip(Snip::Film),
             Meaning::Snip(Snip::Picture) if !held(VK_SHIFT) => Meaning::With(VK_S),
+            other if held(VK_CONTROL) => other.with_control(held(VK_SHIFT)),
             other => other,
         };
         if down && info.vkCode == VK_ESCAPE.0 as u32 && held(VK_CONTROL) && held(VK_SHIFT) && !held(VK_MENU) {
@@ -243,6 +318,11 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             return LRESULT(1);
         }
         let windows_key = [VK_LWIN, VK_RWIN].contains(&VIRTUAL_KEY(info.vkCode as u16));
+        if let (Meaning::Space(step), true) = (&meaning, ALONE.load(Relaxed) && held(VK_CONTROL) && !held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN))) {
+            press_mask();
+            send(&TARGET, SPACE, *step as usize);
+            return LRESULT(1);
+        }
         if LOOKING.load(Relaxed) && !windows_key && meaning != Meaning::Overview {
             if let Some(turn) = Turn::from_key(info.vkCode as u16, true, held(VK_SHIFT)) {
                 if down {
@@ -300,7 +380,7 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             Meaning::Move(way) if ALONE.load(Relaxed) && !held(VK_CONTROL) && !held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN)) => {
                 press_mask();
-                let _ = PostMessageW(Some(HWND(TARGET.load(Relaxed) as *mut _)), MOVE, WPARAM(way as usize), LPARAM(held(VK_SHIFT) as isize));
+                let _ = PostMessageW(Some(target_window()), MOVE, WPARAM(way as usize), LPARAM(held(VK_SHIFT) as isize));
                 return LRESULT(1);
             }
             _ => {}
@@ -405,6 +485,21 @@ mod tests {
     fn press(keys: &[(u16, bool)]) -> Vec<Meaning> {
         let mut watcher = Watcher::default();
         keys.iter().map(|(key, down)| watcher.key(*key, *down)).filter(|m| *m != Meaning::Nothing).collect()
+    }
+
+    #[test]
+    fn no_key_is_registered_twice() {
+        [&OVERVIEWS, &SNIPS].into_iter().for_each(|on| on.store(true, Relaxed));
+        let keys: Vec<(u32, u16)> = spare_keys().iter().map(|key| (key.with.0, key.code.0)).collect();
+        assert!(keys.len() > 35 && keys.iter().enumerate().all(|(i, key)| !keys[..i].contains(key)), "{keys:?}");
+    }
+
+    #[test]
+    fn ctrl_is_about_desktops() {
+        assert_eq!(Meaning::Desktop.with_control(false), Meaning::Space(Step::New));
+        assert_eq!(Meaning::Move(Way::Left).with_control(true), Meaning::Space(Step::TakeLeft));
+        assert_eq!(Meaning::Move(Way::Up).with_control(false), Meaning::Move(Way::Up));
+        assert_eq!(Meaning::Files.with_control(false), Meaning::Files);
     }
 
     #[test]

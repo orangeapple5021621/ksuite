@@ -117,7 +117,7 @@ fn run(wish: Wish) {
     match &wish {
         Wish::Open(path) | Wish::Print(path) => {
             let path = std::path::absolute(path).unwrap_or(path.clone());
-            if view::go_to_open(&path) {
+            if kit::paper::go_to(view::SHOWS, &path) {
                 return;
             }
             note.open(&path);

@@ -116,6 +116,12 @@ impl Scroll {
         self.at.to = self.at.to.clamp(0.0, most);
         self.at.step(dt, 0.22, 1.0) | self.give.step(dt, 0.38, 1.0)
     }
+
+    /// Whether the end came closer than where the view is going. Then it has to move although nobody turned the wheel, or
+    /// everything would slip away under the pointer later.
+    pub fn is_past(&self, most: f32) -> bool {
+        self.at.to > most
+    }
 }
 
 /// Where something in a list is drawn: its middle and its size.
@@ -296,6 +302,15 @@ mod tests {
         assert!(s.high.x - s.low.x > 45.0);
         while s.step(1.0 / 180.0) {}
         assert_eq!((s.low.x, s.high.x), (50.0, 90.0));
+    }
+
+    #[test]
+    fn a_shorter_list_is_noticed() {
+        let mut s = Scroll::default();
+        s.wheel(300.0, 500.0);
+        assert!(!s.is_past(300.0) && s.is_past(240.0));
+        s.step(1.0 / 180.0, 240.0);
+        assert!(!s.is_past(240.0));
     }
 
     #[test]

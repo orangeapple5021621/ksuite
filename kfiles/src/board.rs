@@ -8,7 +8,7 @@ use crate::screens::Sign;
 use crate::seats::{Seat, Seats};
 use crate::shell::{self, Picked, SharedDrops};
 use crate::view::{draw_band, in_two_lines};
-use crate::{bin, ground, work};
+use crate::{bin, ground, kinds, work};
 use kit::canvas::rgba;
 use kit::window::{key_down, later, modal};
 use kit::{theme, Align, Button, Canvas, Event, Input, Rect, Shuffle, Spot, Style, Text, View, Win};
@@ -31,6 +31,7 @@ const CHANGED: u32 = WM_APP + 3;
 const PICKED: u32 = WM_APP + 4;
 const MOVED: u32 = WM_APP + 5;
 const BIN: u32 = WM_APP + 6;
+const KINDS: u32 = WM_APP + 8;
 /// The menu of the desktop itself is wanted at this place on the screen.
 pub const MENU: u32 = WM_APP + 7;
 /// Goes off when the Recycle Bin has settled after a change.
@@ -553,6 +554,7 @@ impl Board {
                     self.choose_only(i);
                 }
                 self.press = Some(Press { at: (x, y), on: Some(i), alone: false, before: HashSet::new() });
+                win.capture(true);
             }
         }
         if button != Button::Left {
@@ -575,6 +577,7 @@ impl Board {
                     self.choose_only(i);
                 }
                 self.press = Some(Press { at: (x, y), on: Some(i), alone, before: HashSet::new() });
+                win.capture(true);
             }
             None => {
                 if !key_down(VK_CONTROL) && !key_down(VK_SHIFT) {
@@ -591,6 +594,7 @@ impl Board {
         let Some(press) = &self.press else { return };
         if press.on.is_some() {
             if (x - press.at.0).hypot(y - press.at.1) > 6.0 {
+                win.capture(false);
                 self.grabbed = press.at;
                 self.press = None;
                 let (paths, drops) = (self.picks(), self.drops.clone());
@@ -692,10 +696,12 @@ impl View for Board {
                 self.icons.start(win, PICTURES);
                 self.watches = self.folders.iter().filter_map(|folder| Watch::new(folder, win, CHANGED)).collect();
                 self.bin = bin::watch(win, BIN);
+                kinds::watch(win, KINDS);
                 self.load();
             }
             Event::User(PICTURES, ..) => self.icons.collect(),
             Event::User(CHANGED, ..) => self.load(),
+            Event::User(KINDS, ..) => self.refresh(),
             Event::User(BIN, ..) => return win.timer(SETTLED, 300, 50),
             Event::Timer(SETTLED) => {
                 win.stop_timer(SETTLED);

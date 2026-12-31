@@ -11,6 +11,7 @@ pub mod devices;
 pub mod disks;
 mod distant;
 mod drawn;
+pub mod themes;
 mod effects;
 mod encryption;
 pub mod events;
@@ -260,6 +261,7 @@ pub fn read_one(page: Page) -> Vec<Group> {
         Page::Calibrate => super::display::calibrate::read(),
         Page::Mobile => mobile::read(),
         Page::Drawn => drawn::read(),
+        Page::Themes => themes::read(),
         _ => Vec::new(),
     })
 }

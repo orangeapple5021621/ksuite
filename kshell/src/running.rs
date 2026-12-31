@@ -39,7 +39,7 @@ impl Task {
     }
 
     pub fn is_open(&self) -> bool {
-        unsafe { IsWindowVisible(self.window) }.as_bool()
+        unsafe { IsWindowVisible(self.window) }.as_bool() && kit::sight::desktop_of(self.window).is_none()
     }
 }
 
@@ -67,6 +67,7 @@ unsafe extern "system" fn came_forward(_: HWINEVENTHOOK, _: u32, window: HWND, o
     if object == OBJID_WINDOW.0 {
         remember(window);
         load_icons(&describe(window).into_iter().collect::<Vec<_>>());
+        crate::spaces::came_forward(window);
     }
 }
 
@@ -79,7 +80,7 @@ fn remember(window: HWND) {
     });
 }
 
-fn owner(window: HWND) -> HWND {
+pub fn owner(window: HWND) -> HWND {
     unsafe { GetAncestor(window, GA_ROOTOWNER) }
 }
 
@@ -130,6 +131,12 @@ pub fn list() -> Vec<Task> {
     tasks
 }
 
+pub fn last_used(windows: &[HWND]) -> Option<HWND> {
+    let mut windows = windows.to_vec();
+    RECENT.with_borrow(|recent| by_use(&mut windows, |window| owner(*window).0 as isize, recent));
+    windows.first().copied()
+}
+
 /// True if `task` is, or belongs to, the window in front.
 pub fn is_in_front(task: &Task) -> bool {
     owner(task.window) == owner(unsafe { GetForegroundWindow() })
@@ -141,9 +148,11 @@ fn by_use<T>(tasks: &mut [T], window: impl Fn(&T) -> isize, recent: &[isize]) {
 }
 
 fn describe(window: HWND) -> Option<Task> {
-    if !unsafe { is_offered(window) } {
-        return None;
-    }
+    if unsafe { is_offered(window) } { about(window) } else { None }
+}
+
+/// What is known about a window, whether it can be seen or not. None for those without a title.
+pub fn about(window: HWND) -> Option<Task> {
     let mut title = [0u16; 256];
     let length = unsafe { GetWindowTextW(window, &mut title) } as usize;
     let title = String::from_utf16_lossy(&title[..length]).trim().to_string();

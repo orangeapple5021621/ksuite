@@ -661,7 +661,7 @@ impl View {
         let main = Rect::new((w - wide) / 2.0, HEADER, wide, h - HEADER);
         self.draw_stage(c, Rect { h: STAGE, ..main });
         self.draw_shelf(c, Rect { y: main.y + STAGE + 10.0, h: main.h - STAGE - 10.0, ..main });
-        moving
+        moving || self.scroll.is_past(self.most)
     }
 
     fn hover(&mut self, c: &mut Canvas, area: Rect, radius: f32, hot: Hot) {

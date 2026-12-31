@@ -1,5 +1,6 @@
 //! Every speaker and microphone in full, and the sounds that Windows makes, instead of the Control Panel's "Sound".
 
+use super::themes::words::Sounds;
 use super::List;
 use crate::audio::{self, Device, Flag, State, ALONE, FIRST, LISTEN, NO_EFFECTS};
 use crate::pages::sound::balance;
@@ -220,6 +221,29 @@ fn wear(scheme: &str) {
         set_text(&format!(r"{}\{NOW}", event.key), "", &sound_of(&event, scheme));
     }
     set_text(SCHEMES, "", scheme);
+}
+
+/// The scheme by the name that Windows keeps, and every sound if somebody has changed one.
+pub fn now() -> Sounds {
+    let now = string(USER, SCHEMES, "").unwrap_or_default();
+    let is_changed = now == OWN || !subkeys(USER, &format!(r"{SCHEMES}\Names")).contains(&now);
+    let events = if is_changed { events() } else { Vec::new() };
+    let events = events.iter().map(|event| (event.key.trim_start_matches(SCHEMES).trim_start_matches(r"\Apps\").to_string(), sound_of(event, NOW)));
+    Sounds { scheme: string(USER, &format!(r"{SCHEMES}\Names\{now}"), "").unwrap_or_default(), events: events.filter(|(_, file)| !file.is_empty()).collect() }
+}
+
+pub fn take(sounds: &Sounds) {
+    let said = |name: &str| indirect(name).filter(|_| name.starts_with('@')).unwrap_or(name.into());
+    let wanted = said(&sounds.scheme);
+    let schemes = subkeys(USER, &format!(r"{SCHEMES}\Names"));
+    let known = schemes.into_iter().find(|scheme| string(USER, &format!(r"{SCHEMES}\Names\{scheme}"), "").is_some_and(|name| said(&name) == wanted));
+    wear(known.as_deref().unwrap_or(if sounds.events.is_empty() { WINDOWS } else { NONE }));
+    for (event, file) in &sounds.events {
+        set_text(&format!(r"{SCHEMES}\Apps\{event}\{NOW}"), "", file);
+    }
+    if !sounds.events.is_empty() {
+        keep();
+    }
 }
 
 /// Keeps the sounds as they are now under a name of their own.

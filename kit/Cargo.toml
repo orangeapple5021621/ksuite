@@ -6,6 +6,13 @@ edition = "2021"
 [features]
 # Fetching files from the internet.
 fetch = ["windows/Win32_Networking_WinHttp"]
+# Fingerprints and signatures of files.
+trust = [
+  "windows/Win32_Security_Cryptography",
+  "windows/Win32_Security_Cryptography_Catalog",
+  "windows/Win32_Security_Cryptography_Sip",
+  "windows/Win32_Security_WinTrust",
+]
 # Also from this PC, for rehearsals.
 rehearse = []
 # Playing and hearing, for the few programs that do.
@@ -28,6 +35,7 @@ workspace = true
 features = [
   "Wdk_Graphics_Direct3D",
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_Direct2D_Common",
   "Win32_Graphics_DirectComposition",
   "Win32_Graphics_DirectWrite",

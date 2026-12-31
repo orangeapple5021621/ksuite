@@ -354,6 +354,9 @@ pub fn unpack(bundle: &Bundle, home: &Path, is_wanted: &(dyn Fn(&str) -> bool + 
         }
         work.join().unwrap_or_else(|_| Err(Error::other("The files could not be unpacked.")))
     })?;
+    if home.join("settings.txt").exists() {
+        kit::settings::Settings::load();
+    }
     icons::dress(&fresh, &home.join("icons"));
     Ok(fresh)
 }

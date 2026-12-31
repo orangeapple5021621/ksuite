@@ -24,6 +24,7 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `ksettings` | Settings, and in `kcontrol` the Control Panel                  | about 8 MB     |
 | `ktask`  | Task Manager                                                      | about 8 MB     |
 | `knote`  | Notepad                                                           | about 7 MB     |
+| `kwrite` | Write: letters and other documents, in the files of Word and LibreOffice and in rich text. The editing itself is Windows' own library (`msftedit.dll`) | about 25 MB |
 | `kcalc`  | Calculator: standard, scientific, programmer, graphs, units and currencies, dates | about 7 MB |
 | `kpaint` | Paint: layers, 19 tools, 75 effects and adjustments               | about 16 MB    |
 | `kprint` | Print: a preview and everything there is to choose, for pictures and text, on paper or as a PDF | nothing, unless it is in use |
@@ -34,10 +35,12 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `kclock` | Clock: alarms, timers, stopwatch, the time elsewhere. The bar rings the alarms | nothing, unless it is in use |
 | `kstick` | Sticky Notes, from the same code as Notepad                       | about 5 MB, while one is on the desktop |
 | `krec`   | Recorder: microphone, the sound of the PC, or both                | nothing, unless it is in use |
+| `kpage`  | Scan: pages from a scanner into a PDF or pictures                 | nothing, unless it is in use |
 | `kcam`   | Camera: photos, films, QR codes                                   | nothing, unless it is in use |
 | `kremote` | Remote Desktop. The connection itself is Windows' own library (`mstscax.dll`) | nothing, unless it is in use |
 | `kfont`  | shows a font file and installs it                                 | nothing, unless it is in use |
 | `kapp`   | App Installer: shows an app package and has Windows install it    | nothing, unless it is in use |
+| `kget`   | Get: finds programs, installs them and keeps them new, from the list that `winget` uses | nothing, unless it is in use |
 | `kterm`  | Terminal: tabs, splits, looks, pictures and GIFs behind the text  | about 13 MB    |
 | `kcord`  | Kcord: a program of our own for Discord, with calls, looks and plugins | about 14 MB |
 | `tangerine` | the browser, on Chromium's engine, with a blocker built in     | about 70 MB, and what its pages take |
@@ -77,6 +80,10 @@ cursor blur, whose source it looks for in `kblur` here and then in the folder of
   the whole PC; it comes with "Leave out Explorer" and has a switch of its own there ("Let programs open Settings"). Windows
   Security does not open without Explorer either: Settings > Tools > "Virus protection" shows what it says, looks for viruses and
   has no way to switch anything off.
+- Most programs look like what Windows has for the same thing, in the highlight colour. The installer draws these icons from the
+  files of the PC (`kit/src/dress.rs`), so none of Windows' pictures are in here. What programs look like before that is in `icons`.
+- `kget` has a feature `rehearse`: with it, `KGET_FROM` names another place for the list, which then needs no signature. What ships
+  is built without it.
 - Icons of your own: `kcord.ico` in `%LOCALAPPDATA%\ksuite\icons` takes the place of Kcord's icon at the next update, and so on
   for the other programs.
 - `release.sh PROGRAM...` builds single programs for others, without the names of folders or people in them. `licences.py`
@@ -179,7 +186,11 @@ follows straight away. The file is `%LOCALAPPDATA%\ksuite\settings.txt`; every l
 | Win+Shift+T                   | copies the text in a part of the screen |
 | Alt+Tab, Alt+Shift+Tab        | next or previous window; also with the arrows or the mouse |
 | In Alt+Tab: Esc, Delete       | stay where you are, close the chosen window |
-| Win+Tab                       | every open window at once             |
+| Win+Tab                       | every open window at once, and your desktops at the top: click one, drag a window onto one, + for another |
+| Win+Ctrl+D, Win+Ctrl+F4       | another desktop, closes this one (its windows move next door) |
+| Win+Ctrl+Left, Right          | the desktop beside this one; with Shift the window in front comes along |
+| Win+Z                         | ways to put windows side by side: click the place for this one, then for the next |
+| Dragging a window to an edge  | half of the screen, a quarter in the corners, all of it at the top; Ctrl leaves it where it is |
 | Ctrl+Shift+Esc                | Task Manager                          |
 | Shift and right-click         | every entry that Windows would show   |
 | In Files: Ctrl+F              | search this folder and everything below |
@@ -403,6 +414,9 @@ how Discord should be shown, and nothing is sent to Discord before that.
   gone, Windows starts Explorer. If the guardian cannot keep the rest alive, it takes the entry back and starts Explorer itself.
 - `kshell --insert emoji|clips` are the panels for Win+. and Win+V (`kshell/src/insert`). What was copied comes from Windows' own
   history, which leaves out what password managers mark as secret. The names of the emoji are those of the Unicode standard.
+- Desktops (`kshell/src/spaces.rs`), windows that snap when they are dragged (`kshell/src/snap`), backgrounds that change
+  (`kit/src/slides.rs`) and phones in Files (`kfiles/src/phone.rs`) are Explorer's as well, so they are ours here. Windows of
+  programs that run as administrator are on every desktop.
 - What does not work without Explorer: apps from the Store that Windows shows in a frame of its own, such as the Store
   and Windows Security. Their frame needs a right that only programs of Microsoft get. Ordinary programs and newer apps are fine.
 

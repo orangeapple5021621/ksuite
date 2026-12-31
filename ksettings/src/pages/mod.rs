@@ -1,6 +1,7 @@
 //! The pages, in the order of the sidebar.
 
 mod about;
+mod accent;
 mod access;
 pub mod account;
 mod apps;
@@ -12,13 +13,16 @@ mod hello;
 mod hotspot;
 mod look;
 mod mouse;
+mod nearby;
 pub mod network;
 pub mod panel;
 pub mod notifications;
 mod pointers;
 mod power;
 pub mod printers;
+pub mod scanners;
 mod privacy;
+pub mod saver;
 mod snips;
 mod sound;
 mod storage;
@@ -99,6 +103,7 @@ pub enum Page {
     Calibrate,
     Mobile,
     Drawn,
+    Themes,
     Speech,
     Touch,
     Speed,
@@ -165,7 +170,7 @@ pub const PAGES: [(Page, &str, &str); 19] = [
 ];
 
 /// The pages behind "Tools": what they are called and for, and with which others they stand.
-pub const TOOLS: [(Page, &str, &str, &str, &str); 48] = [
+pub const TOOLS: [(Page, &str, &str, &str, &str); 49] = [
     (Page::Drivers, "Devices and drivers", "\u{E950}", "Every part of this PC, and what makes it work", "The PC"),
     (Page::Disks, "Disks", "\u{EDA2}", "Drives, their letters and sizes, checking and formatting", "The PC"),
     (Page::Pools, "Storage pools", "\u{EDA2}", "Several drives as one, or everything kept twice", "The PC"),
@@ -208,6 +213,7 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 48] = [
     (Page::Tasks, "Scheduled tasks", "\u{E823}", "What starts by itself, and when", "Windows"),
     (Page::Features, "Windows features", "\u{E9F5}", "Parts of Windows to switch on and off", "Windows"),
     (Page::Folders, "Files and folders", "\u{E8B7}", "Hidden files, endings of names, and what is remembered", "Windows"),
+    (Page::Themes, "Themes", "\u{E793}", "Background, colours, pointers and sounds all at once", "Windows"),
     (Page::Drawn, "Characters of your own", "\u{E70F}", "Draw a letter or a sign that every program can show", "Windows"),
     (Page::Indexing, "Search index", "\u{E721}", "What Windows reads beforehand to find it faster", "Windows"),
     (Page::Registry, "Registry", "\u{E8F1}", "Every setting of Windows and its programs as it is kept", "Windows"),
@@ -242,7 +248,8 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Other devices can find this PC", "private public network sharing", Page::Network),
     ("Bluetooth", "wireless headset controller", Page::Devices),
     ("Something new", "add a device pair bluetooth", Page::Devices),
-    ("Add a printer", "printers scanner", Page::Devices),
+    ("Add a printer", "printers", Page::Devices),
+    ("Add a scanner", "scanners scan paper", Page::Devices),
     ("Light or dark mode", "theme black white colours", Page::Look),
     ("Apps", "dark light mode theme", Page::Look),
     ("Windows", "dark light mode theme taskbar", Page::Look),
@@ -260,11 +267,16 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Leave out Explorer", "own desktop shell file explorer taskbar tray icons sign-in remove", Page::Look),
     ("Retire Windows' own versions", "remove notepad start task manager search original", Page::Look),
     ("Background", "wallpaper desktop picture", Page::Wallpaper),
+    ("Changes by itself", "slideshow slide show background wallpaper shuffle rotate", Page::Wallpaper),
+    ("One colour instead", "plain solid background color desktop black", Page::Wallpaper),
+    ("Screen saver", "screensaver scr idle lock password", Page::Look),
     ("Background fills the screen by", "wallpaper fit stretch position", Page::Wallpaper),
     ("Your wallpapers", "pictures folder bar gallery", Page::Wallpaper),
     ("Moving wallpaper", "live animated wallpaper engine", Page::Wallpaper),
     ("Add a font", "fonts install", Page::Look),
     ("Your fonts", "fonts installed", Page::Look),
+    ("Find more", "store install programs download winget get apps", Page::Apps),
+    ("Newer versions", "update programs upgrade winget apps", Page::Apps),
     ("Startup apps", "autostart boot", Page::Apps),
     ("Websites", "default apps browser open with", Page::Apps),
     ("PDF files", "default apps reader open with", Page::Apps),
@@ -370,6 +382,8 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Rules", "firewall advanced security inbound outbound rules wf.msc", Page::Firewall),
     ("Encrypt a folder", "efs encrypting file system cipher secret hide files", Page::Encryption),
     ("Keep a copy of the key", "efs rekeywiz certificate encrypted files backup", Page::Encryption),
+    ("Keep what you have now", "save theme look personalization", Page::Themes),
+    ("Open a theme", "deskthemepack themepack .theme file personalization", Page::Themes),
     ("Draw one", "private character editor eudcedit own letter symbol font signature", Page::Drawn),
     ("Make one from a picture", "private character editor eudcedit logo signature font", Page::Drawn),
     ("Scheduled tasks", "task scheduler taskschd", Page::Tasks),

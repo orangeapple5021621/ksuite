@@ -2,14 +2,19 @@
 //! back together once one is chosen. The pictures are live, and the graphics card moves them.
 
 mod layout;
+pub mod pane;
+mod row;
+pub mod slide;
 mod stage;
 mod swing;
 
 use crate::keys::{self, Turn};
 use crate::running::{self, Task};
+use crate::spaces;
 use kit::window::{monitor_area, switch_to};
 use kit::{rgb, rgba, scale, theme, Align, Canvas, Rect, Style, Text};
 use layout::Way;
+use row::{Row, Spot};
 use stage::{Plate, Pose, Stage};
 use std::cell::RefCell;
 use std::time::Instant;
@@ -20,6 +25,7 @@ use windows::Win32::Graphics::DirectComposition::IDCompositionGaussianBlurEffect
 use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: PCWSTR = w!("ksuite overview");
@@ -39,6 +45,11 @@ const ROUND: f32 = 12.0;
 /// The coloured frame around the chosen window.
 const FRAME: f32 = 5.0;
 const CROSS: f32 = 30.0;
+/// A window that is dragged to a desktop is this wide at the most, and follows the mouse this quickly.
+const CARRIED: f32 = 150.0;
+const FOLLOW: Feel = Feel(0.10, 0.96);
+/// The mouse has to move this far before a click becomes a drag.
+const SLACK: f32 = 6.0;
 /// Shadows are soft, so a quarter of the pixels is plenty.
 const COARSE: f32 = 4.0;
 const SHADOW: f32 = 15.0;
@@ -60,6 +71,7 @@ struct Card {
 
 struct Screen {
     host: HWND,
+    monitor: HMONITOR,
     /// In real pixels.
     area: Rect,
     scale: f32,
@@ -69,6 +81,19 @@ struct Screen {
     frame: Plate,
     cross: Plate,
     cards: Vec<Card>,
+    /// The desktops, if they are ours, and the drawing of the button that closes one.
+    row: Option<Row>,
+    button: IUnknown,
+    /// The windows of the desktop that it goes to.
+    coming: Vec<Plate>,
+}
+
+/// A window on its way to another desktop.
+struct Drag {
+    screen: usize,
+    window: HWND,
+    from: (f32, f32),
+    moving: bool,
 }
 
 struct Overview {
@@ -82,6 +107,14 @@ struct Overview {
     mouse: POINT,
     /// The window that has the keyboard.
     front: HWND,
+    drag: Option<Drag>,
+    /// It only offers windows for a part of the screen: where that is, and what puts one there.
+    offer: Option<Offer>,
+}
+
+struct Offer {
+    area: RECT,
+    take: Box<dyn Fn(HWND)>,
 }
 
 thread_local! {
@@ -103,9 +136,41 @@ pub fn key(turn: Option<Turn>) {
 }
 
 fn open_up() {
-    let overview = Overview::new(running::list());
+    let overview = Overview::new(running::list(), None);
     keys::look(overview.is_some());
     OPEN.set(overview);
+}
+
+/// Shows windows in a part of the screen. The one that is clicked gets it.
+pub fn offer(tasks: Vec<Task>, area: RECT, take: impl Fn(HWND) + 'static) {
+    leave();
+    if tasks.is_empty() || !is_possible() {
+        return;
+    }
+    // Forgets what was pressed so far.
+    keys::was_pressed(&ANYTHING);
+    let offer = Offer { area, take: Box::new(take) };
+    OPEN.set(Overview::new(tasks, Some(offer)));
+}
+
+/// The mouse and every key that is there for typing.
+const ANYTHING: [VIRTUAL_KEY; 0x5B] = {
+    let mut keys = [VK_LBUTTON; 0x5B];
+    let mut key = 8;
+    while key < keys.len() {
+        keys[key] = VIRTUAL_KEY(key as u16);
+        key += 1;
+    }
+    keys[1] = VK_RBUTTON;
+    keys
+};
+
+/// Closes it without a word, for when something else moves the windows.
+pub fn leave() {
+    let open = OPEN.with(|open| open.try_borrow_mut().ok().and_then(|mut open| open.take()));
+    if open.is_some() {
+        keys::look(false);
+    }
 }
 
 /// The visible part of a window; around it Windows keeps a few more pixels for resizing.
@@ -178,16 +243,15 @@ fn stacked() -> Vec<HWND> {
     all
 }
 
-fn host(area: Rect) -> Result<HWND> {
-    static KNOWN: std::sync::Once = std::sync::Once::new();
+/// A window over a whole screen that only the compositor draws in.
+fn make(class: PCWSTR, answer: WNDPROC, more: WINDOW_EX_STYLE, area: Rect) -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
-        KNOWN.call_once(|| {
-            let arrow = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_message), hInstance: instance, hCursor: arrow, lpszClassName: CLASS, ..Default::default() });
-        });
-        let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        CreateWindowExW(style, CLASS, w!("All windows"), WS_POPUP, area.x as i32, area.y as i32, area.w as i32, area.h as i32, None, None, Some(instance), None)
+        let arrow = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+        // The second time Windows just says that it knows the class.
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: answer, hInstance: instance, hCursor: arrow, lpszClassName: class, ..Default::default() });
+        let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | more;
+        CreateWindowExW(style, class, w!("All windows"), WS_POPUP, area.x as i32, area.y as i32, area.w as i32, area.h as i32, None, None, Some(instance), None)
     }
 }
 
@@ -206,7 +270,12 @@ unsafe extern "system" fn on_message(host: HWND, message: u32, w: WPARAM, l: LPA
     };
     match message {
         WM_MOUSEMOVE => act(&|open, screen, at| open.hover(screen, at)),
-        WM_LBUTTONUP => act(&|open, screen, at| open.click(screen, at)),
+        WM_LBUTTONDOWN => act(&|open, screen, at| open.press(screen, at)),
+        WM_LBUTTONUP => {
+            act(&|open, screen, at| open.release(screen, at));
+            let _ = ReleaseCapture();
+        }
+        WM_CAPTURECHANGED => act(&|open, _, _| open.let_go()),
         WM_MBUTTONUP => act(&|open, screen, at| if let Some(card) = open.at(screen, at) { open.close_window((screen, card)) }),
         WM_TIMER if w.0 == WATCH => act(&|open, _, _| open.tidy()),
         WM_TIMER if w.0 == GONE => {
@@ -234,17 +303,26 @@ fn cross_at(card: Rect) -> Rect {
     Rect::around(card.x + 2.0, card.y + 2.0, CROSS, CROSS)
 }
 
+/// What is left for the windows.
+fn room(whole: Rect, has_row: bool) -> Rect {
+    if has_row {
+        Rect { y: whole.y + row::TALL, h: whole.h - row::TALL - EDGE * 0.5, ..whole.inset(EDGE) }
+    } else {
+        whole.inset(EDGE)
+    }
+}
+
 fn title_at(card: Rect, wide: f32) -> Rect {
     Rect::new((card.centre().0 - wide / 2.0).round(), card.bottom() + 8.0, wide, PILL)
 }
 
 impl Screen {
-    fn new(area: Rect, scale: f32, tasks: Vec<Task>, feel: Feel) -> Result<Self> {
-        let host = host(area)?;
-        scale::at(scale, || Self::fill(host, area, scale, tasks, feel)).inspect_err(|_| _ = unsafe { DestroyWindow(host) })
+    fn new(monitor: HMONITOR, area: Rect, tasks: Vec<Task>, has_row: bool, feel: Feel) -> Result<Self> {
+        let (host, scale) = (make(CLASS, Some(on_message), Default::default(), area)?, scale::of_monitor(monitor));
+        scale::at(scale, || Self::fill(host, monitor, area, scale, tasks, has_row, feel)).inspect_err(|_| _ = unsafe { DestroyWindow(host) })
     }
 
-    fn fill(host: HWND, area: Rect, scale: f32, tasks: Vec<Task>, feel: Feel) -> Result<Self> {
+    fn fill(host: HWND, monitor: HMONITOR, area: Rect, scale: f32, tasks: Vec<Task>, has_row: bool, feel: Feel) -> Result<Self> {
         let mut stage = Stage::new(host, scale)?;
         let here = |r: Rect| counted(r, area, scale);
         let whole = here(area);
@@ -273,8 +351,8 @@ impl Screen {
         tasks.sort_by_key(|task| std::cmp::Reverse(order.iter().position(|window| *window == task.window)));
         let from: Vec<Option<Rect>> = tasks.iter().map(|task| (!unsafe { IsIconic(task.window) }.as_bool()).then(|| here(bounds(task.window)))).collect();
         let shapes: Vec<Rect> = tasks.iter().zip(&from).map(|(task, from)| from.unwrap_or_else(|| here(normal_place(task.window)))).collect();
-        let places = layout::arrange(&shapes, whole.inset(EDGE));
-        let widest: Vec<f32> = places.iter().map(|place| place.w.clamp(180.0, 420.0)).collect();
+        let places = layout::arrange(&shapes, room(whole, has_row));
+        let widest = layout::title_widths(&places);
         let (words, wide) = titles(&tasks, &widest);
         let words = stage.drawing(&words)?;
         let (shadows, parts) = shadows(&places);
@@ -299,14 +377,56 @@ impl Screen {
             let title = stage.plate(&words, row, Pose { at: title_at(places[i], wide[i]), seen: 0.0, round: 0.0 })?;
             cards.push(Card { task, from: from[i], to: places[i], picture, shadow, title, drawn: places[i] });
         }
-        let cross = stage.drawing(&cross())?;
-        let cross = stage.plate(&cross, Rect::new(0.0, 0.0, CROSS, CROSS), Pose { at: Rect::new(0.0, 0.0, CROSS, CROSS), seen: 0.0, round: 0.0 })?;
+        let button = stage.drawing(&cross())?;
+        let cross = stage.plate(&button, Rect::new(0.0, 0.0, CROSS, CROSS), Pose { at: Rect::new(0.0, 0.0, CROSS, CROSS), seen: 0.0, round: 0.0 })?;
+        let row = if has_row { Row::new(&mut stage, monitor, area, scale, &button).ok() } else { None };
         stage.settle();
-        Ok(Self { host, area, scale, stage, desktop, haze, frame, cross, cards })
+        Ok(Self { host, monitor, area, scale, stage, desktop, haze, frame, cross, cards, row, button, coming: Vec::new() })
+    }
+
+    /// Draws the desktops again, after something about them has changed.
+    fn renew_row(&mut self, feel: Feel) {
+        let Some(old) = self.row.take() else { return };
+        old.remove(&self.stage);
+        let (monitor, area, scale) = (self.monitor, self.area, self.scale);
+        self.row = scale::at(scale, || Row::new(&mut self.stage, monitor, area, scale, &self.button)).ok();
+        if let Some(row) = &mut self.row {
+            row.show(&self.stage, true, feel, Instant::now());
+        }
+        self.stage.commit();
+    }
+
+    /// Adds windows that were on another desktop before. They have no place yet.
+    fn take_in(&mut self, tasks: Vec<Task>) -> Result<()> {
+        let (area, grown) = (self.area, self.scale);
+        scale::at(grown, || {
+            for task in tasks {
+                let from = (!unsafe { IsIconic(task.window) }.as_bool()).then(|| counted(bounds(task.window), area, grown));
+                let shape = from.unwrap_or_else(|| counted(normal_place(task.window), area, grown));
+                let (words, wide) = titles(std::slice::from_ref(&task), &[shape.w.clamp(180.0, 420.0)]);
+                let words = self.stage.drawing(&words)?;
+                let (shadow, parts) = shadows(&[shape]);
+                let shadow = self.stage.drawing(&shadow)?;
+                let unseen = |at| Pose { at, seen: 0.0, round: ROUND };
+                let shadow = self.stage.plate(&shadow, parts[0], Pose { round: 0.0, ..unseen(shadow_at(shape, shape)) })?;
+                let size = stage::picture_size(task.window).unwrap_or((shape.w, shape.h));
+                let picture = self.stage.window(task.window, Rect::new(0.0, 0.0, size.0, size.1), unseen(shape))?;
+                let title = self.stage.plate(&words, Rect::new(0.0, 0.0, wide[0], PILL), Pose { round: 0.0, ..unseen(title_at(shape, wide[0])) })?;
+                self.cards.push(Card { task, from, to: shape, picture, shadow, title, drawn: shape });
+            }
+            Ok(())
+        })
     }
 
     fn whole(&self) -> Rect {
         counted(self.area, self.area, self.scale)
+    }
+
+    /// Finds a place for every card.
+    fn arrange(&mut self) {
+        let shapes: Vec<Rect> = self.cards.iter().map(|card| card.from.unwrap_or(card.to)).collect();
+        let places = layout::arrange(&shapes, room(self.whole(), self.row.is_some()));
+        self.cards.iter_mut().zip(places).for_each(|(card, place)| card.to = place);
     }
 
     /// Sends every card to its place, and the frame along with the chosen one.
@@ -328,6 +448,9 @@ impl Screen {
             let _ = stage.send(&mut card.shadow, Pose { at: shadow_at(card.to, card.drawn), seen: 1.0, round: 0.0 }, feel, now);
             let wide = card.title.width();
             let _ = stage.send(&mut card.title, Pose { at: title_at(card.to, wide), seen: 1.0, round: 0.0 }, feel, now);
+        }
+        if let Some(row) = &mut self.row {
+            row.show(stage, true, feel, now);
         }
         stage.commit();
     }
@@ -382,8 +505,41 @@ impl Screen {
             let title = Pose { seen: 0.0, ..card.title.goal() };
             let _ = stage.send(&mut card.title, title, Feel(feel.0 * 0.4, feel.1), now);
         }
-        stage.commit();
+        self.end_row(feel, now);
+        self.stage.commit();
         self.cards.iter().map(|card| card.picture.long()).fold(self.haze.long(), f32::max)
+    }
+
+    fn end_row(&mut self, feel: Feel, now: Instant) {
+        if let Some(row) = &mut self.row {
+            row.show(&self.stage, false, feel, now);
+        }
+    }
+
+    /// These windows go, and those of another desktop are there instead.
+    fn exchange(&mut self, coming: &[HWND], feel: Feel, now: Instant) -> f32 {
+        let (stage, whole) = (&self.stage, self.whole());
+        let _ = stage.send(&mut self.haze, Pose { at: whole, seen: if self.desktop.is_empty() { 1.0 } else { 0.0 }, round: 0.0 }, feel, now);
+        for (_, blur) in &self.desktop {
+            let _ = stage.blur(blur, BLUR, 0.0, feel);
+        }
+        let old = self.cards.iter_mut().flat_map(|card| [&mut card.picture, &mut card.shadow, &mut card.title]);
+        for plate in old.chain([&mut self.frame, &mut self.cross]) {
+            let pose = Pose { seen: 0.0, ..plate.goal() };
+            let _ = stage.send(plate, pose, Feel(feel.0 * 0.6, feel.1), now);
+        }
+        let new: Vec<Plate> = coming.iter().filter_map(|window| {
+            let mut plate = slide::picture(stage, *window, self.area, self.scale, 0.0)?;
+            let pose = plate.goal();
+            let _ = plate.jump(Pose { at: pose.at.inset(pose.at.w * 0.03), seen: 0.0, ..pose });
+            let _ = stage.send(&mut plate, pose, feel, now);
+            Some(plate)
+        }).collect();
+        self.end_row(feel, now);
+        self.stage.commit();
+        let long = new.iter().map(Plate::long).fold(self.haze.long(), f32::max);
+        self.coming = new;
+        long
     }
 }
 
@@ -392,27 +548,37 @@ impl Drop for Screen {
         // The pictures have to be handed back while the window they are shown in is still there.
         self.cards.clear();
         self.desktop.clear();
+        self.coming.clear();
         self.stage.empty();
         let _ = unsafe { DestroyWindow(self.host) };
     }
 }
 
 impl Overview {
-    fn new(tasks: Vec<Task>) -> Option<Self> {
-        let front = tasks.first()?.window;
-        let mut lively = BOOL(1);
-        let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut lively as *mut _ as *mut _), Default::default()) };
-        let still = !lively.as_bool();
+    fn new(tasks: Vec<Task>, offer: Option<Offer>) -> Option<Self> {
+        let front = tasks.first().map(|task| task.window);
+        if front.is_none() && !keys::is_alone() {
+            return None;
+        }
+        let still = !kit::window::may_animate();
         let spread = if still { Feel(0.01, 0.9) } else { SPREAD };
         let mut made = Vec::new();
-        for (monitor, area) in screens() {
-            let here = tasks.iter().filter(|task| unsafe { MonitorFromWindow(task.window, MONITOR_DEFAULTTONEAREST) } == monitor);
-            made.push(Screen::new(area, scale::of_monitor(monitor), here.cloned().collect(), spread).ok()?);
+        match &offer {
+            Some(offer) => {
+                let monitor = unsafe { MonitorFromRect(&offer.area, MONITOR_DEFAULTTONEAREST) };
+                made.push(Screen::new(monitor, rect(offer.area), tasks, false, spread).ok()?);
+            }
+            None => {
+                for (monitor, area) in screens() {
+                    let here = tasks.iter().filter(|task| unsafe { MonitorFromWindow(task.window, MONITOR_DEFAULTTONEAREST) } == monitor);
+                    made.push(Screen::new(monitor, area, here.cloned().collect(), keys::is_alone(), spread).ok()?);
+                }
+            }
         }
         let mut mouse = POINT::default();
         let _ = unsafe { GetCursorPos(&mut mouse) };
-        let mut overview = Self { screens: made, chosen: None, closing: false, still, mouse, front: unsafe { GetForegroundWindow() } };
-        overview.chosen = overview.find(front);
+        let mut overview = Self { screens: made, chosen: None, closing: false, still, mouse, front: unsafe { GetForegroundWindow() }, drag: None, offer };
+        overview.chosen = front.and_then(|front| overview.find(front));
         // The pictures need a moment to arrive, and until then the real windows are still to be seen.
         let _ = unsafe { DwmFlush() };
         for screen in &overview.screens {
@@ -446,10 +612,10 @@ impl Overview {
         let (cards, places) = self.places();
         let at = cards.iter().position(|card| Some(*card) == self.chosen);
         let count = cards.len();
-        let step = |by: usize| at.map_or(0, |at| (at + by) % count);
+        let step = |by: usize| at.map_or(0, |at| (at + by) % count.max(1));
         let to = match turn {
             Some(Turn::Next) => Some(step(1)),
-            Some(Turn::Back) => Some(step(count - 1)),
+            Some(Turn::Back) => Some(step(count.saturating_sub(1))),
             Some(Turn::Left) => layout::next(&places, at.unwrap_or(0), Way::Left),
             Some(Turn::Right) => layout::next(&places, at.unwrap_or(0), Way::Right),
             Some(Turn::Up) => layout::next(&places, at.unwrap_or(0), Way::Up),
@@ -458,8 +624,8 @@ impl Overview {
             Some(Turn::Close) => return self.chosen.into_iter().for_each(|card| self.close_window(card)),
             Some(Turn::Cancel) | None => return self.finish(None),
         };
-        if let Some(to) = to {
-            self.choose(Some(cards[to]));
+        if let Some(card) = to.and_then(|to| cards.get(to)) {
+            self.choose(Some(*card));
         }
     }
 
@@ -491,6 +657,15 @@ impl Overview {
         if std::mem::replace(&mut self.mouse, mouse) == mouse {
             return;
         }
+        if self.drag.is_some() {
+            return self.carry(screen, at);
+        }
+        let place = &mut self.screens[screen];
+        if let Some(row) = &mut place.row {
+            let over = row.at(at);
+            row.hover(&place.stage, over, false);
+            place.stage.commit();
+        }
         if self.on_cross(screen, at).is_none() {
             if let Some(card) = self.at(screen, at) {
                 self.choose(Some((screen, card)));
@@ -498,7 +673,102 @@ impl Overview {
         }
     }
 
+    fn press(&mut self, screen: usize, at: (f32, f32)) {
+        let card = self.at(screen, at).filter(|_| self.on_cross(screen, at).is_none() && self.screens[screen].row.is_some());
+        self.drag = card.map(|card| Drag { screen, window: self.screens[screen].cards[card].task.window, from: at, moving: false });
+    }
+
+    /// The window that is dragged gets small and follows the mouse.
+    fn carry(&mut self, screen: usize, at: (f32, f32)) {
+        let Some(drag) = self.drag.as_mut().filter(|drag| drag.screen == screen) else { return };
+        let begins = !drag.moving;
+        if begins && (at.0 - drag.from.0).hypot(at.1 - drag.from.1) < SLACK {
+            return;
+        }
+        drag.moving = true;
+        let window = drag.window;
+        let place = &mut self.screens[screen];
+        let Some(card) = place.cards.iter_mut().find(|card| card.task.window == window) else { return };
+        let now = Instant::now();
+        if begins {
+            let _ = unsafe { SetCapture(place.host) };
+            let _ = place.stage.raise(&card.picture);
+            for plate in [&mut card.shadow, &mut card.title, &mut place.frame, &mut place.cross] {
+                let pose = Pose { seen: 0.0, ..plate.goal() };
+                let _ = place.stage.send(plate, pose, FADE, now);
+            }
+        }
+        let wide = (card.to.w * 0.5).min(CARRIED);
+        let small = Rect::around(at.0, at.1, wide, wide * card.to.h / card.to.w);
+        let _ = place.stage.send(&mut card.picture, Pose { at: small, seen: 0.92, round: 6.0 }, FOLLOW, now);
+        if let Some(row) = &mut place.row {
+            let over = row.at(at);
+            row.hover(&place.stage, over, true);
+        }
+        place.stage.commit();
+    }
+
+    fn release(&mut self, screen: usize, at: (f32, f32)) {
+        let Some(drag) = self.drag.take().filter(|drag| drag.moving) else { return self.click(screen, at) };
+        let over = self.screens[drag.screen].row.as_ref().and_then(|row| row.at(at));
+        let to = match over {
+            Some(Spot::Space(to) | Spot::Close(to)) => Some(to),
+            Some(Spot::More) => spaces::add(),
+            None => None,
+        };
+        let now = spaces::all().now;
+        if let Some(to) = to.filter(|to| *to != now) {
+            spaces::send(drag.window, to);
+            self.tidy();
+        }
+        self.settle();
+    }
+
+    /// Windows took the mouse away in the middle of it.
+    fn let_go(&mut self) {
+        if self.drag.take().is_some_and(|drag| drag.moving) {
+            self.settle();
+        }
+    }
+
+    /// Everything goes to its place, and the row shows what is where now.
+    fn settle(&mut self) {
+        let (chosen, now) = (self.chosen, Instant::now());
+        for (i, screen) in self.screens.iter_mut().enumerate() {
+            screen.renew_row(Feel(0.01, 0.9));
+            screen.spread(on(i, chosen), POINT_OUT, FADE, now);
+        }
+    }
+
+    fn click_row(&mut self, spot: Spot) {
+        match spot {
+            Spot::Space(to) if to == spaces::all().now => self.finish(None),
+            Spot::Space(to) => self.finish_on(to),
+            Spot::More => {
+                spaces::add();
+                self.settle();
+            }
+            Spot::Close(gone) => {
+                spaces::close(gone);
+                let all = running::list();
+                for i in 0..self.screens.len() {
+                    let monitor = self.screens[i].monitor;
+                    let is_new = |task: &&Task| self.find(task.window).is_none() && unsafe { MonitorFromWindow(task.window, MONITOR_DEFAULTTONEAREST) } == monitor;
+                    let new: Vec<Task> = all.iter().filter(is_new).cloned().collect();
+                    if !new.is_empty() {
+                        let _ = self.screens[i].take_in(new);
+                        self.screens[i].arrange();
+                    }
+                }
+                self.settle();
+            }
+        }
+    }
+
     fn click(&mut self, screen: usize, at: (f32, f32)) {
+        if let Some(spot) = self.screens[screen].row.as_ref().and_then(|row| row.at(at)) {
+            return self.click_row(spot);
+        }
         match (self.on_cross(screen, at), self.at(screen, at)) {
             (Some(card), _) => self.close_window(card),
             (None, card) => self.finish(card.map(|card| (screen, card))),
@@ -512,9 +782,18 @@ impl Overview {
 
     /// Windows that have closed go, and the others use the room.
     fn tidy(&mut self) {
+        if let Some(offer) = &self.offer {
+            let mut at = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut at) };
+            let is_away = !rect(offer.area).has(at.x as f32, at.y as f32);
+            // Whoever clicks elsewhere or types has something better to do.
+            if keys::was_pressed(&ANYTHING[8..]) || (keys::was_pressed(&ANYTHING[..2]) && is_away) {
+                return self.finish(None);
+            }
+        }
         // Something new wants an answer, like whether to save, and must not stay hidden.
         let front = unsafe { GetForegroundWindow() };
-        if std::mem::replace(&mut self.front, front) != front && !front.is_invalid() && self.find(front).is_none() && !desktops().contains(&front) {
+        if std::mem::replace(&mut self.front, front) != front && !front.is_invalid() && self.find(front).is_none() && !kit::sight::is_desktop_part(front) {
             return self.finish(None);
         }
         let chosen = self.chosen.map(|(screen, card)| self.screens[screen].cards[card].task.window);
@@ -530,9 +809,8 @@ impl Overview {
             if screen.cards.len() == count {
                 continue;
             }
-            let shapes: Vec<Rect> = screen.cards.iter().map(|card| card.from.unwrap_or(card.to)).collect();
-            let places = layout::arrange(&shapes, screen.whole().inset(EDGE));
-            screen.cards.iter_mut().zip(places).for_each(|(card, place)| card.to = place);
+            screen.arrange();
+            screen.renew_row(Feel(0.01, 0.9));
             let still_there = screen.cards.iter().position(|card| Some(card.task.window) == chosen);
             screen.spread(still_there, SPREAD, FADE, now);
             moved = true;
@@ -540,7 +818,7 @@ impl Overview {
         if !moved {
             return;
         }
-        if self.screens.iter().all(|screen| screen.cards.is_empty()) {
+        if self.screens.iter().all(|screen| screen.cards.is_empty() && screen.row.is_none()) {
             return self.finish(None);
         }
         self.chosen = chosen.and_then(|window| self.find(window));
@@ -551,12 +829,41 @@ impl Overview {
         }
     }
 
+    /// Goes to another desktop.
+    fn finish_on(&mut self, to: usize) {
+        self.closing = true;
+        keys::look(false);
+        spaces::change(to);
+        let coming: Vec<HWND> = spaces::here().into_iter().rev().filter(|window| slide::can_be_seen(*window)).collect();
+        let feel = if self.still { Feel(0.01, 0.9) } else { GATHER };
+        let now = Instant::now();
+        let long = self.screens.iter_mut().map(|screen| {
+            let _ = unsafe { KillTimer(Some(screen.host), WATCH) };
+            let scale = screen.scale;
+            scale::at(scale, || screen.exchange(&coming, feel, now))
+        });
+        let long = long.fold(0.0, f32::max);
+        self.leave_in(long);
+    }
+
+    fn leave_in(&self, long: f32) {
+        if let Some(screen) = self.screens.first() {
+            unsafe { SetTimer(Some(screen.host), GONE, (long * 700.0) as u32 + 15, None) };
+        }
+    }
+
     fn finish(&mut self, card: Option<(usize, usize)>) {
         self.closing = true;
         keys::look(false);
         let feel = if self.still { Feel(0.01, 0.9) } else { GATHER };
         if let Some((screen, card)) = card {
-            switch_to(self.screens[screen].cards[card].task.window);
+            let screen = &mut self.screens[screen];
+            let card = &mut screen.cards[card];
+            if let Some(offer) = &self.offer {
+                (offer.take)(card.task.window);
+                card.from = Some(screen_part(offer.area, screen.area, screen.scale));
+            }
+            switch_to(card.task.window);
         }
         let now = Instant::now();
         let long = self.screens.iter_mut().enumerate().map(|(i, screen)| {
@@ -564,10 +871,12 @@ impl Overview {
             screen.gather(on(i, card), feel, now)
         });
         let long = long.fold(0.0, f32::max);
-        if let Some(screen) = self.screens.first() {
-            unsafe { SetTimer(Some(screen.host), GONE, (long * 700.0) as u32 + 15, None) };
-        }
+        self.leave_in(long);
     }
+}
+
+fn screen_part(part: RECT, area: Rect, scale: f32) -> Rect {
+    counted(rect(part), area, scale)
 }
 
 /// The card, if it is on this screen.

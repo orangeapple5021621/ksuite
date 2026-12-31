@@ -349,6 +349,68 @@ def parcel(size):
     return picture.resize((size, size), Image.LANCZOS)
 
 
+def pen(size):
+    """An orange pen on a white sheet, on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    dark, white, orange, pale = (29, 29, 31, 255), (255, 255, 255, 255), (255, 148, 61, 255), (186, 186, 192, 255)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=dark)
+    draw.rounded_rectangle((s * 0.22, s * 0.2, s * 0.68, s * 0.8), s * 0.075, fill=white)
+    if size >= 24:
+        for y, right in ((0.32, 0.58), (0.43, 0.5), (0.54, 0.42)):
+            draw.rounded_rectangle((s * 0.3, s * y, s * right, s * (y + 0.045)), s * 0.022, fill=pale)
+
+    def stick(start, end, half, fill):
+        """A bar on the rising diagonal; places are shares of the way from its tip to its top."""
+        (x0, y0), (x1, y1) = (0.41, 0.69), (0.82, 0.28)
+        at = lambda t, side: (s * (x0 + (x1 - x0) * t + side * half), s * (y0 + (y1 - y0) * t + side * half))
+        draw.polygon([at(start, -1), at(end, -1), at(end, 1), at(start, 1)], fill=fill)
+
+    edge = 0.035 if size >= 24 else 0.05
+    stick(-0.02, 1.08, 0.065 + edge, dark)
+    draw.polygon([(s * 0.41, s * 0.69), (s * (0.492 - 0.065), s * (0.608 - 0.065)), (s * (0.492 + 0.065), s * (0.608 + 0.065))], fill=orange)
+    stick(0.2, 0.78, 0.065, orange)
+    stick(0.84, 1, 0.065, orange)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def sweep(size):
+    """A white sheet with the orange light of a scanner across it, on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    dark, white, orange, pale = (29, 29, 31, 255), (255, 255, 255, 255), (255, 148, 61, 255), (186, 186, 192, 255)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=dark)
+    draw.rounded_rectangle((s * 0.27, s * 0.19, s * 0.73, s * 0.81), s * 0.075, fill=white)
+    if size >= 24:
+        for y, right in ((0.3, 0.63), (0.4, 0.55)):
+            draw.rounded_rectangle((s * 0.36, s * y, s * right, s * (y + 0.045)), s * 0.022, fill=pale)
+    edge = 0.045 if size >= 24 else 0.06
+    draw.rectangle((s * 0.2, s * (0.54 - edge), s * 0.8, s * (0.62 + edge)), fill=dark)
+    draw.rounded_rectangle((s * 0.16, s * 0.54, s * 0.84, s * 0.62), s * 0.04, fill=orange)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def bag(size):
+    """A white bag with an orange arrow into it, on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    dark, white, orange = (29, 29, 31, 255), (255, 255, 255, 255), (255, 148, 61, 255)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=dark)
+    thick = s * (0.05 if size >= 24 else 0.07)
+    draw.arc((s * 0.36, s * 0.17, s * 0.64, s * 0.49), 180, 360, fill=white, width=round(thick))
+    draw.rounded_rectangle((s * 0.22, s * 0.34, s * 0.78, s * 0.82), s * 0.085, fill=white)
+    half = s * (0.036 if size >= 24 else 0.05)
+    draw.rounded_rectangle((s * 0.5 - half, s * 0.43, s * 0.5 + half, s * 0.62), half, fill=orange)
+    draw.polygon([(s * 0.37, s * 0.57), (s * 0.63, s * 0.57), (s * 0.5, s * 0.72)], fill=orange)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
 def version(name, description):
     fixed = struct.pack('<13I', 0xFEEF04BD, 0x10000, 0x10000, 0, 0x10000, 0, 0x3F, 0, 0x40004, 1, 0, 0, 0)
     fields = {'CompanyName': 'K Suite', 'FileDescription': description, 'FileVersion': '1.0', 'InternalName': name, 'ProductName': 'K Suite', 'ProductVersion': '1.0'}
@@ -358,10 +420,16 @@ def version(name, description):
     return block('VS_VERSION_INFO', fixed, table + language, is_text=False)
 
 
-def write(name, description, images):
-    blobs = [encode(i) for i in images]
-    group = struct.pack('<HHH', 0, 1, len(blobs)) + b''.join(e + struct.pack('<H', i) for i, e in enumerate(entries(images, blobs), 1))
-    save(name, b''.join(resource(3, i, blob) for i, blob in enumerate(blobs, 1)) + resource(14, 1, group) + resource(16, 1, version(name, description)) + resource(24, 1, MANIFEST))
+def icon(number, images):
+    """The installer may exchange the first icon of a program; the numbers of others have to stay clear of it."""
+    blobs, first = [encode(i) for i in images], (number - 1) * 100 + 1
+    group = struct.pack('<HHH', 0, 1, len(blobs)) + b''.join(e + struct.pack('<H', i) for i, e in enumerate(entries(images, blobs), first))
+    return b''.join(resource(3, i, blob) for i, blob in enumerate(blobs, first)) + resource(14, number, group)
+
+
+def write(name, description, *icons):
+    pictures = b''.join(icon(number, images) for number, images in enumerate(icons, 1))
+    save(name, pictures + resource(16, 1, version(name, description)) + resource(24, 1, MANIFEST))
 
 
 def write_library(name, description):
@@ -376,19 +444,22 @@ def save(name, resources):
 
 write('kshell', 'Bar and Start menu', [glyph(0xE8A9, n) for n in SIZES])
 write('ktask', 'Task Manager', [glyph(0xEEA1, n) for n in SIZES])
+write('kwrite', 'Write', [pen(n) for n in SIZES])
 write('knote', 'Notepad', [note(n) for n in SIZES])
 write('kcalc', 'Calculator', [glyph(0xE8EF, n) for n in SIZES])
 write('kclock', 'Clock', [dial(n) for n in SIZES])
 write('kfont', 'Font', [letter(n) for n in SIZES])
 write('kremote', 'Remote Desktop', [far(n) for n in SIZES])
 write('kapp', 'App Installer', [parcel(n) for n in SIZES])
+write('kget', 'Get', [bag(n) for n in SIZES])
+write('kpage', 'Scan', [sweep(n) for n in SIZES])
 write('kcam', 'Camera', [lens(n) for n in SIZES])
 write('krec', 'Recorder', [voice(n) for n in SIZES])
 write('kstick', 'Sticky Notes', [stick(n) for n in SIZES])
 write('kterm', 'Terminal', [terminal(n) for n in SIZES])
 write('kcord', 'Kcord', [chat(n) for n in SIZES])
 write('kpaint', 'Paint', [paint(n) for n in SIZES])
-write('kfiles', 'Files', [folder(n) for n in SIZES])
+write('kfiles', 'Files', [folder(n) for n in SIZES], [folder(n) for n in SIZES])
 write('kmusic', 'Kify', [glyph(0xEC4F, n) for n in SIZES])
 write('ksettings', 'Settings', [glyph(0xE713, n) for n in SIZES])
 write('kcontrol', 'Control Panel', [levels(n) for n in SIZES])

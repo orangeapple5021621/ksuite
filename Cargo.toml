@@ -2,13 +2,13 @@
 resolver = "2"
 # Only there in a shared copy, and built by itself.
 exclude = ["kblur"]
-members = ["kit", "kshell", "ktask", "ksettings", "kapp", "kfiles", "kfont", "knote", "kcalc", "kcam", "kclock", "kterm", "kcord", "kcord/plugins/sdk", "kcord/plugins/example", "kcord/plugins/template", "kdesk", "kpaint", "kpick", "kplay", "kprint", "krec", "kremote", "kway", "ksetup", "kmusic", "kmic", "ksound", "ksnip", "kview", "kwall", "tangerine", "tangerine/fruit", "tangerine/shield", "tangerine/brand"]
+members = ["kit", "kshell", "ktask", "ksettings", "kapp", "kfiles", "kfont", "kget", "knote", "kcalc", "kcam", "kclock", "kterm", "kcord", "kcord/plugins/sdk", "kcord/plugins/example", "kcord/plugins/template", "kdesk", "kpage", "kpaint", "kpick", "kplay", "kprint", "krec", "kremote", "kway", "ksetup", "kmusic", "kmic", "ksound", "ksnip", "kview", "kwall", "kwrite", "tangerine", "tangerine/fruit", "tangerine/shield", "tangerine/brand"]
 # The browser needs its engine, which `tangerine/engine.sh` fetches.
-default-members = ["kit", "kshell", "ktask", "ksettings", "kapp", "kfiles", "kfont", "knote", "kcalc", "kcam", "kclock", "kterm", "kcord", "kdesk", "kpaint", "kpick", "kplay", "kprint", "krec", "kremote", "kway", "ksetup", "kmusic", "kmic", "ksound", "ksnip", "kview", "kwall"]
+default-members = ["kit", "kshell", "ktask", "ksettings", "kapp", "kfiles", "kfont", "kget", "knote", "kcalc", "kcam", "kclock", "kterm", "kcord", "kdesk", "kpage", "kpaint", "kpick", "kplay", "kprint", "krec", "kremote", "kway", "ksetup", "kmusic", "kmic", "ksound", "ksnip", "kview", "kwall", "kwrite"]
 
 # One number for everything. An installed suite takes a release for new if this is higher than its own.
 [workspace.package]
-version = "1.12.0"
+version = "1.13.0"
 
 [workspace.dependencies]
 kit = { path = "kit" }

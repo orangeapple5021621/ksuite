@@ -659,27 +659,12 @@ fn notes_of(text: &mut Text, group: &Group, window: f32) -> Vec<Vec<String>> {
     }
     let wide = cells(group, &[], w).first().map_or(w, |cell| cell.w);
     let room = if group.shape == Shape::Charts { wide - 28.0 } else { beside_sign(wide) };
-    group.rows.iter().map(|row| broken(text, &row.note, SMALL, room, TILE_LINES - 1)).collect()
+    group.rows.iter().map(|row| text.in_lines(&row.note, SMALL, room, TILE_LINES - 1)).collect()
 }
 
 /// The room for words next to the picture of a tile that is `wide`.
 fn beside_sign(wide: f32) -> f32 {
     (wide - 77.0).max(40.0)
-}
-
-/// Words in lines of that width, `most` of them at the most.
-fn broken(text: &mut Text, words: &str, style: Style, room: f32, most: usize) -> Vec<String> {
-    if words.is_empty() || text.width(words, style) <= room {
-        return vec![words.into()];
-    }
-    let starts: Vec<usize> = text.rows(words, style, room).into_iter().map(|start| start as usize).collect();
-    let ends = starts.iter().skip(1).copied().chain([words.len()]);
-    let mut lines: Vec<String> = starts.iter().zip(ends).map(|(from, to)| words[*from..to].trim_end().to_string()).collect();
-    if lines.len() > most {
-        lines.truncate(most - 1);
-        lines.push(text.fit(&words[starts[most - 1]..], style, room));
-    }
-    lines
 }
 
 /// The note of a row of width `w` in as many lines as it needs next to the control.
@@ -689,7 +674,7 @@ fn lines_of(text: &mut Text, row: &Row, w: f32) -> Vec<String> {
     }
     let room = (w - LEFT - beside(text, &row.control, w) - 16.0).max(40.0);
     let has_room = matches!(&row.control, Control::Value(value) if value.is_empty());
-    broken(text, &row.note, SMALL, room, if has_room { usize::MAX } else { LINES })
+    text.in_lines(&row.note, SMALL, room, if has_room { usize::MAX } else { LINES })
 }
 
 /// How much of the right end of a row its control takes at rest.
@@ -1129,7 +1114,7 @@ impl View {
             }
             return;
         }
-        let title = broken(&mut self.text, &row.title, PLAIN, room, TILE_LINES - 1);
+        let title = self.text.in_lines(&row.title, PLAIN, room, TILE_LINES - 1);
         let mut notes: Vec<String> = self.rooms[at.0].notes[at.1].iter().filter(|line| !line.is_empty()).cloned().collect();
         let most = TILE_LINES - title.len();
         if notes.len() > most {

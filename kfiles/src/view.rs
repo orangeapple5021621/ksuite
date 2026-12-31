@@ -1,6 +1,7 @@
 //! The window: places on the left, files on the right, everything else on demand.
 
 use crate::ask::{Ask, Mode};
+use crate::phone::{self, Meets};
 use crate::{archive, bin, unpack};
 use crate::folder::{self, By, Entry, Search, Watch};
 use crate::icons::Icons;
@@ -23,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const START: u32 = WM_APP + 1;
 const LOADED: u32 = WM_APP + 2;
-const CHANGED: u32 = WM_APP + 3;
+pub const CHANGED: u32 = WM_APP + 3;
 const FOUND: u32 = WM_APP + 4;
 const PICTURES: u32 = WM_APP + 5;
 const PICKED: u32 = WM_APP + 6;
@@ -38,10 +39,16 @@ const ABOVE: u32 = WM_APP + 10;
 /// Comes with a boxed folder that was just unpacked, or with a list of files that were unpacked to be copied.
 const UNPACKED: u32 = WM_APP + 11;
 const TAKEN: u32 = WM_APP + 12;
+/// The phones and cameras are known.
+const PHONES: u32 = WM_APP + 13;
 /// Goes off once the first folder has faded in.
 const ARRIVED: usize = 1;
 /// Goes off when the Recycle Bin has settled after a change.
 const SETTLED: usize = 2;
+/// Goes off when nothing was plugged in or out for a moment.
+const PLUGGED: usize = 3;
+/// Goes off to try a phone again that did not show its files.
+const AGAIN: usize = 4;
 
 const HEADER: f32 = 58.0;
 const SIDE: f32 = 204.0;
@@ -205,7 +212,8 @@ pub struct Files {
     all: Vec<Entry>,
     found: Vec<Entry>,
     entries: Vec<Entry>,
-    loading: Option<Receiver<std::io::Result<Vec<Entry>>>>,
+    /// With whether that is all.
+    loading: Option<Receiver<(std::io::Result<Vec<Entry>>, bool)>>,
     problem: Option<String>,
     watches: Vec<Watch>,
     listing: Option<Listing>,
@@ -256,6 +264,9 @@ pub fn first_folder() -> PathBuf {
 fn name_of(folder: &Path) -> String {
     if bin::is(folder) {
         return "Recycle Bin".into();
+    }
+    if phone::is(folder) && folder.parent().is_none_or(|above| above.as_os_str().is_empty()) {
+        return "Phones and cameras".into();
     }
     folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().trim_end_matches('\\').to_string()
 }
@@ -313,9 +324,9 @@ impl Files {
 
     /// Chooses files for another program instead of just showing them.
     pub fn asked(mut self, ask: Ask) -> Self {
-        self.places.retain(|place| place.kind != Kind::Bin);
         self.field = (ask.mode == Mode::Save).then_some(Field::Save);
         self.ask = Some(ask);
+        self.places = self.places_now();
         self
     }
 
@@ -340,6 +351,13 @@ impl Files {
     fn out_of(&self, i: usize) -> Arrival {
         let icon = self.home(i);
         Arrival::Into(icon.x, icon.y - self.scroll.x())
+    }
+
+    /// Without what no other program can take files from, while one waits for some.
+    fn places_now(&self) -> Vec<Place> {
+        let mut all = places::all();
+        all.retain(|place| self.ask.is_none() || !matches!(place.kind, Kind::Bin | Kind::Phone));
+        all
     }
 
     fn move_to(&mut self, win: Win, to: PathBuf) {
@@ -385,6 +403,7 @@ impl Files {
         self.watches = match &self.inside {
             Some(place) => place.archive.parent().and_then(|folder| Watch::new(folder, win, CHANGED)).into_iter().collect(),
             None if self.in_bin() => bin::watch(win, BIN),
+            None if phone::is(&self.here) => Vec::new(),
             None => [Watch::new(&self.here, win, CHANGED), Watch::above(&self.here, win, ABOVE)].into_iter().flatten().collect(),
         };
         if self.ask.is_none() {
@@ -401,15 +420,25 @@ impl Files {
         let (send, answer) = channel();
         let (here, inside, window) = (self.here.clone(), self.inside.clone(), win.hwnd.0 as isize);
         std::thread::spawn(move || {
-            let _ = send.send(match inside {
+            let win = Win { hwnd: HWND(window as *mut _) };
+            let tell = |result, is_all| {
+                let is_wanted = send.send((result, is_all)).is_ok();
+                win.post(LOADED, 0, 0);
+                is_wanted
+            };
+            let result = match inside {
                 Some(place) => archive::read(&place.archive, &place.inside),
                 None if bin::is(&here) => bin::read(),
+                None if phone::is(&here) => phone::read(&here, &mut |some| tell(Ok(some.to_vec()), false)),
                 None => folder::read(&here),
-            });
-            Win { hwnd: HWND(window as *mut _) }.post(LOADED, 0, 0);
+            };
+            tell(result, true);
         });
         match answer.recv_timeout(Duration::from_millis(150)) {
-            Ok(result) => self.loaded(win, result),
+            Ok((result, is_all)) => {
+                self.loaded(win, result);
+                self.loading = (!is_all).then_some(answer);
+            }
             Err(_) => {
                 self.all.clear();
                 self.loading = Some(answer);
@@ -419,7 +448,7 @@ impl Files {
     }
 
     fn loaded(&mut self, win: Win, result: std::io::Result<Vec<Entry>>) {
-        if self.loading.take().is_some() {
+        if self.loading.take().is_some() && self.all.is_empty() {
             self.arrive = Spring { x: 0.0, v: 0.0, to: 1.0 };
         }
         let is_gone = !self.watches.is_empty() && result.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
@@ -432,6 +461,9 @@ impl Files {
             std::io::ErrorKind::PermissionDenied => "Windows does not let you look in here".into(),
             _ => e.to_string(),
         });
+        if self.problem.is_some() && phone::is(&self.here) {
+            win.timer(AGAIN, 2000, 500);
+        }
         self.all = result.unwrap_or_default();
         self.arrange();
         let there: HashSet<&PathBuf> = self.entries.iter().map(|e| &e.path).collect();
@@ -493,7 +525,7 @@ impl Files {
         let text = self.find.text().trim().to_string();
         if let Some(place) = self.inside.as_ref().filter(|_| !text.is_empty()) {
             self.found = archive::find(&place.archive, &place.inside, &text);
-        } else if text.chars().count() >= 2 && !self.in_bin() {
+        } else if text.chars().count() >= 2 && !self.in_bin() && !phone::is(&self.here) {
             self.search.start(self.here.clone(), &text, self.taste.hidden, win, FOUND);
         } else {
             self.search.stop();
@@ -607,6 +639,9 @@ impl Files {
             let name = self.names_of(&[path]).remove(0);
             return unpack::open(win, place, name);
         }
+        if phone::is(&path) {
+            return phone::open(win, path);
+        }
         if archive::opens(&path) {
             self.arrival = self.out_of(i);
             return self.move_to(win, path);
@@ -638,11 +673,14 @@ impl Files {
         if self.inside.is_some() {
             self.problem = Some("Unpack it first to change something in it".into());
         }
-        self.inside.is_some()
+        self.inside.is_some() || phone::is(&self.here) && !phone::takes_files(&self.here)
     }
 
     /// Unpacks what is chosen, or everything, into a new folder and goes there.
     fn unpack(&mut self, win: Win) {
+        if phone::is(&self.here) {
+            return self.bring_over(win);
+        }
         let Some(place) = self.inside.clone() else { return };
         let (names, window) = (self.names_of(&self.picks()), win.hwnd.0 as isize);
         work::aside(move || {
@@ -652,8 +690,38 @@ impl Files {
         });
     }
 
+    /// Copies what is chosen on a phone, or everything, to this PC and goes there.
+    fn bring_over(&mut self, win: Win) {
+        let picks = self.picks();
+        let paths = if picks.is_empty() { self.entries.iter().map(|e| e.path.clone()).collect() } else { picks };
+        let window = win.hwnd.0 as isize;
+        work::aside(move || {
+            if let Some(folder) = phone::bring_over(&paths) {
+                Win { hwnd: HWND(window as *mut _) }.post(UNPACKED, 0, Box::into_raw(Box::new(folder)) as isize);
+            }
+        });
+    }
+
+    /// Does something to what is on a phone and then looks at it again.
+    fn change_phone(&self, win: Win, job: impl FnOnce() + Send + 'static) {
+        let window = win.hwnd.0 as isize;
+        work::aside(move || {
+            job();
+            Win { hwnd: HWND(window as *mut _) }.post(CHANGED, 0, 0);
+        });
+    }
+
     fn command(&mut self, win: Win, verb: &'static str) {
         let paths = self.picks();
+        if phone::is(&self.here) {
+            match verb {
+                _ if paths.is_empty() || !phone::takes_files(&self.here) => {}
+                "copy" => phone::copy(win, &paths),
+                "delete" => self.change_phone(win, move || _ = phone::delete(&paths)),
+                _ => {}
+            }
+            return;
+        }
         if let (Some(place), "copy", false) = (&self.inside, verb, paths.is_empty()) {
             return unpack::take(win, place.clone(), self.names_of(&paths), TAKEN);
         }
@@ -690,6 +758,9 @@ impl Files {
         }
         self.expected = Some((path.with_file_name(&name), false));
         self.renamed = Some((path.clone(), path.with_file_name(&name)));
+        if phone::is(&path) {
+            return self.change_phone(win, move || phone::rename(&path, &name));
+        }
         later(move || modal(|| work::rename(win, &path, &name)));
     }
 
@@ -821,11 +892,51 @@ impl Files {
         });
     }
 
+    fn phone_menu(&mut self, win: Win, x: f32, y: f32) {
+        match self.at(x, y) {
+            Some(Hot::Item(i)) if !self.chosen.contains(&self.entries[i].path) => self.choose_only(i),
+            Some(Hot::Item(_)) => {}
+            _ => self.chosen.clear(),
+        }
+        let point = win.screen(x, y);
+        let (takes_files, count) = (phone::takes_files(&self.here), self.chosen.len());
+        let mut items = Vec::new();
+        if count > 0 {
+            items.push(Item::new(30, "Open").glyph("\u{E8A7}").keys("Enter"));
+        }
+        if takes_files && count > 0 {
+            items.extend([
+                Item::line(),
+                Item::new(32, "Copy to this PC").glyph("\u{E896}"),
+                Item::new(31, "Copy").glyph("\u{E8C8}").keys("Ctrl+C"),
+                Item::line(),
+                Item::new(33, "Rename").glyph("\u{E8AC}").keys("F2").off(count > 1),
+                Item::new(21, "Delete for good").glyph("\u{E74D}").keys("Del"),
+            ]);
+        } else if takes_files {
+            items.extend([
+                Item::new(35, "New folder").glyph("\u{E8F4}"),
+                Item::new(34, "Paste").glyph("\u{E77F}").keys("Ctrl+V").off(!shell::can_paste() || phone::has_copied()),
+                Item::line(),
+                Item::new(32, "Copy everything to this PC").glyph("\u{E896}").off(self.entries.is_empty()),
+            ]);
+        }
+        if items.is_empty() {
+            return;
+        }
+        later(move || {
+            if let Some(picked) = popup::show(win, point, items) {
+                win.post(PICKED, picked as usize, 0);
+            }
+        });
+    }
+
     fn new_folder(&mut self, win: Win) {
         if self.in_bin() || self.is_fixed() {
             return;
         }
-        match shell::new_folder(&self.here) {
+        let made = if phone::is(&self.here) { phone::new_folder(&self.here) } else { shell::new_folder(&self.here) };
+        match made {
             Ok(path) => {
                 self.expected = Some((path, true));
                 self.load(win);
@@ -859,6 +970,9 @@ impl Files {
             (30, _) => self.open_chosen(win),
             (31, _) => self.command(win, "copy"),
             (32, _) => self.unpack(win),
+            (33, _) => self.start_rename(),
+            (34, _) => self.paste(win),
+            (35, _) => self.new_folder(win),
             (100.., _) => {
                 if let Some(ask) = &mut self.ask {
                     ask.choose_type(code - 100);
@@ -893,6 +1007,8 @@ impl Files {
         match self.at(x, y) {
             Some(Hot::Item(_)) | None if self.in_bin() => self.bin_menu(win, x, y),
             Some(Hot::Item(_)) | None if self.inside.is_some() => self.archive_menu(win, x, y),
+            Some(Hot::Item(_)) | None if phone::is(&self.here) => self.phone_menu(win, x, y),
+            Some(Hot::Place(i)) if self.places[i].kind == Kind::Phone => {}
             Some(Hot::Item(i)) => {
                 if !self.chosen.contains(&self.entries[i].path) {
                     self.choose_only(i);
@@ -1002,7 +1118,7 @@ impl Files {
         let text = expand(text.trim().trim_matches('"'));
         let path = PathBuf::from(if text.ends_with(':') { format!("{text}\\") } else { text });
         self.field = None;
-        if path.is_dir() || self.ask.is_none() && (bin::is(&path) || archive::split(&path).is_some_and(|(archive, inside)| !inside.is_empty() || archive::opens(&archive))) {
+        if path.is_dir() || self.ask.is_none() && (bin::is(&path) || phone::is(&path) || archive::split(&path).is_some_and(|(archive, inside)| !inside.is_empty() || archive::opens(&archive))) {
             self.go(win, tidy(&path));
         } else if self.ask.is_some() {
             self.go_near(win, &path);
@@ -1118,7 +1234,7 @@ impl Files {
             VK_END if !self.entries.is_empty() => self.go_to(isize::MAX),
             VK_F2 => self.start_rename(),
             VK_F5 => {
-                self.places = places::all();
+                self.places = self.places_now();
                 self.load(win);
             }
             VK_DELETE => self.command(win, "delete"),
@@ -1239,12 +1355,14 @@ impl Files {
                 }
                 self.suggest(i);
                 self.press = Some(Press { at: (x, y), on: Some(i), alone, before: HashSet::new() });
+                win.capture(true);
             }
             (Button::Right, Some(Hot::Item(i))) => {
                 if !self.chosen.contains(&self.entries[i].path) {
                     self.choose_only(i);
                 }
                 self.press = Some(Press { at: (x, y), on: Some(i), alone: false, before: HashSet::new() });
+                win.capture(true);
             }
             (Button::Left, None) if self.grid.area.has(x, y) => {
                 if !key_down(VK_CONTROL) && !key_down(VK_SHIFT) {
@@ -1265,12 +1383,24 @@ impl Files {
         let Some(press) = &self.press else { return };
         if press.on.is_some() {
             if (x - press.at.0).hypot(y - press.at.1) > 6.0 {
+                win.capture(false);
                 self.press = None;
                 let paths = self.picks();
                 if let Some(place) = self.inside.clone() {
                     let picks = self.entries.iter().filter(|e| self.chosen.contains(&e.path)).filter_map(|e| Some((self.names_of(std::slice::from_ref(&e.path)).pop()?, e.folder))).collect();
                     later(move || unpack::drag(win, place, picks));
-                } else if !self.in_bin() {
+                } else if phone::takes_files(&self.here) {
+                    let picks = self.entries.iter().filter(|e| self.chosen.contains(&e.path)).map(|e| (e.name.clone(), e.folder)).collect();
+                    let drops = self.drops.clone();
+                    later(move || {
+                        let Ok(folder) = archive::aside(Path::new("From a phone")) else { return };
+                        let into = folder.clone();
+                        // What comes from a phone need not go back there.
+                        drops.borrow_mut().own = true;
+                        unpack::drag_later(win, &folder, picks, move || phone::fetch(&paths, &into, Meets::Replaces).is_some());
+                        drops.borrow_mut().own = false;
+                    });
+                } else if !self.in_bin() && !phone::is(&self.here) {
                     later(move || shell::drag(win, &paths));
                 }
             }
@@ -1338,6 +1468,15 @@ fn expand(text: &str) -> String {
     out
 }
 
+/// Asking the devices takes a moment, so it is done on a thread.
+fn look_for_phones(win: Win) {
+    let window = win.hwnd.0 as isize;
+    std::thread::spawn(move || {
+        phone::look();
+        Win { hwnd: HWND(window as *mut _) }.post(PHONES, 0, 0);
+    });
+}
+
 fn path_area(w: f32) -> Rect {
     Rect::new(SIDE + 82.0, HEADER / 2.0 - 16.0, (w - SIDE - 82.0 - 386.0).max(60.0), 32.0)
 }
@@ -1351,6 +1490,32 @@ impl View for Files {
                 let here = std::mem::take(&mut self.here);
                 self.open_folder(win, here);
                 win.timer(ARRIVED, 250, 0);
+                look_for_phones(win);
+            }
+            Event::User(PHONES, ..) => {
+                let phones = |places: &[Place]| places.iter().filter(|place| place.kind == Kind::Phone).map(|place| place.path.clone()).collect::<Vec<_>>();
+                let places = self.places_now();
+                if phones(&places) == phones(&self.places) {
+                    return;
+                }
+                self.places = places;
+                if phone::is(&self.here) {
+                    self.load(win);
+                }
+            }
+            // One stick or phone brings many of these.
+            Event::User(WM_DEVICECHANGE, ..) => return win.timer(PLUGGED, 600, 100),
+            Event::Timer(PLUGGED) => {
+                win.stop_timer(PLUGGED);
+                self.places = self.places_now();
+                look_for_phones(win);
+            }
+            Event::Timer(AGAIN) => {
+                win.stop_timer(AGAIN);
+                if !phone::is(&self.here) {
+                    return;
+                }
+                self.load(win);
             }
             // Telling Explorer about the window takes several frames, which would show while it appears.
             Event::Timer(ARRIVED) => {
@@ -1363,14 +1528,21 @@ impl View for Files {
             }
             Event::User(LOADED, ..) => match self.loading.take() {
                 Some(answer) => match answer.try_recv() {
-                    Ok(result) => self.loaded(win, result),
+                    Ok((result, is_all)) => {
+                        self.loaded(win, result);
+                        if !is_all {
+                            // More pours in; gliding would never let them rest.
+                            self.shuffle.forget();
+                            self.loading = Some(answer);
+                        }
+                    }
                     Err(_) => self.loading = Some(answer),
                 },
                 None => return,
             },
             Event::User(CHANGED, places, _) => {
                 if places == 1 {
-                    self.places = places::all();
+                    self.places = self.places_now();
                 }
                 self.load(win);
             }
@@ -1695,6 +1867,11 @@ impl Files {
             _ if self.entries.is_empty() => None,
             (true, _, true) => Some(("Empty", Hot::Empty)),
             (true, _, false) => Some(("Put back", Hot::PutBack)),
+            _ if phone::is(&self.here) => match (phone::takes_files(&self.here), self.chosen.is_empty()) {
+                (false, _) => None,
+                (_, true) => Some(("Copy everything to this PC", Hot::Unpack)),
+                (_, false) => Some(("Copy to this PC", Hot::Unpack)),
+            },
             (_, true, true) => Some(("Unpack everything", Hot::Unpack)),
             (_, true, false) => Some(("Unpack", Hot::Unpack)),
             _ => None,

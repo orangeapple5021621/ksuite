@@ -61,7 +61,7 @@ const PAGES: &[(&str, &[&str])] = &[
 ];
 
 /// Those that need more than a page.
-const OTHERS: [&str; 10] = ["mstsc.exe", "calc.exe", "charmap.exe", "control.exe", "fontview.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe"];
+const OTHERS: [&str; 13] = ["mstsc.exe", "calc.exe", "charmap.exe", "control.exe", "fontview.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe", "wfs.exe", "wiaacmgr.exe", "write.exe"];
 
 /// Every file of Windows whose work is done by ours.
 pub fn files() -> impl Iterator<Item = &'static str> {
@@ -122,7 +122,10 @@ pub fn lead(program: &str, words: &[String]) -> Way {
         "control.exe" => panel(&first, words.get(1)),
         "taskmgr.exe" | "resmon.exe" | "perfmon.exe" | "perfmon.msc" => Way::Program("ktask.exe", Vec::new()),
         "notepad.exe" => Way::Program("knote.exe", words.into()),
+        "write.exe" => Way::Program("kwrite.exe", words.into()),
         "calc.exe" => Way::Program("kcalc.exe", Vec::new()),
+        // The second one comes when somebody presses the button of a scanner.
+        "wfs.exe" | "wiaacmgr.exe" => Way::Program("kpage.exe", Vec::new()),
         // Watching somebody else's desktop, and moving old settings, are for whoever looks after a company's PCs.
         "mstsc.exe" if !["/shadow", "/migrate", "/edit", "/l", "/?"].iter().any(|word| first.starts_with(word)) => Way::Program("kremote.exe", words.into()),
         // With `/p` it prints.
@@ -194,6 +197,8 @@ mod tests {
         assert_eq!(go("mstsc", &["/v:office"]), Way::Program("kremote.exe", vec!["/v:office".into()]));
         assert_eq!(go("mstsc.exe", &["/shadow:2"]), Way::Original);
         assert_eq!(go("fontview.exe", &["/p", r"C:\a b.ttf"]), Way::Original);
+        assert_eq!(go("wiaacmgr.exe", &["-Embedding"]), Way::Program("kpage.exe", Vec::new()));
+        assert_eq!(go("write", &["/p", "a.rtf"]), Way::Program("kwrite.exe", vec!["/p".into(), "a.rtf".into()]));
         assert_eq!(go("notepad.exe", &[r"C:\a b.txt"]), Way::Program("knote.exe", vec![r"C:\a b.txt".into()]));
     }
 

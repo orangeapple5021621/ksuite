@@ -1,6 +1,7 @@
 //! The window: the page on the left, and everything there is to choose on the right.
 
 use crate::printer::{chosen, Abilities, Choices, Size};
+use crate::work::Kind;
 use crate::worker::{self, Ask, Job, Told};
 use kit::popup::{self, Item, Mark};
 use kit::window::{key_down, Pointer};
@@ -60,7 +61,7 @@ enum State {
 
 pub struct Sheet {
     name: String,
-    is_text: bool,
+    kind: Kind,
     ask: Option<(Sender<Ask>, Receiver<Told>)>,
     printers: Option<Vec<String>>,
     /// Windows' print service.
@@ -89,10 +90,10 @@ pub struct Sheet {
 }
 
 impl Sheet {
-    pub fn open(job: Job, is_text: bool, printer: String) -> Result<Win> {
+    pub fn open(job: Job, kind: Kind, printer: String) -> Result<Win> {
         // Nobody would find a PDF again among the temporary files.
         let folder = job.files.first().filter(|file| !file.starts_with(std::env::temp_dir())).cloned();
-        let mut sheet = Self::new(job.title.clone(), is_text, folder);
+        let mut sheet = Self::new(job.title.clone(), kind, folder);
         sheet.choices.printer = printer;
         let win = Win::framed("Print", 880, 640, Box::new(sheet))?;
         win.show(SW_SHOWNORMAL);
@@ -104,10 +105,10 @@ impl Sheet {
         Ok(win)
     }
 
-    fn new(name: String, is_text: bool, folder: Option<PathBuf>) -> Self {
+    fn new(name: String, kind: Kind, folder: Option<PathBuf>) -> Self {
         Self {
             name,
-            is_text,
+            kind,
             ask: None,
             printers: None,
             is_off: false,
@@ -474,10 +475,10 @@ impl Sheet {
             (Hot::Pages, "Pages", self.count > 1),
             (Hot::Paper, "Paper", !self.can.papers.is_empty()),
             (Hot::Sideways, "Direction", true),
-            (Hot::Size, "Size", !self.is_text),
+            (Hot::Size, "Size", self.kind == Kind::Pictures),
             (Hot::Colour, "Colour", self.can.colour),
             (Hot::BothSides, "Both sides of the paper", self.can.both_sides),
-            (Hot::Numbers, "Name and page numbers", self.is_text),
+            (Hot::Numbers, "Name and page numbers", self.kind == Kind::Text),
         ];
         for (hot, name, _) in rows.into_iter().filter(|(.., is_there)| *is_there) {
             let row = Rect::new(side.x, y, side.w, ROW);
@@ -604,7 +605,7 @@ impl Sheet {
 
 /// `--shot KIND W H SCALE OUT.bmp`: the window with a made-up printer.
 pub fn picture(kind: &str, w: i32, h: i32, scale: f32) -> Canvas {
-    let mut view = Sheet::new(if kind == "picture" { "Oranges.png" } else { "Shopping list.txt" }.into(), kind != "picture", None);
+    let mut view = Sheet::new(if kind == "picture" { "Oranges.png" } else { "Shopping list.txt" }.into(), if kind == "picture" { Kind::Pictures } else { Kind::Text }, None);
     let papers = [(9, "A4"), (1, "Letter")].map(|(number, name)| (number, name.to_string())).into();
     view.can = Abilities { name: if kind == "file" { "Microsoft Print to PDF" } else { "Office printer" }.into(), papers, paper: 9, colour: true, both_sides: true, makes: (kind == "file").then_some("pdf") };
     (view.printers, view.count, view.state) = (Some(vec!["Office printer".into()]), if kind == "picture" { 1 } else { 4 }, State::Ready);

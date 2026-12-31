@@ -11,7 +11,7 @@ const POINTERS: &str = r"Control Panel\Cursors";
 const OWN: &str = r"Control Panel\Cursors\Schemes";
 const ALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Schemes";
 /// In the order in which a set lists them.
-const PARTS: [(&str, &str); 17] = [
+pub const PARTS: [(&str, &str); 17] = [
     ("Arrow", "Arrow"),
     ("Help", "Help"),
     ("AppStarting", "Working in the background"),
@@ -32,13 +32,14 @@ const PARTS: [(&str, &str); 17] = [
 ];
 const TAKES_NEW_SIZE: u32 = 0x2029;
 
-struct Set {
-    name: String,
-    files: Vec<String>,
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Set {
+    pub name: String,
+    pub files: Vec<String>,
 }
 
 pub fn read() -> Vec<Group> {
-    let now: Vec<String> = PARTS.iter().map(|(part, _)| string(USER, POINTERS, part).unwrap_or_default()).collect();
+    let now = now().files;
     let mut sets = sets();
     let same = |set: &Set| set.files.iter().zip(&now).all(|(a, b)| full(a).eq_ignore_ascii_case(&full(b)));
     let chosen = sets.iter().position(same).unwrap_or_else(|| {
@@ -70,6 +71,11 @@ pub fn read() -> Vec<Group> {
     vec![Group::new("", first), Group::new("What it does", second), Group::new("One by one", single.collect())]
 }
 
+pub fn now() -> Set {
+    let files = PARTS.iter().map(|(part, _)| string(USER, POINTERS, part).unwrap_or_default()).collect();
+    Set { name: string(USER, POINTERS, "").unwrap_or_default(), files }
+}
+
 fn sets() -> Vec<Set> {
     let read = |root, key: &str| values(root, key).into_iter().filter_map(|name| Some(Set { files: files(&string(root, key, &name)?), name })).collect::<Vec<_>>();
     let mut all = read(MACHINE, ALL);
@@ -92,7 +98,7 @@ fn full(file: &str) -> String {
     ["%systemroot%", "%windir%"].iter().find_map(|name| lower.strip_prefix(name)).map_or(file.to_string(), |rest| format!("{windows}{rest}"))
 }
 
-fn wear(set: &Set) {
+pub fn wear(set: &Set) {
     for ((part, _), file) in PARTS.iter().zip(&set.files) {
         set_text(POINTERS, part, file);
     }

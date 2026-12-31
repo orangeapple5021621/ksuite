@@ -498,6 +498,7 @@ impl Bar {
             entry(3, "Documents", "\u{E8A5}"),
             entry(4, "Pictures", "\u{E91B}"),
             Item::line(),
+            entry(8, "All windows and desktops", "\u{E7C4}").keys("Win+Tab"),
             entry(5, "Task Manager", "\u{E9D9}"),
             entry(6, "Settings", "\u{E713}"),
             entry(7, "Customise the bar", "\u{E70F}"),
@@ -506,6 +507,9 @@ impl Bar {
         let bar = bar.to_string_lossy();
         let targets = ["shell:Profile", "shell:Downloads", "shell:Personal", "shell:My Pictures", "taskmgr.exe", "ms-settings:", &*bar];
         let chosen = popup::show(win, win.screen(area.x, self.look.height as f32), items);
+        if chosen == Some(8) {
+            return self.hub.borrow().menu.post(keys::OVERVIEW, 0, 0);
+        }
         match chosen.and_then(|id| targets.get(id as usize - 1)) {
             Some(&"taskmgr.exe") => spawn(&["--open", apps::TASK_MANAGER, "open"]),
             Some(&"ms-settings:") => spawn(&["--open", "ms-settings:", "open"]),
@@ -562,6 +566,9 @@ impl View for Bar {
                     hub.bars.iter().filter(|bar| !is_behind_a_game(**bar)).for_each(|bar| bar.post(WM_SETTINGCHANGE, 0, 0));
                     crate::thrift::see_to_spotify();
                     crate::brush::see_to_it();
+                    if !self.in_game {
+                        crate::wallpaper::see_to_slides();
+                    }
                     crate::hush::keep(hub.settings.text("quiet wifi") == "yes" && hub.bars.iter().any(|bar| is_behind_a_game(*bar)));
                     if !self.in_game && self.renewed.elapsed() > RENEWAL {
                         self.renewed = Instant::now();

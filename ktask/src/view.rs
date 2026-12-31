@@ -400,12 +400,13 @@ impl Tasks {
     }
 
     fn header(&mut self, c: &mut Canvas, w: f32) {
-        let (_, title, glyph) = PAGES.iter().find(|(page, ..)| *page == self.page).unwrap();
+        let (_, title, _) = PAGES.iter().find(|(page, ..)| *page == self.page).unwrap();
         let y = HEADER / 2.0;
-        let badge = Rect::around(EDGE + 15.0, y, 30.0, 30.0);
-        c.fill(badge, 9.0, theme::ink());
-        self.text.draw(c, glyph, Style::icon(15.0), badge.centre(), Align::Centre, theme::card());
-        let x = badge.right() + 11.0;
+        let own = Rect::around(EDGE + 14.0, y, 28.0, 28.0);
+        if let Icon::Ready(icon) = self.icons.get(&std::env::current_exe().unwrap_or_default().to_string_lossy()) {
+            c.sprite(icon, own, 1.0);
+        }
+        let x = own.right() + 11.0;
         let wide = self.text.draw(c, title, Style::ui(15.5, 600), (x, y - 0.5), Align::Left, theme::ink());
         c.fill(Rect::new(x + wide + 14.0, y - 8.0, 1.0, 16.0), 0.0, theme::line().fade(1.6));
         self.text.draw(c, &today(), PLAIN, (x + wide + 28.0, y), Align::Left, theme::muted());

@@ -1,7 +1,8 @@
 //! Everything Windows itself does with files: opening, menus, clipboard, moving and drags.
 
-use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT, UNDO};
+use crate::entries::{self, Found, FIRST, LAST, NEW_DOCUMENT, NEW_FOLDER, NEW_TEXT, UNDO};
 use crate::history::{self, Step};
+use crate::phone::{self, Meets};
 use crate::{archive, bin, board, openers, unpack, work};
 use kit::popup::{self, Item, Mark};
 use kit::Win;
@@ -130,7 +131,16 @@ fn about(paths: &[PathBuf]) -> bool {
 
 /// Brings what was copied or cut into a folder.
 pub fn paste(win: Win, folder: &Path) {
+    if phone::has_copied() {
+        let Some(files) = phone::copied(win).filter(|_| is_plain_folder(folder)) else { return };
+        let folder = folder.to_path_buf();
+        return work::aside(move || _ = phone::fetch(&files, &folder, Meets::Number));
+    }
     let files = unsafe { OleGetClipboard() }.ok();
+    if phone::is(folder) {
+        let paths = files.as_ref().and_then(plain_files);
+        return paths.into_iter().for_each(|paths| put_aside(win, paths, folder));
+    }
     let Some((files, paths)) = files.filter(|_| is_plain_folder(folder)).and_then(|files| plain_files(&files).map(|paths| (files, paths))) else {
         return folder_command(win, folder, "paste");
     };
@@ -139,6 +149,18 @@ pub fn paste(win: Win, folder: &Path) {
     if moves {
         let _ = unsafe { OleSetClipboard(None) };
     }
+}
+
+fn put_aside(win: Win, files: Vec<PathBuf>, folder: &Path) {
+    let (window, folder) = (win.hwnd.0 as isize, folder.to_path_buf());
+    work::aside(move || {
+        phone::put(&files, &folder);
+        Win { hwnd: HWND(window as *mut _) }.post(crate::view::CHANGED, 0, 0);
+    });
+}
+
+pub fn can_paste() -> bool {
+    phone::has_copied() || unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_ok()
 }
 
 fn is_plain(path: &Path) -> bool {
@@ -260,8 +282,7 @@ fn entries_for(found: Vec<Found>, folder: &Path, paths: &[PathBuf], mut own: Vec
     }
     own.extend(unpack::entries(paths));
     if paths.is_empty() {
-        let has_files = unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_ok();
-        own.push(Item::new(PASTE, "Paste").glyph("\u{E77F}").keys("Ctrl+V").off(!has_files));
+        own.push(Item::new(PASTE, "Paste").glyph("\u{E77F}").keys("Ctrl+V").off(!can_paste()));
         own.extend(entries::undo());
     }
     // Windows shares single files as well, by sharing everything around them.
@@ -299,6 +320,7 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
         }
         Some(NEW_FOLDER) => new_folder(folder).map_or(Picked::Nothing, Picked::Made),
         Some(NEW_TEXT) => new_text(folder).map_or(Picked::Nothing, Picked::Made),
+        Some(NEW_DOCUMENT) => new_document(folder).map_or(Picked::Nothing, Picked::Made),
         Some(id) if id < FIRST => if unpack::picked(id, paths) || openers::picked(win, id, paths) { Picked::Nothing } else { Picked::Own(id as usize - 1) },
         Some(id) => match unsafe { verb_of(&menu, id - FIRST) }.as_str() {
             "rename" => Picked::Rename,
@@ -453,6 +475,11 @@ pub fn new_text(within: &Path) -> std::io::Result<PathBuf> {
     first_free(within, "New text document", ".txt", |path| std::fs::File::create_new(path).map(drop))
 }
 
+/// Without anything in it, which Write and Word take for an empty page.
+pub fn new_document(within: &Path) -> std::io::Result<PathBuf> {
+    first_free(within, "New document", ".docx", |path| std::fs::File::create_new(path).map(drop))
+}
+
 fn new_in(folder: &Path, run: impl FnOnce()) -> Vec<PathBuf> {
     let names = || -> HashSet<PathBuf> { std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect() };
     let before = names();
@@ -587,6 +614,11 @@ impl Target {
         if stays || archive::split(&place).is_some() {
             return Err(E_ABORT.into());
         }
+        if phone::is(&place) {
+            let can_go = phone::takes_files(&place) && !self.drops.borrow().own && self.files.borrow().as_ref().and_then(plain_files).is_some();
+            unsafe { *effect = if can_go { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
+            return Ok(());
+        }
         unsafe {
             let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(place.as_os_str()), None)?;
             let target: IDropTarget = item.BindToHandler(None, &BHID_SFUIObject)?;
@@ -696,7 +728,11 @@ impl IDropTarget_Impl for Target_Impl {
             // The files stay where they are, so whoever dragged them must not take them away.
             unsafe { *effect = DROPEFFECT_NONE };
         }
+        let place = drops.over.clone().unwrap_or_else(|| drops.here.clone());
         drop(drops);
+        if let (true, Some(paths)) = (phone::is(&place) && unsafe { *effect } == DROPEFFECT_COPY, files.as_ref().and_then(plain_files)) {
+            put_aside(self.win, paths, &place);
+        }
         let result = folder.map_or(Ok(()), |(place, folder)| unsafe { self.hand_over(files.as_ref(), &place, &folder, keys, *at, effect) });
         self.done();
         result

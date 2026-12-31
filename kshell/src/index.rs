@@ -12,12 +12,25 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
 
+/// Beside the list, for the colour of the icons in it.
+const COLOUR: &str = "apps colour.txt";
 const DOCUMENTS: [&str; 8] = [".txt", ".pdf", ".html", ".htm", ".chm", ".url", ".rtf", ".ico"];
 
 pub fn build() -> Result<()> {
     let suite = apps::suite(kit::sibling);
     apps::pin_new(&suite);
-    write(&apps::file("apps.idx"), gather(&suite)?)
+    kit::settings::Settings::load();
+    write(&apps::file("apps.idx"), gather(&suite)?)?;
+    Ok(std::fs::write(apps::file(COLOUR), colour())?)
+}
+
+/// Whether the suite's programs have another colour in the list than they should.
+pub fn is_outdated() -> bool {
+    std::fs::read_to_string(apps::file(COLOUR)).unwrap_or_default() != colour()
+}
+
+fn colour() -> String {
+    format!("{:06x}", kit::theme::accent().rgb)
 }
 
 /// `--shot-index`: writes the list into another folder, for pictures of a menu that isn't installed.

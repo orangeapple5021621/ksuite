@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "brand"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "brotli",
  "flate2",
@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "fruit"
-version = "1.12.0"
+version = "1.13.0"
 
 [[package]]
 name = "fs-err"
@@ -1608,7 +1608,7 @@ dependencies = [
 
 [[package]]
 name = "kapp"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "windows",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "kcalc"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "windows",
@@ -1626,7 +1626,7 @@ dependencies = [
 
 [[package]]
 name = "kcam"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "kpaint",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "kclock"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "windows",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "kcord"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305",
@@ -1666,32 +1666,32 @@ dependencies = [
 
 [[package]]
 name = "kcord-example"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kcord-plugin",
 ]
 
 [[package]]
 name = "kcord-plugin"
-version = "1.12.0"
+version = "1.13.0"
 
 [[package]]
 name = "kcord-template"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kcord-plugin",
 ]
 
 [[package]]
 name = "kdesk"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "kfiles"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "kpick",
@@ -1701,15 +1701,25 @@ dependencies = [
 
 [[package]]
 name = "kfont"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "windows",
 ]
 
 [[package]]
+name = "kget"
+version = "1.13.0"
+dependencies = [
+ "kit",
+ "windows",
+ "windows-collections",
+ "windows-future",
+]
+
+[[package]]
 name = "kit"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -1718,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "kmic"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -1726,7 +1736,7 @@ dependencies = [
 
 [[package]]
 name = "kmusic"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "kpick",
@@ -1737,7 +1747,17 @@ dependencies = [
 
 [[package]]
 name = "knote"
-version = "1.12.0"
+version = "1.13.0"
+dependencies = [
+ "kit",
+ "kpick",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "kpage"
+version = "1.13.0"
 dependencies = [
  "kit",
  "kpick",
@@ -1747,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "kpaint"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "image-webp",
  "kit",
@@ -1760,7 +1780,7 @@ dependencies = [
 
 [[package]]
 name = "kpick"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -1768,7 +1788,7 @@ dependencies = [
 
 [[package]]
 name = "kplay"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "kpick",
@@ -1778,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "kprint"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "kpick",
@@ -1787,7 +1807,7 @@ dependencies = [
 
 [[package]]
 name = "krec"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "windows",
@@ -1795,7 +1815,7 @@ dependencies = [
 
 [[package]]
 name = "kremote"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "windows",
@@ -1804,7 +1824,7 @@ dependencies = [
 
 [[package]]
 name = "ksettings"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "roxmltree",
@@ -1816,7 +1836,7 @@ dependencies = [
 
 [[package]]
 name = "ksetup"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "fruit",
  "kit",
@@ -1830,7 +1850,7 @@ dependencies = [
 
 [[package]]
 name = "kshell"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "kpick",
@@ -1842,7 +1862,7 @@ dependencies = [
 
 [[package]]
 name = "ksnip"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "kpick",
@@ -1852,7 +1872,7 @@ dependencies = [
 
 [[package]]
 name = "ksound"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "kmic",
@@ -1865,7 +1885,7 @@ dependencies = [
 
 [[package]]
 name = "ktask"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "windows",
@@ -1873,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "kterm"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "alacritty_terminal",
  "gif",
@@ -1885,7 +1905,7 @@ dependencies = [
 
 [[package]]
 name = "kview"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "image-webp",
  "kit",
@@ -1896,7 +1916,7 @@ dependencies = [
 
 [[package]]
 name = "kwall"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "kit",
  "windows",
@@ -1904,9 +1924,21 @@ dependencies = [
 
 [[package]]
 name = "kway"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "windows",
+]
+
+[[package]]
+name = "kwrite"
+version = "1.13.0"
+dependencies = [
+ "kit",
+ "kpick",
+ "miniz_oxide 0.9.1",
+ "roxmltree",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
@@ -3203,7 +3235,7 @@ dependencies = [
 
 [[package]]
 name = "shield"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "adblock",
  "serde_json",
@@ -3551,7 +3583,7 @@ dependencies = [
 
 [[package]]
 name = "tangerine"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "cef",
  "fruit",

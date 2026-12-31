@@ -212,7 +212,7 @@ impl View {
         c.fill(sheet, 16.0, theme::card());
         let inner = Rect::new(sheet.x + 22.0, sheet.y + 6.0, sheet.w - 44.0, sheet.h - 12.0);
         c.clipped(inner, |c| self.draw_letters(c, inner, &about));
-        moving
+        moving || self.scroll.is_past(self.most)
     }
 
     fn hover(&mut self, c: &mut Canvas, area: Rect, radius: f32, hot: Hot) {
@@ -260,8 +260,9 @@ impl View {
         let mut y = area.y + 8.0 - self.scroll.x();
         let faint: Color = theme::faint();
         for line in LETTERS {
-            for part in self.broken(line, self.style(24.0), area.w) {
-                self.text.draw(c, &part, self.style(24.0), (area.x, y + 20.0), Align::Left, theme::ink());
+            let style = self.style(24.0);
+            for part in self.text.in_lines(line, style, area.w, usize::MAX) {
+                self.text.draw(c, &part, style, (area.x, y + 20.0), Align::Left, theme::ink());
                 y += 40.0;
             }
         }
@@ -282,18 +283,12 @@ impl View {
                 continue;
             }
             self.text.draw(c, name, SMALL, (area.x, y + 11.0), Align::Left, theme::muted());
-            for part in self.broken(words.trim(), SMALL, area.w - 74.0) {
+            for part in self.text.in_lines(words.trim(), SMALL, area.w - 74.0, usize::MAX) {
                 self.text.draw(c, &part, SMALL, (area.x + 74.0, y + 11.0), Align::Left, theme::ink());
                 y += 21.0;
             }
         }
         self.most = (y + self.scroll.x() + 12.0 - area.bottom()).max(0.0);
-    }
-
-    fn broken(&mut self, words: &str, style: Style, wide: f32) -> Vec<String> {
-        let starts = self.text.rows(words, style, wide);
-        let ends = starts.iter().skip(1).copied().chain([words.len() as u32]);
-        starts.iter().zip(ends).map(|(from, to)| words[*from as usize..to as usize].trim_end().to_string()).collect()
     }
 }
 

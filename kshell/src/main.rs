@@ -30,6 +30,7 @@ mod screens;
 mod shortcuts;
 mod snap;
 mod snips;
+mod spaces;
 mod start;
 mod status;
 mod switch;
@@ -88,6 +89,7 @@ fn main() {
         ["--shell"] => host::run(),
         ["--desktop", "on"] => claims::take_shell(),
         ["--desktop", _] => {
+            spaces::free();
             claims::leave_shell();
             host::give_back();
             claims::link(false);
@@ -139,6 +141,10 @@ fn run(again: bool) {
     let switcher = if settings.text("alt tab") == "no" { None } else { switch::create().ok() };
     keys::listen(menu.hwnd, switcher.map(|win| win.hwnd), settings.text("win tab") != "no" && overview::is_possible());
     let is_alone = host::is_on();
+    if is_alone {
+        spaces::start();
+        snap::watch();
+    }
     if !is_alone && settings.text("hide taskbar") == "no" {
         taskbar::show();
     } else if !is_alone {
@@ -154,9 +160,11 @@ fn run(again: bool) {
     if !is_alone {
         desk::answer(replaces("desktop menu"));
     }
+    if !again || index::is_outdated() {
+        spawn(&["--index"]);
+    }
     if !again {
         spawn(&["--claim", "again"]);
-        spawn(&["--index"]);
         spawn(&["--thumbnails"]);
         spawn(&["--warm"]);
         dress_lock_screen();

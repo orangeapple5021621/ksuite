@@ -1,5 +1,6 @@
 //! Light and dark, effects, and how the suite itself looks and behaves.
 
+use super::{accent, saver};
 use crate::picker;
 use crate::rows::{Group, Row};
 use kit::registry::{number, set_number, USER};
@@ -9,7 +10,7 @@ use std::path::Path;
 use windows::core::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const THEME: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+pub const THEME: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const ACCENTS: [u32; 8] = [0xFF7A1A, 0xE5392F, 0xE8447A, 0x9B51E0, 0x2F6FED, 0x12A5B8, 0x2BA84A, 0x3A3A3C];
 
 pub fn read() -> Vec<Group> {
@@ -27,27 +28,18 @@ pub fn read() -> Vec<Group> {
         Row::switch(glyph, title, yes(name), move |on| settings::change(name, if on { "yes" } else { "no" }))
     };
 
-    let accent = u32::from_str_radix(own.text("accent").trim_start_matches('#'), 16).unwrap_or(ACCENTS[0]);
-    let mut accents = ACCENTS.to_vec();
-    if !accents.contains(&accent) {
-        accents.push(accent);
-    }
-    let chosen = accents.iter().position(|colour| *colour == accent).unwrap_or(0);
-    let picked = accents.clone();
     let everything = Row::link("\u{E70F}", "Everything about the bar", settings::path().to_string_lossy()).note("Opens its settings file");
     vec![
         Group::new("Your bar and apps", [
             Row::pick("\u{E708}", "Light or dark mode", vec!["Light".into(), "Dark".into()], kit::theme::is_dark() as usize, |i| {
                 settings::change("mode", ["light", "dark"][i]);
             }),
-            Row::colours("\u{E790}", "Highlight colour", accents, chosen, move |i| {
-                settings::change("accent", &format!("{:06X}", picked[i]));
-            }),
+            highlight(own_accent(), |colour| settings::change("accent", &format!("{colour:06X}"))),
             Row::pick("\u{E823}", "Clock", vec!["24 hours".into(), "12 hours".into()], (own.text("clock") == "12") as usize, |i| {
                 settings::change("clock", ["24", "12"][i]);
             }),
             toggle("\u{E7C4}", "Alt+Tab", "alt tab").note("Yours instead of Windows' own"),
-            toggle("\u{E8A9}", "Win+Tab", "win tab").note("Every open window at once"),
+            toggle("\u{E8A9}", "Win+Tab", "win tab").note("Every open window and your desktops"),
             toggle("\u{E90E}", "Hide Windows' taskbar", "hide taskbar"),
             toggle("\u{E8B7}", "Turn Explorer windows into Files", "replace explorer"),
             toggle("\u{E8FD}", "Right-click menu of the desktop", "desktop menu").note("Yours instead of Windows' own"),
@@ -62,12 +54,15 @@ pub fn read() -> Vec<Group> {
         Group::new("Windows and other apps", vec![
             shade("\u{E706}", "Apps", "AppsUseLightTheme"),
             shade("\u{E770}", "Windows", "SystemUsesLightTheme"),
+            highlight(accent::now(), accent::set),
             Row::switch("\u{E81E}", "See-through surfaces", light("EnableTransparency"), |on| {
                 set_number(THEME, "EnableTransparency", on as u32);
                 crate::announce(w!("ImmersiveColorSet"));
             }),
             Row::switch("\u{E768}", "Animations", animations(), set_animations),
         ]),
+        Group::new("When nobody is there", saver::read()),
+        Group::new("All at once", vec![Row::inside("\u{E793}", "Themes", super::Page::Themes).note("Background, colours, pointers and sounds together")]),
         Group::new("Fonts", vec![
             Row::button("\u{E710}", "Add a font", "Choose", || if let Some(file) = picker::ask(picker::FONTS) {
                 let _ = kit::fonts::install(Path::new(&file));
@@ -75,6 +70,20 @@ pub fn read() -> Vec<Group> {
             Row::link("\u{E8D2}", "Your fonts", kit::fonts::folder().to_string_lossy()),
         ]),
     ]
+}
+
+pub fn own_accent() -> u32 {
+    u32::from_str_radix(Settings::load().text("accent").trim_start_matches('#'), 16).unwrap_or(ACCENTS[0])
+}
+
+fn highlight(now: u32, set: fn(u32)) -> Row {
+    let mut all = ACCENTS.to_vec();
+    if !all.contains(&now) {
+        all.push(now);
+    }
+    let chosen = all.iter().position(|colour| *colour == now).unwrap_or(0);
+    let options = all.clone();
+    Row::colours("\u{E790}", "Highlight colour", options, chosen, move |i| set(all[i]))
 }
 
 fn animations() -> bool {

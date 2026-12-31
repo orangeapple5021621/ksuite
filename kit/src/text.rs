@@ -418,6 +418,21 @@ impl Text {
         format!("{}…", text[..self.prefix(text, "…", style, width)].trim_end())
     }
 
+    /// The text in lines of that width, `most` of them at the most.
+    pub fn in_lines(&mut self, text: &str, style: Style, width: f32, most: usize) -> Vec<String> {
+        if text.is_empty() || self.width(text, style) <= width {
+            return vec![text.into()];
+        }
+        let starts: Vec<usize> = self.rows(text, style, width).into_iter().map(|start| start as usize).collect();
+        let ends = starts.iter().skip(1).copied().chain([text.len()]);
+        let mut lines: Vec<String> = starts.iter().zip(ends).map(|(from, to)| text[*from..to].trim_end().to_string()).collect();
+        if lines.len() > most {
+            lines.truncate(most - 1);
+            lines.push(self.fit(&text[starts[most - 1]..], style, width));
+        }
+        lines
+    }
+
     /// How many bytes of `text` fit into `width` when `end` follows them.
     pub fn prefix(&mut self, text: &str, end: &str, style: Style, width: f32) -> usize {
         let room = width - self.cuts(end, style).last().map_or(0.0, |(_, whole)| *whole);

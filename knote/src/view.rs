@@ -6,14 +6,14 @@ use crate::native;
 use crate::page::{Page, Shown};
 use crate::stick::{self, Stick, COLOURS};
 use kit::menu::{self, Entry};
+use kit::paper::{self, name_of, why};
 use kit::popup::{self, Item, Mark};
 use kit::{rgb, theme, Align, Button, Canvas, Event, Hit, Input, Rect, Spring, Sprite, Style, Text, Win};
 use std::ffi::OsStr;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 use windows::core::*;
-use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -35,7 +35,7 @@ const SMALL: Style = Style::ui(12.0, 400);
 const BUTTON: Style = Style::ui(12.5, 600);
 const BIGGEST: u64 = 512 << 20;
 /// A name on a window that says which file it shows.
-const SHOWS: PCWSTR = w!("ksuite note");
+pub const SHOWS: PCWSTR = w!("ksuite note");
 
 /// What is remembered from one time to the next.
 pub struct Taste {
@@ -161,29 +161,6 @@ fn is_prose(path: Option<&Path>) -> bool {
     ending.is_none_or(|ending| ["txt", "md", ""].iter().any(|prose| ending == *prose))
 }
 
-fn name_of(path: &Path) -> String {
-    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
-}
-
-fn mark_of(path: &Path) -> usize {
-    let mut hasher = DefaultHasher::new();
-    path.to_string_lossy().to_lowercase().hash(&mut hasher);
-    hasher.finish() as usize | 1
-}
-
-/// Brings a window to the front that shows this file already.
-pub fn go_to_open(path: &Path) -> bool {
-    let (mark, mut last) = (mark_of(path), None);
-    while let Ok(window) = unsafe { FindWindowExW(None, last, w!("ksuite"), None) } {
-        if unsafe { GetPropW(window, SHOWS) }.0 as usize == mark {
-            kit::window::switch_to(window);
-            return true;
-        }
-        last = Some(window);
-    }
-    false
-}
-
 /// Starts this program once more.
 pub fn another(arguments: &[&OsStr]) {
     if let Some(notepad) = kit::sibling("knote.exe") {
@@ -195,15 +172,6 @@ fn plural(count: usize, one: &str) -> String {
     let digits = count.to_string();
     let grouped: Vec<&str> = digits.as_bytes().rchunks(3).rev().map(|part| std::str::from_utf8(part).unwrap_or_default()).collect();
     format!("{} {one}{}", grouped.join(","), if count == 1 { "" } else { "s" })
-}
-
-fn why(error: &std::io::Error) -> String {
-    match error.kind() {
-        std::io::ErrorKind::PermissionDenied => "Windows does not allow it".into(),
-        std::io::ErrorKind::NotFound => "that place does not exist".into(),
-        std::io::ErrorKind::StorageFull => "the disk is full".into(),
-        _ => error.to_string(),
-    }
 }
 
 fn is_word(c: char) -> bool {
@@ -341,8 +309,7 @@ impl Note {
             return;
         }
         win.title(&format!("{} - Notepad", self.name()));
-        let mark = self.path.as_deref().map_or(0, mark_of);
-        let _ = unsafe { SetPropW(win.hwnd, SHOWS, Some(HANDLE(mark as *mut _))) };
+        paper::shows(win, SHOWS, self.path.as_deref());
     }
 
     fn selection(&self) -> (Pos, Pos) {
@@ -878,7 +845,7 @@ impl Note {
 
     /// Opens a file here if there is nothing to lose, and in a new window otherwise.
     fn show(&mut self, win: Win, path: &Path) {
-        if go_to_open(path) {
+        if paper::go_to(SHOWS, path) {
             return;
         }
         if self.stick.is_some() || self.path.is_some() || !self.document.is_empty() {

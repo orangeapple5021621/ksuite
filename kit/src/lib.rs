@@ -10,6 +10,7 @@ pub mod cpu;
 pub mod crash;
 pub mod dialog;
 pub mod door;
+pub mod dress;
 #[cfg(feature = "fetch")]
 pub mod fetch;
 pub mod far;
@@ -20,6 +21,8 @@ pub mod gpu;
 pub mod hue;
 pub mod icon;
 pub mod input;
+pub mod installed;
+pub mod link;
 pub mod markup;
 pub mod menu;
 pub mod motion;
@@ -29,6 +32,7 @@ pub mod own;
 pub mod pace;
 pub mod pages;
 pub mod panel;
+pub mod paper;
 pub mod places;
 pub mod popup;
 pub mod program;
@@ -37,6 +41,7 @@ pub mod scale;
 pub mod settings;
 pub mod shelf;
 pub mod sight;
+pub mod slides;
 #[cfg(feature = "sound")]
 pub mod policy;
 #[cfg(feature = "sound")]
@@ -50,6 +55,8 @@ pub mod startup;
 pub mod talk;
 pub mod text;
 pub mod theme;
+#[cfg(feature = "trust")]
+pub mod trust;
 pub mod veil;
 pub mod window;
 

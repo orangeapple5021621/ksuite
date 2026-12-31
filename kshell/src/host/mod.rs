@@ -111,7 +111,7 @@ pub fn is_on() -> bool {
     guardian().is_some()
 }
 
-fn guardian() -> Option<HWND> {
+pub fn guardian() -> Option<HWND> {
     unsafe { FindWindowW(TASKBAR, None).ok().filter(|window| !GetPropW(*window, OURS).is_invalid()) }
 }
 
@@ -379,6 +379,7 @@ fn look_for_games() {
 
 /// Makes room for Explorer. It only brings a desktop if nobody else has one.
 fn leave(window: HWND) {
+    crate::spaces::free();
     end_desktop(true);
     let _ = unsafe { DestroyWindow(window) };
     // Windows notices that the desktop is gone and starts what belongs there. A second Explorer would open a folder,

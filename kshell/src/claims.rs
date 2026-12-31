@@ -59,7 +59,7 @@ impl Opener {
     }
 }
 
-const OPENERS: [Opener; 7] = [
+const OPENERS: [Opener; 8] = [
     Opener {
         app: apps::NOTEPAD,
         program: "knote.exe",
@@ -76,6 +76,14 @@ const OPENERS: [Opener; 7] = [
                 ".py", ".rs", ".lua", ".luau", ".c", ".h", ".cpp", ".hpp", ".cs", ".java", ".kt", ".go", ".rb", ".php", ".sql", ".css", ".jsx", ".tsx", ".vue", ".gradle", ".cmake", ".glsl", ".hlsl",
             ],
         }],
+    },
+    Opener {
+        app: "",
+        program: apps::WRITE,
+        verbs: &[("open", "")],
+        is_for_text: false,
+        icon: DOCUMENT_ICON,
+        kinds: &[Kinds { class: DOCUMENT, name: "Document", icon: DOCUMENT_ICON, of: &[".docx", ".docm", ".dotx", ".rtf", ".odt"] }],
     },
     Opener {
         app: apps::PHOTOS,
@@ -159,13 +167,21 @@ const OPENERS: [Opener; 7] = [
     },
 ];
 /// Kinds that Windows itself has classes for: whose they are, what the program is told, and what is done with them.
-const HANDED: [(&str, &str, &[&str], &[&str]); 4] = [
+const HANDED: [(&str, &str, &[&str], &[&str]); 8] = [
+    (apps::WRITE, "", &WORDPADS, &["open"]),
+    (apps::WRITE, " /p", &WORDPADS, &["print"]),
     (apps::REMOTE, "", &["RDP.File"], &["connect", "open", "edit"]),
     ("kfiles.exe", "", &ARCHIVES, &["open"]),
     (VIEWER, "", &["ttffile", "otffile", "ttcfile"], &["open", "preview"]),
+    ("ksettings.exe", " saver", &["scrfile"], &["install"]),
+    ("ksettings.exe", " themes", &["themefile", "themepackfile", "desktopthemepackfile"], &["open"]),
     ("ksettings.exe", " certificates", &["CERFile", "PFXFile", "SPCFile", "CertificateStoreFile"], &["open", "add"]),
 ];
 const VIEWER: &str = "kfont.exe";
+/// Our class for documents, which Files looks for as well.
+const DOCUMENT: &str = "ksuite.document";
+const DOCUMENT_ICON: &str = r"C:\Windows\System32\imageres.dll,-90";
+const WORDPADS: [&str; 3] = ["rtffile", "docxfile", "odtfile"];
 const ARCHIVE_ICON: &str = r"C:\Windows\System32\imageres.dll,-174";
 /// What Windows calls its own folders for what is in an archive.
 const REMOTE_ICON: &str = r"C:\Windows\System32\mstscax.dll,-13400";
@@ -259,6 +275,12 @@ fn wanted(folder: &Path, classes: &[(String, &Opener)]) -> Vec<Value> {
             all.push(value(class.into(), "", kinds.name));
             all.push(value(format!(r"{class}\DefaultIcon"), "", kinds.icon));
             all.extend(command(format!(r"{class}\shell\open"), format!("\"{path}\" \"%1\"")));
+            let printing = match &print {
+                Some(_) if class == DOCUMENT => Some(format!("\"{path}\" /p \"%1\"")),
+                Some(print) if opener.is_for_text => Some(format!("\"{print}\" \"%1\"")),
+                _ => None,
+            };
+            all.extend(printing.into_iter().flat_map(|line| command(format!(r"{class}\shell\print"), line)));
             if !opener.is_for_text {
                 all.extend(kinds.of.iter().map(|kind| value(format!(r"{own}\SupportedTypes"), kind, "")));
             }
@@ -524,7 +546,7 @@ mod tests {
     fn everything_is_given_back() {
         let folder = std::env::temp_dir().join(format!("claims {}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        ["kfiles.exe", "knote.exe", "kview.exe", "kplay.exe", "kfont.exe", "kpick.dll", "kpick32.dll", "ksettings.exe"].iter().for_each(|name| std::fs::write(folder.join(name), "").unwrap());
+        ["kfiles.exe", "knote.exe", "kwrite.exe", "kprint.exe", "kview.exe", "kplay.exe", "kfont.exe", "kpick.dll", "kpick32.dll", "ksettings.exe"].iter().for_each(|name| std::fs::write(folder.join(name), "").unwrap());
         let root = r"Software\ksuite test".to_string();
         let place = Place { classes: format!(r"{root}\Classes"), choices: format!(r"{root}\Choices"), folder: folder.clone() };
         let key = |key: &str| format!(r"{}\{key}", place.classes);
@@ -558,6 +580,8 @@ mod tests {
         assert_eq!((read(".qoi", "").as_deref(), read(".jpg", "")), (Some("ksuite.photo"), None), "only kinds that nothing else opens");
         assert_eq!((read(".webm", "").as_deref(), read(".mkv", "")), (Some("ksuite.film"), None), "and that nobody has chosen something for");
         assert_eq!((read(".flac", ""), read(".wav", "").as_deref()), (None, Some("ksuite.song")), "an app opens the first one");
+        assert!(read(r"ksuite.document\shell\print\command", "").is_some_and(|line| line.ends_with("kwrite.exe\" /p \"%1\"")));
+        assert!(opens("ksuite.document", "kwrite.exe") && opens("rtffile", "kwrite.exe") && read(".docx", "").as_deref() == Some("ksuite.document"));
         assert!(opens("ttffile", "kfont.exe") && opens("CompressedFolder", "kfiles.exe") && read(".ttf", "").is_none());
         assert!(read(r"PFXFile\shell\add\command", "").is_some_and(|line| line.ends_with("ksettings.exe\" certificates \"%1\"")));
         assert_eq!(read(r"Drive\shell", "").as_deref(), Some("kfiles"));

@@ -31,6 +31,7 @@ const PHOTOS: &str = "Microsoft.Windows.Photos";
 const MEDIA_PLAYER: &str = "Microsoft.ZuneMusic";
 const CLOCK: &str = "Microsoft.WindowsAlarms";
 const CAMERA: &str = "Microsoft.WindowsCamera";
+const SCAN: &str = "Microsoft.WindowsScan";
 const SOUND_RECORDER: &str = "Microsoft.WindowsSoundRecorder";
 const STICKY_NOTES: &str = "Microsoft.MicrosoftStickyNotes";
 /// How the terminal is set up, in the folder of its data, and how that is called beside the record.
@@ -46,7 +47,7 @@ pub struct App {
 pub fn replaced() -> Vec<&'static str> {
     let notepad = (!notepad_has_text()).then_some(NOTEPAD);
     let is_empty = |name: &&str| !bloat::has_files(&data_of(&format!("{name}_8wekyb3d8bbwe")));
-    notepad.into_iter().chain([PAINT, CALCULATOR, TERMINAL, SNIPPING_TOOL]).chain([PHOTOS, MEDIA_PLAYER, CLOCK, STICKY_NOTES, SOUND_RECORDER, CAMERA].into_iter().filter(is_empty)).collect()
+    notepad.into_iter().chain([PAINT, CALCULATOR, TERMINAL, SNIPPING_TOOL]).chain([PHOTOS, MEDIA_PLAYER, CLOCK, STICKY_NOTES, SOUND_RECORDER, CAMERA, SCAN].into_iter().filter(is_empty)).collect()
 }
 
 /// Those that have not been taken away before. One that is back was wanted.

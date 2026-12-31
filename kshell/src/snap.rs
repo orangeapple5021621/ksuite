@@ -1,7 +1,10 @@
 //! Win with an arrow key: halves, quarters and the next screen. Explorer does this as long as it is there.
 
+mod drag;
+
+pub use drag::watch;
 use std::sync::Mutex;
-use windows::core::{w, PCWSTR};
+use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -106,18 +109,67 @@ pub fn go(way: Way, far: bool) {
             Place::Own => put_back(window),
             tile => {
                 let _ = ShowWindow(window, SW_RESTORE);
-                lay(window, area(tile, free));
-                let number = TILES.iter().position(|other| *other == tile).unwrap_or(0) + 1;
-                let _ = SetPropW(window, TILE, Some(HANDLE(number as *mut _)));
+                settle(window, tile, free);
             }
         }
     }
+}
+
+/// Makes a window a tile.
+unsafe fn settle(window: HWND, tile: Place, free: RECT) {
+    lay(window, area(tile, free));
+    let number = TILES.iter().position(|other| *other == tile).unwrap_or(0) + 1;
+    let _ = SetPropW(window, TILE, Some(HANDLE(number as *mut _)));
 }
 
 unsafe fn free_area(window: HWND) -> RECT {
     let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     let _ = GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut screen);
     screen.rcWork
+}
+
+/// Ways to share a screen, each with the left, top, width and height of its parts. Tall screens turn them on their side.
+pub const LAYOUTS: [&[[f32; 4]]; 6] = [
+    &[[0.0, 0.0, 0.5, 1.0], [0.5, 0.0, 0.5, 1.0]],
+    &[[0.0, 0.0, TWO_THIRDS, 1.0], [TWO_THIRDS, 0.0, THIRD, 1.0]],
+    &[[0.0, 0.0, THIRD, 1.0], [THIRD, 0.0, THIRD, 1.0], [TWO_THIRDS, 0.0, THIRD, 1.0]],
+    &[[0.0, 0.0, 0.5, 1.0], [0.5, 0.0, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+    &[[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 0.5, 0.5], [0.0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+    &[[0.0, 0.0, 0.25, 1.0], [0.25, 0.0, 0.5, 1.0], [0.75, 0.0, 0.25, 1.0]],
+];
+const THIRD: f32 = 1.0 / 3.0;
+const TWO_THIRDS: f32 = 2.0 / 3.0;
+
+pub fn on_its_side([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    [y, x, h, w]
+}
+
+/// Whether a window can be given any size.
+pub fn is_flexible(window: HWND) -> bool {
+    let style = WINDOW_STYLE(unsafe { GetWindowLongW(window, GWL_STYLE) } as u32);
+    style.contains(WS_CAPTION) && style.contains(WS_THICKFRAME)
+}
+
+/// Whether the screen of a window is taller than wide.
+pub fn is_tall(window: HWND) -> bool {
+    let free = unsafe { free_area(window) };
+    free.bottom - free.top > free.right - free.left
+}
+
+fn part(free: RECT, [x, y, w, h]: [f32; 4]) -> RECT {
+    let (wide, tall) = ((free.right - free.left) as f32, (free.bottom - free.top) as f32);
+    let (across, down) = (|x: f32| free.left + (wide * x).round() as i32, |y: f32| free.top + (tall * y).round() as i32);
+    RECT { left: across(x), top: down(y), right: across(x + w), bottom: down(y + h) }
+}
+
+/// Gives a window a part of its screen, in front of the others.
+pub fn lay_into(window: HWND, share: [f32; 4]) {
+    unsafe {
+        let _ = ShowWindow(window, SW_RESTORE);
+        lay(window, part(free_area(window), share));
+        let _ = RemovePropW(window, TILE);
+        let _ = SetWindowPos(window, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
 }
 
 /// What can be seen of a window. Around it is a border that only the mouse finds.
@@ -187,7 +239,9 @@ pub fn show_desktop() {
     let Ok(mut away) = AWAY.lock() else { return };
     let open: Vec<HWND> = crate::running::list().iter().map(|task| task.window).filter(|window| !unsafe { IsIconic(*window) }.as_bool()).collect();
     if open.is_empty() {
-        away.drain(..).rev().for_each(|window| _ = unsafe { ShowWindowAsync(HWND(window as *mut _), SW_SHOWNOACTIVATE) });
+        // Some may be on another desktop by now.
+        let back = away.drain(..).rev().map(|window| HWND(window as *mut _)).filter(|window| kit::sight::desktop_of(*window).is_none());
+        back.for_each(|window| _ = unsafe { ShowWindowAsync(window, SW_SHOWNOACTIVATE) });
         return;
     }
     *away = open.iter().map(|window| window.0 as isize).collect();
@@ -240,6 +294,20 @@ mod tests {
     use super::*;
 
     const FREE: RECT = RECT { left: 0, top: 36, right: 1920, bottom: 1080 };
+
+    #[test]
+    fn the_parts_of_a_layout_fill_the_screen() {
+        for free in [RECT { left: 0, top: 36, right: 2560, bottom: 1440 }, RECT { left: -1080, top: 0, right: 0, bottom: 1919 }] {
+            for layout in LAYOUTS {
+                for turned in [false, true] {
+                    let parts: Vec<RECT> = layout.iter().map(|share| part(free, if turned { on_its_side(*share) } else { *share })).collect();
+                    let room = |r: &RECT| (r.right - r.left) as i64 * (r.bottom - r.top) as i64;
+                    assert_eq!(parts.iter().map(room).sum::<i64>(), room(&free), "{parts:?}");
+                    assert!(parts.iter().all(|p| p.left >= free.left && p.top >= free.top && p.right <= free.right && p.bottom <= free.bottom), "{parts:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn arrows_lead_through_all_places() {

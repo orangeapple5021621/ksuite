@@ -3,6 +3,10 @@ name = "kfiles"
 version.workspace = true
 edition = "2021"
 
+[features]
+# Shows sticks as phones, too, for want of a phone. Never on in a release.
+rehearse = []
+
 [dependencies]
 kit.workspace = true
 kpick = { path = "../kpick" }
@@ -11,6 +15,7 @@ windows-core = "0.62.2"
 [dependencies.windows]
 workspace = true
 features = [
+  "Win32_Devices_PortableDevices",
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",

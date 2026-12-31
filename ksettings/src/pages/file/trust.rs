@@ -2,15 +2,13 @@
 
 use super::{ending, known, slowly};
 use crate::rows::Row;
+use kit::trust;
 use std::fs::File;
-use std::io::Read;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::Cryptography::Catalog::*;
-use windows::Win32::Security::Cryptography::*;
-use windows::Win32::Security::WinTrust::*;
 
 const SHIELD: &str = "\u{EA18}";
 const PRINT: &str = "\u{E928}";
@@ -65,32 +63,13 @@ fn host(mark: &str) -> Option<&str> {
 }
 
 fn fingerprint(path: &Path) -> String {
-    sum(path).unwrap_or("It could not be read".into())
-}
-
-fn sum(path: &Path) -> Option<String> {
-    let mut file = File::open(path).ok()?;
-    let mut sum = [0; 32];
-    unsafe {
-        let mut hash = BCRYPT_HASH_HANDLE::default();
-        BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut hash, None, None, 0).ok().ok()?;
-        let hash = Owned::new(hash);
-        let mut part = vec![0; 1 << 20];
-        loop {
-            match file.read(&mut part).ok()? {
-                0 => break,
-                read => BCryptHashData(*hash, &part[..read], 0).ok().ok()?,
-            }
-        }
-        BCryptFinishHash(*hash, &mut sum, 0).ok().ok()?;
-    }
-    Some(sum.iter().map(|byte| format!("{byte:02x}")).collect())
+    trust::sum_of(path).unwrap_or("It could not be read".into())
 }
 
 /// Who signed a file, in it or in one of the lists that Windows keeps for its own files.
 fn signature(path: &Path) -> String {
-    let (own, signer) = verified(path, None);
-    if own == 0 || own != TRUST_E_NOSIGNATURE.0 && own != TRUST_E_SUBJECT_FORM_UNKNOWN.0 && own != TRUST_E_PROVIDER_UNKNOWN.0 {
+    let (own, signer) = trust::signed(path, None);
+    if ![TRUST_E_NOSIGNATURE, TRUST_E_SUBJECT_FORM_UNKNOWN, TRUST_E_PROVIDER_UNKNOWN].contains(&own) {
         return said(own, &signer);
     }
     match listed(path) {
@@ -99,9 +78,9 @@ fn signature(path: &Path) -> String {
     }
 }
 
-fn said(result: i32, signer: &str) -> String {
+fn said(result: HRESULT, signer: &str) -> String {
     let who = if signer.is_empty() { "somebody" } else { signer };
-    match HRESULT(result) {
+    match result {
         S_OK => format!("Signed by {who}"),
         TRUST_E_BAD_DIGEST => format!("It was changed after {who} signed it"),
         CERT_E_EXPIRED => format!("Signed by {who}, but not in the time that the signature was good for"),
@@ -110,46 +89,8 @@ fn said(result: i32, signer: &str) -> String {
     }
 }
 
-/// Has Windows check a file. `list` is a catalogue and the name that the file has in it.
-fn verified(path: &Path, list: Option<(&PCWSTR, &PCWSTR)>) -> (i32, String) {
-    let name = HSTRING::from(path);
-    let mut file = WINTRUST_FILE_INFO { cbStruct: size_of::<WINTRUST_FILE_INFO>() as u32, pcwszFilePath: PCWSTR(name.as_ptr()), ..Default::default() };
-    let mut catalogue = WINTRUST_CATALOG_INFO { cbStruct: size_of::<WINTRUST_CATALOG_INFO>() as u32, pcwszMemberFilePath: PCWSTR(name.as_ptr()), ..Default::default() };
-    let mut wanted = WINTRUST_DATA {
-        cbStruct: size_of::<WINTRUST_DATA>() as u32,
-        dwUIChoice: WTD_UI_NONE,
-        fdwRevocationChecks: WTD_REVOKE_NONE,
-        dwUnionChoice: WTD_CHOICE_FILE,
-        Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
-        dwStateAction: WTD_STATEACTION_VERIFY,
-        dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL,
-        ..Default::default()
-    };
-    if let Some((catalogue_file, tag)) = list {
-        (catalogue.pcwszCatalogFilePath, catalogue.pcwszMemberTag) = (*catalogue_file, *tag);
-        (wanted.dwUnionChoice, wanted.Anonymous) = (WTD_CHOICE_CATALOG, WINTRUST_DATA_0 { pCatalog: &mut catalogue });
-    }
-    let mut how = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    unsafe {
-        let result = WinVerifyTrust(HWND::default(), &mut how, (&raw mut wanted).cast());
-        let signer = signer_of(wanted.hWVTStateData).unwrap_or_default();
-        wanted.dwStateAction = WTD_STATEACTION_CLOSE;
-        WinVerifyTrust(HWND::default(), &mut how, (&raw mut wanted).cast());
-        (result, signer)
-    }
-}
-
-unsafe fn signer_of(state: HANDLE) -> Option<String> {
-    let all = WTHelperProvDataFromStateData(state);
-    let signer = (!all.is_null()).then(|| WTHelperGetProvSignerFromChain(all, 0, false, 0)).filter(|signer| !signer.is_null())?;
-    let certificate = WTHelperGetProvCertFromChain(signer, 0).as_ref()?.pCert;
-    let mut name = [0; 256];
-    let long = CertGetNameStringW(certificate, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, None, Some(&mut name));
-    Some(String::from_utf16_lossy(&name[..(long as usize).saturating_sub(1)]))
-}
-
 /// Looks for the file in Windows' lists, by its content.
-fn listed(path: &Path) -> Option<(i32, String)> {
+fn listed(path: &Path) -> Option<(HRESULT, String)> {
     let file = File::open(path).ok()?;
     let mut lists = 0;
     unsafe {
@@ -165,7 +106,7 @@ fn listed(path: &Path) -> Option<(i32, String)> {
             let mut about = CATALOG_INFO { cbStruct: size_of::<CATALOG_INFO>() as u32, ..Default::default() };
             let read = CryptCATCatalogInfoFromContext(list, &mut about, 0);
             let tag = HSTRING::from(sum.iter().map(|byte| format!("{byte:02X}")).collect::<String>());
-            let result = read.ok().map(|_| verified(path, Some((&PCWSTR(about.wszCatalogFile.as_ptr()), &PCWSTR(tag.as_ptr())))));
+            let result = read.ok().map(|_| trust::signed(path, Some((&PCWSTR(about.wszCatalogFile.as_ptr()), &PCWSTR(tag.as_ptr())))));
             let _ = CryptCATAdminReleaseCatalogContext(lists, list, 0);
             result
         })();

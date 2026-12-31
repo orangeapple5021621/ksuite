@@ -1,6 +1,7 @@
 //! Shell icons as sprites.
 
 use crate::canvas::Sprite;
+use crate::{dress, link};
 use std::path::Path;
 use windows::core::*;
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
@@ -11,6 +12,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// The icon of a file, folder or `shell:AppsFolder\…` item, or None if it has none.
 pub fn load(path: &str, size: i32) -> Option<Sprite> {
     const SMALL: i32 = 48;
+    let target = path.to_ascii_lowercase().ends_with(".lnk").then(|| link::program(Path::new(path))).flatten();
+    if let Some(own) = dress::picture(target.as_deref().unwrap_or(path), size) {
+        return Some(own);
+    }
     let icon = image(path, size, SIIGBF_ICONONLY)?;
     if size <= SMALL || !is_framed(&icon) {
         return Some(icon);
@@ -36,12 +41,35 @@ pub fn thumbnail(path: &str, size: i32) -> Option<Sprite> {
 
 /// The icon stored inside a program file, read without the shell to stay light.
 pub fn of_program(path: &str, size: i32) -> Option<Sprite> {
+    dress::picture(path, size).or_else(|| first_in(path, size))
+}
+
+/// The first icon in a file, also in one of the suite's programs that shows itself with another.
+pub fn first_in(path: &str, size: i32) -> Option<Sprite> {
     extracted(path, 0, size)
 }
 
 /// The icon with this number in a file of Windows.
 pub fn in_file(path: &str, number: u16, size: i32) -> Option<Sprite> {
     extracted(path, -(number as i32), size)
+}
+
+/// The icon that all files with this ending have by now. `load` shows the one of before for as long as a program runs.
+/// None if it is not simply in a file.
+pub fn of_ending(ending: &str, size: i32) -> Option<Sprite> {
+    let (mut place, mut length) = ([0u16; 300], 300);
+    let asked = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_DEFAULTICON, &HSTRING::from(ending), None, Some(PWSTR(place.as_mut_ptr())), &mut length) };
+    let place = String::from_utf16_lossy(place.get(..length.saturating_sub(1) as usize).filter(|_| asked.is_ok())?);
+    let numbered = place.rsplit_once(',').and_then(|(file, which)| Some((file, which.trim().parse().ok()?)));
+    let (file, which) = numbered.unwrap_or((&place, 0));
+    let is_plain = !file.starts_with('@') && !file.contains('%');
+    let drawn = |size| extracted(file.trim_matches('"'), which, size);
+    // Between its usual sizes Windows would enlarge a small one.
+    match size {
+        _ if !is_plain => None,
+        ..=48 => drawn(size),
+        _ => drawn(256).map(|large| resample(&large, 128.0, 128.0, 256.0, size as usize)),
+    }
 }
 
 /// `which` counts from the first one, or is a number of its own if it is negative.
@@ -67,6 +95,23 @@ pub fn of_window(window: HWND) -> Option<Sprite> {
             icon = GetClassLongPtrW(window, GCLP_HICON);
         }
         drawn(HICON(icon as *mut _))
+    }
+}
+
+/// Makes an icon that Windows can show.
+pub fn handle(picture: &Sprite) -> Option<HICON> {
+    let side = picture.size as i32;
+    let straight: Vec<u32> = picture.px.iter().map(|p| match p >> 24 {
+        0 => 0,
+        a => [16, 8, 0].iter().fold(a, |all, shift| all << 8 | ((*p >> shift & 255) * 255 / a).min(255)),
+    }).collect();
+    unsafe {
+        let colour = CreateBitmap(side, side, 1, 32, Some(straight.as_ptr() as *const _));
+        let mask = CreateBitmap(side, side, 1, 1, None);
+        let icon = CreateIconIndirect(&ICONINFO { fIcon: true.into(), hbmColor: colour, hbmMask: mask, ..Default::default() });
+        let _ = DeleteObject(colour.into());
+        let _ = DeleteObject(mask.into());
+        icon.ok()
     }
 }
 
@@ -271,5 +316,18 @@ mod tests {
                 assert!(!is_straight(&icon), "{file} glows at {size}");
             }
         }
+    }
+
+    #[test]
+    fn a_kind_has_the_icon_of_its_files() {
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        for size in [16, 32, 48, 72, 96] {
+            let (kind, file) = (of_ending(".dll", size).unwrap(), load(r"C:\Windows\System32\shell32.dll", size).unwrap());
+            assert!(!is_straight(&kind) && kind.size == file.size);
+            let far = |a: &u32, b: &u32| [0, 8, 16, 24].map(|shift| (a >> shift & 255).abs_diff(b >> shift & 255)).into_iter().max().unwrap_or(0) as usize;
+            let apart: usize = kind.px.iter().zip(&file.px).map(|(a, b)| far(a, b)).sum();
+            assert!(apart / kind.px.len() < 8, "{size}: {}", apart / kind.px.len());
+        }
+        assert!(of_ending(".no such kind", 32).is_some() && of_ending("", 32).is_none());
     }
 }

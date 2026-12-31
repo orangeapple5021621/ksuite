@@ -121,10 +121,10 @@ impl Library {
         signs.nth(app.checked_sub(self.installed)?)
     }
 
-    /// Items of the Control Panel look here as they do in there.
+    /// Pages and the items of the Control Panel have Windows' own pictures.
     pub fn art(&self, app: usize) -> Option<Sprite> {
-        let item = items().nth(app.checked_sub(self.installed + kit::pages::PAGES.len())?)?;
-        kit::art::load(&kit::art::name(item.art, ICON as f32 / kit::scale::largest()))
+        let art = kit::pages::PAGES.iter().map(|page| page.art).chain(items().map(|item| item.art)).nth(app.checked_sub(self.installed)?)?;
+        kit::art::load(&kit::art::name(art, ICON as f32 / kit::scale::largest()))
     }
 
     pub fn icon(&self, app: usize) -> Option<Sprite> {
@@ -217,6 +217,12 @@ const STICKY_NOTES: &str = "Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App";
 pub const CAMERA: &str = "kcam.exe";
 const WINDOWS_CAMERA: &str = "Microsoft.WindowsCamera_8wekyb3d8bbwe!App";
 
+pub const SCAN: &str = "kpage.exe";
+const FAX_AND_SCAN: &str = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WFS.exe";
+
+pub const WRITE: &str = "kwrite.exe";
+const WORDPAD: &str = "{6D809377-6AF0-444B-8957-A3773F02200E}\\Windows NT\\Accessories\\wordpad.exe";
+
 pub const REMOTE: &str = "kremote.exe";
 const REMOTE_DESKTOP: &str = "Microsoft.Windows.RemoteDesktop";
 
@@ -237,12 +243,13 @@ const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
 
 /// The suite's own programs in the order they are first pinned: name, file, and the id of the program they replace.
 /// Those keep that id, so whatever was pinned before opens the new one.
-const SUITE: [(&str, &str, &str); 22] = [
+const SUITE: [(&str, &str, &str); 25] = [
     ("Files", "kfiles.exe", EXPLORER),
     ("Tangerine", "Tangerine\\Tangerine.exe", ""),
     ("Kcord", "kcord.exe", ""),
     ("Kify", "kmusic.exe", SPOTIFY),
     ("Notepad", "knote.exe", NOTEPAD),
+    ("Write", WRITE, WORDPAD),
     ("Photos", PHOTO_VIEWER, PHOTOS),
     ("Player", PLAYER, MEDIA_PLAYER),
     ("Paint", "kpaint.exe", ""),
@@ -251,7 +258,9 @@ const SUITE: [(&str, &str, &str); 22] = [
     ("Sticky Notes", STICKY, STICKY_NOTES),
     ("Recorder", RECORDER, SOUND_RECORDER),
     ("Camera", CAMERA, WINDOWS_CAMERA),
+    ("Scan", SCAN, FAX_AND_SCAN),
     ("Snipping Tool", SNIPPING, SNIPPING_TOOL),
+    ("Get", "kget.exe", ""),
     ("Remote Desktop", REMOTE, REMOTE_DESKTOP),
     ("Terminal", "kterm.exe", TERMINAL),
     ("Task Manager", "ktask.exe", TASK_MANAGER),

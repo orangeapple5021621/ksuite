@@ -16,6 +16,9 @@ pub const LAST: u32 = 0x7FFF;
 pub const NEW_FOLDER: u32 = 92;
 pub const NEW_TEXT: u32 = 93;
 pub const UNDO: u32 = 94;
+pub const NEW_DOCUMENT: u32 = 95;
+/// The class that the suite gives to documents where no other program has them (`kshell/src/claims.rs`).
+const DOCUMENT: &str = "ksuite.document";
 const PICTURE: i32 = 16;
 /// The Terminal of Windows adds itself under this name.
 pub const THEIR_TERMINAL: &str = "{9F156763-7844-4DC4-B2B1-901F640F5155}";
@@ -198,6 +201,7 @@ pub fn new(found: Found, folder: bool) -> Item {
     let mut item = dressed(found);
     // Notepad offers them itself where it is still installed.
     let has_text = kit::registry::subkeys(kit::registry::CLASSES, ".txt").iter().any(|key| key.eq_ignore_ascii_case("ShellNew"));
+    let is_document_ours = kit::registry::text(kit::registry::CLASSES, ".docx", "").as_deref() == Some(DOCUMENT);
     let ours = move |theirs: Vec<Item>| {
         let mut all = Vec::new();
         if folder {
@@ -205,6 +209,9 @@ pub fn new(found: Found, folder: bool) -> Item {
         }
         if !has_text {
             all.push(Item::new(NEW_TEXT, "Text document").glyph("\u{E8A5}"));
+        }
+        if is_document_ours {
+            all.push(Item::new(NEW_DOCUMENT, "Document").glyph("\u{E8A5}"));
         }
         // Windows puts folders first and shortcuts next, in every language.
         for (at, mut item) in theirs.into_iter().enumerate().skip(1) {

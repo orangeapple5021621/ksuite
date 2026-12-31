@@ -1,10 +1,11 @@
-//! What is to be printed: pictures, one on each page, or a text.
+//! What is to be printed: pictures, one on each page, a text, or sheets that another program has laid out.
 
+use kit::paper::text_of;
 use std::io::{Error, Result};
 use std::path::{Path, PathBuf};
 use windows::core::{Interface, HSTRING};
 use windows::Win32::Foundation::GENERIC_READ;
-use windows::Win32::Globalization::{MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+use windows::Win32::Graphics::Gdi::{DeleteEnhMetaFile, GetEnhMetaFileDescriptionW, GetEnhMetaFileHeader, GetEnhMetaFileW, ENHMETAHEADER, HENHMETAFILE};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantToUInt16WithDefault, PROPVARIANT};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
@@ -13,6 +14,23 @@ pub enum Work {
     /// Files, and which picture of each.
     Pictures(Vec<(PathBuf, u32)>),
     Text { lines: Vec<Vec<u16>>, font: String },
+    /// Drawings of whole sheets, as Write makes them.
+    Sheets(Vec<PathBuf>),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Pictures,
+    Text,
+    Sheets,
+}
+
+pub fn kind_of(files: &[PathBuf]) -> Kind {
+    match files.first() {
+        Some(file) if is_sheet(file) => Kind::Sheets,
+        _ if files.iter().any(|file| is_picture(file)) => Kind::Pictures,
+        _ => Kind::Text,
+    }
 }
 
 /// A picture, with the lines from the top to the bottom, on white.
@@ -30,8 +48,46 @@ pub fn is_picture(file: &Path) -> bool {
     file.extension().is_some_and(|kind| PICTURES.iter().any(|known| kind.eq_ignore_ascii_case(known)))
 }
 
+/// A drawing that Windows plays, let go of in the end.
+pub struct Drawing(pub HENHMETAFILE);
+
+impl Drawing {
+    pub fn open(file: &Path) -> windows::core::Result<Self> {
+        let drawing = unsafe { GetEnhMetaFileW(&HSTRING::from(file)) };
+        if drawing.is_invalid() { Err(windows::core::Error::from_thread()) } else { Ok(Self(drawing)) }
+    }
+
+    /// How large the sheet is, in hundredths of a millimetre. Write says it behind its name, because a drawing only
+    /// knows it roughly.
+    pub fn size(&self) -> (i32, i32) {
+        let mut words = [0u16; 128];
+        let length = unsafe { GetEnhMetaFileDescriptionW(self.0, Some(&mut words)) } as usize;
+        let words = String::from_utf16_lossy(&words[..length.min(128)]);
+        let told = words.split('\0').nth(1).and_then(|size| size.split_once(' ')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+        if let Some(size) = told {
+            return size;
+        }
+        let mut head = ENHMETAHEADER::default();
+        unsafe { GetEnhMetaFileHeader(self.0, size_of::<ENHMETAHEADER>() as u32, Some(&mut head)) };
+        (head.rclFrame.right - head.rclFrame.left, head.rclFrame.bottom - head.rclFrame.top)
+    }
+}
+
+impl Drop for Drawing {
+    fn drop(&mut self) {
+        let _ = unsafe { DeleteEnhMetaFile(Some(self.0)) };
+    }
+}
+
+pub fn is_sheet(file: &Path) -> bool {
+    file.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("emf"))
+}
+
 impl Work {
     pub fn open(files: &[PathBuf], font: &str) -> Result<Self> {
+        if kind_of(files) == Kind::Sheets {
+            return Ok(Self::Sheets(files.to_vec()));
+        }
         let pictures: Vec<&PathBuf> = files.iter().filter(|file| is_picture(file)).collect();
         if pictures.is_empty() {
             let mut lines = Vec::new();
@@ -39,7 +95,7 @@ impl Work {
                 if !lines.is_empty() {
                     lines.push(vec![FEED]);
                 }
-                lines.extend(lines_of(&read(&std::fs::read(file)?)));
+                lines.extend(lines_of(&units(&text_of(&std::fs::read(file)?))));
             }
             return Ok(Self::Text { lines, font: font.into() });
         }
@@ -53,10 +109,19 @@ impl Work {
         Ok(Self::Pictures(all))
     }
 
+    /// The paper that sheets were laid out for, by Windows' number for it.
+    pub fn paper(&self) -> Option<i16> {
+        const KNOWN: [(i16, i32, i32); 4] = [(9, 21000, 29700), (1, 21590, 27940), (11, 14800, 21000), (5, 21590, 35560)];
+        let Self::Sheets(all) = self else { return None };
+        let (w, h) = Drawing::open(all.first()?).ok()?.size();
+        KNOWN.iter().find(|(_, wide, high)| (w.min(h) - wide).abs() < 200 && (w.max(h) - high).abs() < 200).map(|(number, ..)| *number)
+    }
+
     /// Most pictures are wide, and most texts are not.
     pub fn is_wide(&self) -> bool {
         match self {
             Self::Text { .. } => false,
+            Self::Sheets(all) => all.first().and_then(|file| Drawing::open(file).ok()).is_some_and(|sheet| sheet.size().0 > sheet.size().1),
             Self::Pictures(all) => all.first().and_then(|(file, page)| Picture::open(file, *page, 64).ok()).is_some_and(|picture| picture.inches.0 > picture.inches.1),
         }
     }
@@ -65,22 +130,8 @@ impl Work {
 /// Begins a new page, wherever it stands.
 pub const FEED: u16 = 12;
 
-fn read(bytes: &[u8]) -> Vec<u16> {
-    let pairs = |bytes: &[u8], how: fn([u8; 2]) -> u16| bytes.chunks_exact(2).map(|pair| how([pair[0], pair[1]])).collect();
-    match bytes {
-        [0xFF, 0xFE, rest @ ..] => pairs(rest, u16::from_le_bytes),
-        [0xFE, 0xFF, rest @ ..] => pairs(rest, u16::from_be_bytes),
-        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).encode_utf16().collect(),
-        _ => match std::str::from_utf8(bytes) {
-            Ok(text) => text.encode_utf16().collect(),
-            Err(_) => unsafe {
-                let mut units = vec![0; bytes.len() + 1];
-                let length = MultiByteToWideChar(CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut units));
-                units.truncate(length.max(0) as usize);
-                units
-            },
-        },
-    }
+fn units(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
 }
 
 /// Without their ends, and with spaces up to the next eighth column for a tab.
@@ -187,7 +238,7 @@ mod tests {
     use super::*;
 
     fn lines(text: &str) -> Vec<String> {
-        lines_of(&read(text.as_bytes())).iter().map(|line| String::from_utf16_lossy(line)).collect()
+        lines_of(&units(text)).iter().map(|line| String::from_utf16_lossy(line)).collect()
     }
 
     #[test]
@@ -215,14 +266,5 @@ mod tests {
                 assert_eq!(seen.iter().step_by(4).map(|letter| *letter as char).collect::<String>(), "abcdef", "held {held}");
             }
         }
-    }
-
-    #[test]
-    fn every_way_of_writing_is_read() {
-        let text: Vec<u16> = "Grüße".encode_utf16().collect();
-        let small: Vec<u8> = [0xFF, 0xFE].into_iter().chain(text.iter().flat_map(|unit| unit.to_le_bytes())).collect();
-        let big: Vec<u8> = [0xFE, 0xFF].into_iter().chain(text.iter().flat_map(|unit| unit.to_be_bytes())).collect();
-        assert!([read(&small), read(&big), read("Grüße".as_bytes()), read("\u{FEFF}Grüße".as_bytes())].iter().all(|read| *read == text));
-        assert_eq!(read(b"Gr\xFC").len(), 3);
     }
 }

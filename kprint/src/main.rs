@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
-//! Shows how something will look on paper, and prints it: `kprint [--name NAME] [--font FONT] [--once] FILE...`
+//! Shows how something will look on paper, and prints it: `kprint [--name NAME] [--font FONT] [--once] FILE...`, or a folder with drawings
+//! of whole sheets.
 
 mod page;
 mod printer;
@@ -8,7 +9,7 @@ mod view;
 mod work;
 mod worker;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use worker::Job;
 
@@ -44,6 +45,13 @@ fn read(words: impl Iterator<Item = String>) -> Wish {
     wish
 }
 
+/// The sheets in a folder, in order.
+fn sheets_in(folder: &Path) -> Option<Vec<PathBuf>> {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(folder).ok()?.flatten().map(|entry| entry.path()).filter(|file| work::is_sheet(file)).collect();
+    all.sort();
+    Some(all)
+}
+
 fn main() {
     let words: Vec<String> = std::env::args().skip(1).collect();
     kit::window::init();
@@ -60,13 +68,16 @@ fn main() {
     if wish.files.is_empty() {
         return;
     }
-    let files: Vec<PathBuf> = wish.files.iter().filter_map(|file| std::path::absolute(file).ok()).collect();
-    let is_text = !files.iter().any(|file| work::is_picture(file));
-    if view::Sheet::open(Job { files: files.clone(), title: wish.name, font: wish.font }, is_text, wish.printer).is_ok() {
+    let given: Vec<PathBuf> = wish.files.iter().filter_map(|file| std::path::absolute(file).ok()).collect();
+    let files: Vec<PathBuf> = given.iter().flat_map(|file| sheets_in(file).unwrap_or_else(|| vec![file.clone()])).collect();
+    let kind = work::kind_of(&files);
+    if view::Sheet::open(Job { files: files.clone(), title: wish.name, font: wish.font }, kind, wish.printer).is_ok() {
         kit::window::run();
     }
     if wish.once {
         files.iter().for_each(|file| _ = std::fs::remove_file(file));
+        // Only goes if nothing else is in it.
+        given.iter().filter(|file| file.is_dir()).for_each(|folder| _ = std::fs::remove_dir(folder));
     }
 }
 

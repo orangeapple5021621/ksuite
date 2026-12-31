@@ -1,10 +1,9 @@
-//! Bluetooth, the devices that belong to this PC, and printers.
+//! Bluetooth, the devices that belong to this PC, printers and scanners.
 
-use super::Page;
+use super::nearby::{Finder, Question, Search};
 use crate::radio;
 use crate::rows::{Group, Row};
 use crate::worker;
-use std::sync::Mutex;
 use windows::core::*;
 use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice};
 use windows::Devices::Enumeration::*;
@@ -13,16 +12,8 @@ use windows::Foundation::TypedEventHandler;
 
 const GLYPH: &str = "\u{E702}";
 
-enum Search {
-    Quiet,
-    Looking,
-    /// Id and name of everything that wants to be found.
-    Found(Vec<(String, String)>),
-    /// The name, and what is happening with it.
-    Pairing(String, String),
-}
-
-static SEARCH: Mutex<Search> = Mutex::new(Search::Quiet);
+/// The id and the name of everything that wants to be found.
+static FINDER: Finder<(String, String)> = Finder::new();
 
 pub fn read() -> Vec<Group> {
     let mut groups = match radio::state(RadioKind::Bluetooth) {
@@ -37,6 +28,7 @@ pub fn read() -> Vec<Group> {
         }
     };
     groups.extend(super::printers::read());
+    groups.extend(super::scanners::read());
     groups
 }
 
@@ -63,54 +55,51 @@ fn paired() -> Vec<Row> {
 
 fn nearby() -> Vec<Row> {
     let look = |label| Row::button("\u{E710}", "Something new", label, look_around).note("Turn on pairing on the device first");
-    match &*SEARCH.lock().unwrap() {
+    match &*FINDER.search() {
         Search::Quiet => vec![look("Look around")],
-        Search::Looking => vec![Row::value("\u{E710}", "Something new", "Looking around\u{2026}").note("Takes about half a minute")],
-        Search::Pairing(name, what) => vec![Row::value(GLYPH, name.as_str(), what.as_str())],
+        Search::Busy(name, what) => vec![Row::value(GLYPH, name.as_str(), what.as_str())],
+        Search::Looking(found) => {
+            let looking = Row::value("\u{E710}", "Something new", "Looking around\u{2026}").note("Takes about half a minute");
+            offers(found).chain([looking]).collect()
+        }
         Search::Found(found) => {
-            let row = |(id, name): &(String, String)| {
-                let (id, shown) = (id.clone(), name.clone());
-                Row::button(GLYPH, name.as_str(), "Pair", move || pair(id.clone(), shown.clone()))
-            };
             let again = look("Look again").note(if found.is_empty() { "Nothing was found. Is pairing on?" } else { "Turn on pairing on the device first" });
-            found.iter().map(row).chain([again]).collect()
+            offers(found).chain([again]).collect()
         }
     }
 }
 
-fn set(search: Search) {
-    *SEARCH.lock().unwrap() = search;
-    worker::load(Page::Devices);
+fn offers(found: &[(String, String)]) -> impl Iterator<Item = Row> + '_ {
+    found.iter().map(|(id, name)| {
+        let (id, shown) = (id.clone(), name.clone());
+        Row::button(GLYPH, name.as_str(), "Pair", move || pair(id.clone(), shown.clone()))
+    })
 }
 
 fn look_around() {
-    *SEARCH.lock().unwrap() = Search::Looking;
-    std::thread::spawn(|| {
-        worker::prepare();
-        let small = std::thread::spawn(|| {
-            worker::prepare();
-            low_energy(false).unwrap_or_default()
-        });
-        let mut found: Vec<(String, String)> = Vec::new();
-        for device in classic(false).unwrap_or_default().into_iter().chain(small.join().unwrap_or_default()) {
-            if !device.name.is_empty() && !found.iter().any(|(_, name)| *name == device.name) {
-                found.push((device.id, device.name));
-            }
+    let which = [BluetoothDevice::GetDeviceSelectorFromPairingState(false), BluetoothLEDevice::GetDeviceSelectorFromPairingState(false)];
+    let questions = which.into_iter().flatten().map(|which| Question { which: which.to_string(), wanted: &[], kind: DeviceInformationKind::AssociationEndpoint });
+    let read = |one: &DeviceInformation| Some((one.Id().ok()?.to_string(), one.Name().ok()?.to_string()));
+    FINDER.look(questions.collect(), read, |found, one| {
+        // Many do not tell their name at once, or never.
+        let is_new = !one.1.is_empty() && !found.iter().any(|(_, name)| *name == one.1);
+        if is_new {
+            found.push(one);
         }
-        set(Search::Found(found));
+        is_new
     });
 }
 
 fn pair(id: String, name: String) {
-    *SEARCH.lock().unwrap() = Search::Pairing(name.clone(), "Pairing\u{2026}".into());
+    FINDER.busy(&name, "Pairing\u{2026}");
     std::thread::spawn(move || {
         worker::prepare();
         let worked = join(&id, &name).unwrap_or(false);
         if !worked {
-            set(Search::Pairing(name, "It did not answer".into()));
+            FINDER.busy(&name, "It did not answer");
             std::thread::sleep(std::time::Duration::from_secs(3));
         }
-        set(Search::Quiet);
+        FINDER.set(Search::Quiet);
     });
 }
 
@@ -121,7 +110,7 @@ fn join(id: &str, name: &str) -> Result<bool> {
         let request = request.ok()?;
         // Keyboards want a number typed on them; everything else was chosen by the user right here.
         if request.PairingKind()? == DevicePairingKinds::DisplayPin {
-            set(Search::Pairing(name.clone(), format!("Type {} on it", request.Pin()?)));
+            FINDER.busy(&name, &format!("Type {} on it", request.Pin()?));
         }
         request.Accept()
     }))?;

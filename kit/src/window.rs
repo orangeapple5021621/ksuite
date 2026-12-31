@@ -143,6 +143,11 @@ fn slot(hwnd: HWND) -> Option<Rc<Slot>> {
     SLOTS.with_borrow(|slots| slots.iter().find(|s| s.win.hwnd == hwnd).cloned())
 }
 
+thread_local! {
+    /// The highlight colour that the program's icon has in its windows.
+    static WORN: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Win {
     pub hwnd: HWND,
@@ -276,7 +281,22 @@ impl Win {
         Ok(win)
     }
 
+    /// Shows the program with the picture that it has in the bar, wherever Windows asks the window for one.
+    fn wear(self) {
+        let colour = crate::theme::accent().rgb;
+        if WORN.replace(Some(colour)) == Some(colour) {
+            return;
+        }
+        let own = std::env::current_exe().unwrap_or_default();
+        for (place, size) in [(GCLP_HICON, SM_CXICON), (GCLP_HICONSM, SM_CXSMICON)] {
+            let size = unsafe { GetSystemMetrics(size) };
+            let Some(icon) = crate::dress::picture(&own.to_string_lossy(), size).and_then(|picture| crate::icon::handle(&picture)) else { return };
+            let _ = unsafe { DestroyIcon(HICON(SetClassLongPtrW(self.hwnd, place, icon.0 as isize) as *mut _)) };
+        }
+    }
+
     fn dress(self) {
+        self.wear();
         let round = DWMWCP_ROUND;
         unsafe {
             let _ = DwmSetWindowAttribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, size_of_val(&round) as u32);
@@ -1059,6 +1079,9 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
     if message == news() {
         crate::settings::Settings::load();
         slot.win.colour_frame();
+        if WORN.get().is_some() {
+            slot.win.wear();
+        }
         slot.dirty.set(true);
         return LRESULT(0);
     }
@@ -1199,7 +1222,7 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             slot.handed.borrow_mut().push_back(text);
             Event::User(message, 0, 0)
         }
-        WM_MOVE | WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_HOTKEY | WM_APP.. => Event::User(message, w.0, l.0),
+        WM_MOVE | WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_DEVICECHANGE | WM_HOTKEY | WM_APP.. => Event::User(message, w.0, l.0),
         _ => return DefWindowProcW(hwnd, message, w, l),
     };
     slot.send(event);

@@ -620,7 +620,7 @@ impl View {
             Page::World if self.search.is_some() => self.draw_search(c, main),
             Page::World => self.draw_world(c, main),
         }
-        moving
+        moving || self.scroll.is_past(self.most)
     }
 
     fn draw_header(&mut self, c: &mut Canvas, w: f32) {

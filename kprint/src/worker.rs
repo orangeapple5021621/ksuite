@@ -108,6 +108,9 @@ impl Desk {
         }
         let known = self.set.take().filter(|set| set.choices.printer == alike.printer).map(|set| set.printer);
         let mut printer = known.map_or_else(|| Printer::open(&choices.printer), Ok)?;
+        if let Some(own) = self.work.paper().filter(|own| printer.can.papers.iter().any(|(number, _)| number == own)) {
+            printer.can.paper = own;
+        }
         let sideways = self.sideways(choices);
         printer.set(&alike, sideways);
         let ruler = printer.paper(true)?;

@@ -131,7 +131,7 @@ impl List {
             }
         });
         self.most = (top + self.scroll.x() - list.bottom() + EDGE - GAP).max(0.0);
-        moving
+        moving || self.scroll.is_past(self.most)
     }
 
     fn draw_note(&mut self, c: &mut Canvas, card: Rect, list: Rect, i: usize) {

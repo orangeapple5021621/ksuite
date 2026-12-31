@@ -88,6 +88,12 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
             let _ = EndPaint(window, &paint);
         }
         WM_ERASEBKGND => return LRESULT(1),
+        // The Windows key alone, pressed where the bar can't hear it: while a window of an administrator is in front.
+        WM_SYSCOMMAND if w.0 as u32 & 0xFFF0 == SC_TASKLIST => {
+            if let Some(bar) = kit::sibling("kshell.exe") {
+                let _ = std::process::Command::new(bar).arg("--toggle").spawn();
+            }
+        }
         MAKE_ROOM => make_room(window),
         WM_DISPLAYCHANGE => fit(window),
         WM_SETTINGCHANGE if w.0 == SPI_SETDESKWALLPAPER.0 as usize => _ = InvalidateRect(Some(window), None, false),

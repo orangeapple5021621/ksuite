@@ -146,6 +146,22 @@ fn is_desktop(window: HWND) -> bool {
     matches!(String::from_utf16_lossy(&name[..length]).as_str(), "Progman" | "WorkerW")
 }
 
+/// Where a window of another desktop keeps that one's number, counted from 1.
+const HOME: PCWSTR = w!("ksuite home space");
+
+/// The desktop a window is on, or None if it is in sight or was hidden by its own program.
+pub fn desktop_of(window: HWND) -> Option<usize> {
+    (unsafe { GetPropW(window, HOME) }.0 as usize).checked_sub(1)
+}
+
+/// Returns false for windows that take nothing from us, like those of an administrator.
+pub fn set_desktop(window: HWND, space: Option<usize>) -> bool {
+    match space {
+        Some(space) => unsafe { SetPropW(window, HOME, Some(HANDLE((space + 1) as *mut _))) }.is_ok(),
+        None => unsafe { RemovePropW(window, HOME) }.is_ok(),
+    }
+}
+
 /// Every window, from the front to the back.
 pub fn windows() -> Vec<HWND> {
     unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {

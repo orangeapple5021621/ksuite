@@ -47,6 +47,16 @@ pub fn arrange(windows: &[Rect], area: Rect) -> Vec<Rect> {
     places
 }
 
+/// How wide the title of each may be without touching those beside it.
+pub fn title_widths(places: &[Rect]) -> Vec<f32> {
+    let nearest = |place: &Rect| {
+        let (x, y) = place.centre();
+        let beside = places.iter().map(Rect::centre).filter(|other| (other.1 - y).abs() < TITLE / 2.0 && other.0 != x);
+        beside.map(|other| (other.0 - x).abs()).fold(f32::MAX, f32::min)
+    };
+    places.iter().map(|place| place.w.clamp(180.0, 420.0).min(nearest(place) - 8.0)).collect()
+}
+
 /// Deals the windows out from top to bottom, and each row from left to right.
 fn rows(windows: &[Rect], count: usize) -> Vec<Vec<usize>> {
     let middle = |i: &usize| windows[*i].centre();
@@ -106,6 +116,19 @@ mod tests {
             from + (to - from) * ((state >> 40) as f32 / (1u64 << 24) as f32)
         };
         (0..count).map(|_| Rect::new(dice(0.0, 1400.0), dice(0.0, 700.0), dice(180.0, 2560.0), dice(120.0, 1400.0))).collect()
+    }
+
+    #[test]
+    fn titles_never_touch() {
+        let windows: Vec<Rect> = (0..9).map(|i| Rect::new(i as f32 * 30.0, (i % 3) as f32 * 40.0, 320.0 + i as f32 * 70.0, 560.0)).collect();
+        for area in [Rect::new(0.0, 0.0, 512.0, 732.0), Rect::new(0.0, 0.0, 1920.0, 1040.0)] {
+            let places = arrange(&windows, area);
+            let titles: Vec<Rect> = places.iter().zip(title_widths(&places)).map(|(place, wide)| Rect::new(place.centre().0 - wide / 2.0, place.bottom(), wide, TITLE)).collect();
+            for (i, one) in titles.iter().enumerate() {
+                assert!(one.w > 40.0, "{one:?}");
+                assert!(titles[i + 1..].iter().all(|other| one.right() <= other.x || other.right() <= one.x || one.bottom() <= other.y || other.bottom() <= one.y), "{titles:?}");
+            }
+        }
     }
 
     #[test]

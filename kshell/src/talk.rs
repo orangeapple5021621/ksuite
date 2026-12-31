@@ -34,7 +34,7 @@ fn begin() {
     if wishes.is_plain {
         if let (Some(now), Some(black)) = (wallpaper::now(), black()) {
             set_text(KEY, WAS_SHOWN, &now);
-            wallpaper::apply(&black.to_string_lossy());
+            wallpaper::show(&black.to_string_lossy());
         }
     }
 }
@@ -47,7 +47,7 @@ fn end() {
         volume::set(was as f32 / 100.0);
     }
     if let Some(was) = text(USER, KEY, WAS_SHOWN) {
-        wallpaper::apply(&was);
+        wallpaper::show(&was);
     }
     [WAS_QUIET, WAS_LOUD, WAS_SHOWN].into_iter().for_each(|name| forget(KEY, name));
 }

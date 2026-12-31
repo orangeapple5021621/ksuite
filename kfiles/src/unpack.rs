@@ -138,24 +138,27 @@ pub fn take(win: Win, place: Place, names: Vec<String>, message: u32) {
 /// Lets the user drag files out of an archive. They are only unpacked once they are let go of.
 pub fn drag(win: Win, place: Place, picks: Vec<(String, bool)>) {
     let Ok(folder) = archive::aside(&place.archive) else { return };
+    let (names, into) = (picks.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(), folder.clone());
+    drag_later(win, &folder, picks, move || archive::unpack(&place.archive, &place.inside, &names, &into));
+}
+
+/// Lets the user drag files that are not in this folder yet. `come` brings them there.
+pub fn drag_later(win: Win, folder: &Path, picks: Vec<(String, bool)>, come: impl Fn() -> bool + 'static) {
     // Windows only takes files that are there.
     for (name, is_folder) in &picks {
         let path = folder.join(name);
         let _ = if *is_folder { std::fs::create_dir(path) } else { std::fs::write(path, "") };
     }
-    let names: Vec<String> = picks.into_iter().map(|(name, _)| name).collect();
-    let paths: Vec<PathBuf> = names.iter().map(|name| folder.join(name)).collect();
+    let paths: Vec<PathBuf> = picks.iter().map(|(name, _)| folder.join(name)).collect();
     if let Ok(files) = shell::data_of(win, &paths) {
-        let source: IDropSource = Source { place, names, folder, may_land: Cell::new(false), is_ready: OnceCell::new() }.into();
+        let source: IDropSource = Source { come: Box::new(come), may_land: Cell::new(false), is_ready: OnceCell::new() }.into();
         let _ = kit::window::modal(|| unsafe { SHDoDragDrop(Some(win.hwnd), &files, &source, DROPEFFECT_COPY | DROPEFFECT_MOVE) });
     }
 }
 
 #[implement(IDropSource)]
 struct Source {
-    place: Place,
-    names: Vec<String>,
-    folder: PathBuf,
+    come: Box<dyn Fn() -> bool>,
     may_land: Cell<bool>,
     is_ready: OnceCell<bool>,
 }
@@ -168,7 +171,7 @@ impl IDropSource_Impl for Source_Impl {
         if keys.0 & (MK_LBUTTON | MK_RBUTTON).0 != 0 {
             return S_OK;
         }
-        let is_ready = self.may_land.get() && *self.is_ready.get_or_init(|| archive::unpack(&self.place.archive, &self.place.inside, &self.names, &self.folder));
+        let is_ready = self.may_land.get() && *self.is_ready.get_or_init(&self.come);
         if is_ready { DRAGDROP_S_DROP } else { DRAGDROP_S_CANCEL }
     }
 

@@ -7,9 +7,6 @@ use kit::registry::{number, set_number, string, MACHINE, USER};
 use std::io::Result;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use windows::core::{Interface, HSTRING};
-use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
 pub const NAME: &str = "Kcord";
 pub const CORD: &str = "kcord.exe";
@@ -121,7 +118,7 @@ fn exchange(bundle: &Bundle, home: &Path, fresh: &Path, old: &Path) -> Result<fi
 fn enter(bundle: &Bundle, home: &Path) -> Result<()> {
     install::list(home, NAME, bundle.size_of(&brings));
     set_number(ENTRY, MARK, 1);
-    Ok(link(&home.join(CORD))?)
+    Ok(kit::link::write(&shortcut(), &home.join(CORD))?)
 }
 
 /// Where the engine keeps what belongs to the person.
@@ -130,17 +127,7 @@ fn engine_home() -> PathBuf {
 }
 
 fn shortcut() -> PathBuf {
-    PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Start Menu\Programs\Kcord.lnk")
-}
-
-/// Puts Kcord into the Start menu.
-fn link(program: &Path) -> windows::core::Result<()> {
-    unsafe {
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-        link.SetPath(&HSTRING::from(program.as_os_str()))?;
-        link.SetWorkingDirectory(&HSTRING::from(program.parent().unwrap_or(program).as_os_str()))?;
-        link.cast::<IPersistFile>()?.Save(&HSTRING::from(shortcut().as_os_str()), true)
-    }
+    kit::link::start_menu().join("Kcord.lnk")
 }
 
 pub fn remove(say: Say) -> Result<bool> {

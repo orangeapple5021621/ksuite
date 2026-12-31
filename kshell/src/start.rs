@@ -465,6 +465,7 @@ impl View for Start {
             Event::User(crate::keys::NOTICES, ..) => crate::notices::toggle(pointer()),
             Event::User(crate::keys::SNIP, what, _) => crate::apps::snip(what),
             Event::User(crate::keys::DESKTOP, ..) => crate::snap::show_desktop(),
+            Event::User(crate::keys::SPACE, step, _) => crate::spaces::Step::ALL.get(step).copied().into_iter().for_each(crate::spaces::step),
             Event::User(crate::keys::MOVE, way, far) => {
                 if let Some(way) = crate::snap::Way::ALL.get(way) {
                     crate::snap::go(*way, far != 0);
@@ -478,6 +479,7 @@ impl View for Start {
                 VK_B => crate::flyout::open_in_the_middle(crate::flyout::Kind::Tray),
                 VK_F4 => crate::flyout::open_in_the_middle(crate::flyout::Kind::Power),
                 VK_HOME => crate::snap::only_the_front(),
+                VK_Z => crate::flyout::open_in_the_middle(crate::flyout::Kind::Layouts),
                 VK_SPACE => crate::quick::next_language(),
                 number => crate::quick::program((number.0 - VK_1.0) as usize),
             },
@@ -487,6 +489,9 @@ impl View for Start {
                 if what == HSHELL_WINDOWCREATED as usize && crate::adopt::is_explorer(window) {
                     crate::adopt::appeared(window);
                 }
+                if what == HSHELL_WINDOWCREATED as usize {
+                    crate::spaces::appeared(window);
+                }
                 if what == HSHELL_APPCOMMAND as usize && crate::host::is_on() {
                     crate::media_key(window.0 as usize >> 16 & 0xFFF);
                 }
@@ -494,6 +499,7 @@ impl View for Start {
             Event::User(message, _, place) if message == crate::desk::message() => crate::desk::open(place),
             Event::User(crate::QUIT, ..) => {
                 crate::taskbar::show();
+                crate::spaces::free();
                 kit::window::quit();
             }
             Event::Active(false) if win.visible() && !self.closing => self.close(win),

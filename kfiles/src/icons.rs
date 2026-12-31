@@ -91,7 +91,8 @@ impl Icons {
         let own_look = entry.folder && entry.attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM).0 != 0;
         let single = preview || own_look || UNIQUE.contains(&ending.as_str());
         let name = match (single, entry.folder) {
-            (true, _) => format!("{}|{}", entry.path.display(), entry.modified),
+            // Programs of the suite and what Windows puts on the desktop wear the highlight colour.
+            (true, _) => format!("{}|{}|{:x}", entry.path.display(), entry.modified, kit::theme::accent().rgb),
             (_, true) => "folder".into(),
             _ => format!(".{ending}"),
         };
@@ -141,25 +142,40 @@ impl Icons {
 
 fn picture(wanted: &Wanted, standard: &mut Standard) -> Option<Picture> {
     let size = wanted.key.1;
-    let preview = if wanted.preview { kit::icon::thumbnail(&wanted.path, size) } else { None };
+    let is_far = crate::phone::is(wanted.path.as_ref());
+    let preview = match wanted.preview {
+        true if is_far => crate::phone::preview(wanted.path.as_ref(), size),
+        true => kit::icon::thumbnail(&wanted.path, size),
+        false => None,
+    };
     let mut day = match preview {
         Some(preview) => kit::icon::fill_square(&preview, size as usize),
         None if wanted.path.is_empty() => standard.own(size)?,
-        None => kit::icon::load(&wanted.path, size)?,
+        None => icon(wanted, size)?,
     };
     // Shortcuts to folders look like folders too.
     if standard.is_it(&day) {
         day = standard.own(size)?;
         return Some(Picture { night: Some(at_night(&day)), day });
     }
-    if wanted.kind == Kind::Folder {
+    if crate::board::is_special(wanted.path.as_ref()) {
+        kit::art::recolour(&mut day, kit::theme::accent().rgb);
+    } else if wanted.kind == Kind::Folder {
         bleach(&mut day);
     }
     // Small pictures are too blurred to tell, so the large one decides for all sizes.
-    let judge = || if size < LARGE && !wanted.path.is_empty() { kit::icon::load(&wanted.path, LARGE) } else { None };
+    let judge = || if size < LARGE && !wanted.path.is_empty() { icon(wanted, LARGE) } else { None };
     let of_a_type = wanted.kind != Kind::Single || shows_a_type(&wanted.path);
     let night = (of_a_type && is_paper(judge().as_ref().unwrap_or(&day))).then(|| at_night(&day));
     Some(Picture { day, night })
+}
+
+fn icon(wanted: &Wanted, size: i32) -> Option<Sprite> {
+    if crate::phone::is(wanted.path.as_ref()) {
+        return kit::icon::of_ending(&format!(".{}", wanted.path.rsplit('.').next()?), size);
+    }
+    let of_kind = (wanted.kind == Kind::Common).then(|| kit::icon::of_ending(&wanted.key.0, size)).flatten();
+    of_kind.or_else(|| kit::icon::load(&wanted.path, size))
 }
 
 /// Links to websites, and programs without an icon, look like every other of their kind.
@@ -182,8 +198,10 @@ impl Standard {
     }
 
     fn own(&self, size: i32) -> Option<Sprite> {
+        /// In the program itself; the first one is that of Files.
+        const FOLDER: u16 = 2;
         let own = std::env::current_exe().ok()?;
-        kit::icon::of_program(&own.to_string_lossy(), size).or_else(|| kit::icon::load(&std::env::var("SystemRoot").ok()?, size))
+        kit::icon::in_file(&own.to_string_lossy(), FOLDER, size).or_else(|| kit::icon::load(&std::env::var("SystemRoot").ok()?, size))
     }
 }
 

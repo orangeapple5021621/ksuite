@@ -6,15 +6,37 @@ use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
 use windows::Win32::UI::Shell::StrCmpLogicalW;
 
 const MOST_FOUND: usize = 2000;
 /// Set on files that would have to be downloaded before they can be read.
 const IN_THE_CLOUD: u32 = 0x0040_0000 | 0x0004_0000 | 0x1000;
+
+/// The seconds between the first day of Windows' calendar and that of everybody else.
+const EPOCH: u64 = 11_644_473_600;
+
+/// What Windows stores as a date, in the way of everybody else.
+pub fn date_of(modified: u64) -> Option<SystemTime> {
+    (modified / 10_000_000).checked_sub(EPOCH).map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
+}
+
+/// Turns the time of where this PC is into that of everywhere.
+pub fn from_here(ticks: u64) -> Option<u64> {
+    let ticks = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let (mut here, mut there, mut moment) = Default::default();
+    unsafe {
+        FileTimeToSystemTime(&ticks, &mut here).ok()?;
+        TzSpecificLocalTimeToSystemTime(None, &here, &mut there).ok()?;
+        SystemTimeToFileTime(&there, &mut moment).ok()?;
+    }
+    Some((moment.dwHighDateTime as u64) << 32 | moment.dwLowDateTime as u64)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {

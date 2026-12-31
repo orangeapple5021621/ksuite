@@ -21,6 +21,20 @@ fn main() {
             let number = |text: &str| text.parse().unwrap_or(1);
             let _ = view::picture(kind, number(w), number(h), scale.parse().unwrap_or(1.0)).save(out);
         }
+        // For other programs of the suite: they show how it goes, and hear why it failed.
+        ["--quietly", file] => {
+            let (tell, news) = std::sync::mpsc::channel();
+            install::start(PathBuf::from(file), move |one| _ = tell.send(one));
+            let problem = news.iter().find_map(|one| match one {
+                install::News::Going(_) => None,
+                install::News::Done => Some(None),
+                install::News::Failed(reason) => Some(Some(reason)),
+            });
+            if let Some(reason) = problem.flatten() {
+                println!("{reason}");
+                std::process::exit(1);
+            }
+        }
         [file] => {
             let Ok(win) = Win::small("App Installer", 460, 520, None, Box::new(View::new(PathBuf::from(file)))) else { return };
             win.tell(Event::User(view::START, 0, 0));

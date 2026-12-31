@@ -31,6 +31,7 @@ fn main() {
     }
     let done = match arguments[..] {
         ["--use", folder] => Kept::choose(Path::new(folder)).map(|_| {
+            kit::slides::stop();
             if !news::tell(news::AGAIN) {
                 // A fresh copy, without the memory that unpacking took.
                 let _ = std::env::current_exe().and_then(|me| std::process::Command::new(me).arg("--run").spawn());

@@ -1,7 +1,7 @@
 //! The desktop's own right-click menu, and what it does to the icons there. Windows draws the desktop in a
 //! program of its own; all it needs from here is asked for from outside.
 
-use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT, UNDO};
+use crate::entries::{self, Found, FIRST, LAST, NEW_DOCUMENT, NEW_FOLDER, NEW_TEXT, UNDO};
 use crate::folder::By;
 use crate::shell::{self, Picked};
 use crate::work;
@@ -29,6 +29,7 @@ const PASTE_LINK: u32 = 22;
 const TERMINAL: u32 = 23;
 const DISPLAY: u32 = 24;
 const LOOK: u32 = 25;
+const NEXT: u32 = 26;
 
 const STORAGE: GUID = GUID::from_u128(0xB725F130_47EF_101A_A5F1_02608C9EEBAC);
 const SUMMARY: GUID = GUID::from_u128(0x28636AA6_953D_11D2_B5D6_00C04FD918D0);
@@ -320,8 +321,10 @@ pub fn background(holder: Win, looks: Option<Looks>, folder: &Path, at: POINT, g
         Some(TERMINAL) => shell::open_terminal(folder),
         Some(DISPLAY) => settings("display"),
         Some(LOOK) => settings("look"),
+        Some(NEXT) => _ = kit::sibling("kshell.exe").map(|bar| std::process::Command::new(bar).args(["--wallpaper", "next"]).spawn()),
         Some(NEW_FOLDER) => outcome = made(shell::new_folder(folder).ok()),
         Some(NEW_TEXT) => outcome = made(shell::new_text(folder).ok()),
+        Some(NEW_DOCUMENT) => outcome = made(shell::new_document(folder).ok()),
         Some(id @ FIRST..=LAST) => return made(shell::made_by(folder, || pick(holder, &kept, (id - FIRST) as usize, at, folder))),
         Some(id) => outcome = Outcome::Act(id),
         None => {}
@@ -342,7 +345,7 @@ fn can_paste() -> bool {
     unsafe {
         let shells = RegisterClipboardFormatW(w!("Shell IDList Array"));
         let virtuals = RegisterClipboardFormatW(w!("FileGroupDescriptorW"));
-        [15, shells, virtuals].iter().any(|format| IsClipboardFormatAvailable(*format).is_ok())
+        shell::can_paste() || [shells, virtuals].iter().any(|format| IsClipboardFormatAvailable(*format).is_ok())
     }
 }
 
@@ -375,7 +378,11 @@ fn entries_of(looks: Option<Looks>, found: Vec<Found>) -> Vec<Item> {
         all.push(Item::new(TERMINAL, "Open in Terminal").glyph("\u{E756}"));
     }
     all.extend(entries::of_programs(rest));
-    all.extend([Item::line(), Item::new(DISPLAY, "Display settings").glyph("\u{E7F4}"), Item::new(LOOK, "Personalize").glyph("\u{E771}")]);
+    all.push(Item::line());
+    if kit::slides::wish().is_some() {
+        all.push(Item::new(NEXT, "Next background").glyph("\u{E8B1}"));
+    }
+    all.extend([Item::new(DISPLAY, "Display settings").glyph("\u{E7F4}"), Item::new(LOOK, "Personalize").glyph("\u{E771}")]);
     all
 }
 
