@@ -32,8 +32,9 @@ pub fn run() {
         let _ = unsafe { RegDeleteKeyValueW(USER, &HSTRING::from(ONCE), &HSTRING::from(&name)) };
         command.iter().for_each(|command| start(command));
     }
-    kit::startup::entries().iter().filter(|entry| entry.on).for_each(|entry| match entry.list {
-        "StartupFolder" => apps::execute(&entry.command, "open"),
+    kit::startup::entries().iter().filter(|entry| entry.on).for_each(|entry| match (&entry.task, entry.list) {
+        (Some(task), _) => task.start(),
+        (_, "StartupFolder") => apps::execute(&entry.command, "open"),
         _ => start(&entry.command),
     });
 }

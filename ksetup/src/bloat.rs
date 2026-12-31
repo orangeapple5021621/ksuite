@@ -54,11 +54,10 @@ const USELESS: [&str; 37] = [
 
 /// These can hold notes, sign-ins or a score, so they go only where nothing was ever saved. Those of other
 /// makers are named without them, as they have changed hands.
-const UNUSED: [&str; 57] = [
+const UNUSED: [&str; 54] = [
     "Clipchamp.Clipchamp",
     "Microsoft.MicrosoftJournal",
     "Microsoft.MicrosoftSolitaireCollection",
-    "Microsoft.MicrosoftStickyNotes",
     "Microsoft.MSPaint",
     "Microsoft.Office.OneNote",
     "Microsoft.Office.Sway",
@@ -66,9 +65,7 @@ const UNUSED: [&str; 57] = [
     "Microsoft.SkypeApp",
     "Microsoft.Todos",
     "Microsoft.Whiteboard",
-    "Microsoft.WindowsAlarms",
     "Microsoft.windowscommunicationsapps",
-    "Microsoft.WindowsSoundRecorder",
     "Microsoft.YourPhone",
     "MicrosoftTeams",
     "MicrosoftWindows.CrossDevice",
@@ -175,7 +172,7 @@ fn goes(name: &str, is_used: impl FnOnce() -> bool, games: Games) -> bool {
 }
 
 /// Whether an app has saved something. Windows makes its folders right away, but leaves them empty.
-fn has_files(data: &Path) -> bool {
+pub fn has_files(data: &Path) -> bool {
     fn any(folder: &Path) -> bool {
         std::fs::read_dir(folder).is_ok_and(|all| all.flatten().any(|entry| entry.file_type().is_ok_and(|kind| if kind.is_dir() { any(&entry.path()) } else { true })))
     }
@@ -322,10 +319,10 @@ mod tests {
     fn what_was_used_stays() {
         let used = |name: &str| goes(name, || true, NO_GAMES);
         let unused = |name: &str| goes(name, || false, NO_GAMES);
-        for name in ["Microsoft.MicrosoftStickyNotes", "MSTeams", "SpotifyAB.SpotifyMusic", "7EE7776C.LinkedInforWindows", "king.com.CandyCrushSaga"] {
+        for name in ["Microsoft.Todos", "MSTeams", "SpotifyAB.SpotifyMusic", "7EE7776C.LinkedInforWindows", "king.com.CandyCrushSaga"] {
             assert!(!used(name), "{name} may hold something");
         }
-        for name in ["Microsoft.MicrosoftStickyNotes", "MSTeams", "SpotifyAB.SpotifyMusic", "7EE7776C.LinkedInforWindows", "FACEBOOK.FACEBOOK", "Disney.37853FC22B2CE"] {
+        for name in ["Microsoft.Todos", "MSTeams", "SpotifyAB.SpotifyMusic", "7EE7776C.LinkedInforWindows", "FACEBOOK.FACEBOOK", "Disney.37853FC22B2CE"] {
             assert!(unused(name), "{name} was never opened");
         }
         assert!(used("Microsoft.BingWeather") && used("Microsoft.Copilot"));
@@ -335,7 +332,7 @@ mod tests {
     fn what_others_need_stays() {
         for name in [
             "Microsoft.WindowsStore", "Microsoft.StorePurchaseApp", "Microsoft.DesktopAppInstaller", "Microsoft.SecHealthUI", "Microsoft.Windows.Photos",
-            "Microsoft.WindowsCalculator", "Microsoft.WindowsCamera", "Microsoft.ZuneMusic", "Microsoft.ScreenSketch", "MicrosoftCorporationII.QuickAssist",
+            "Microsoft.WindowsAlarms", "Microsoft.MicrosoftStickyNotes", "Microsoft.WindowsSoundRecorder", "Microsoft.WindowsCalculator", "Microsoft.WindowsCamera", "Microsoft.ZuneMusic", "Microsoft.ScreenSketch", "MicrosoftCorporationII.QuickAssist",
             "MicrosoftCorporationII.MicrosoftFamily", "Microsoft.HEIFImageExtension", "Microsoft.VCLibs.140.00", "Microsoft.AAD.BrokerPlugin", "Microsoft.GamingServices",
             "NVIDIACorp.NVIDIAControlPanel", "RealtekSemiconductorCorp.RealtekAudioControl", "Microsoft.4297127D64EC6", "Claude", "Microsoft.WindowsNotepad",
         ] {

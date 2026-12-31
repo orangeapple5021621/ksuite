@@ -85,7 +85,8 @@ fn main() {
     let files: Vec<PathBuf> = arguments.iter().filter_map(|path| std::path::absolute(path).ok()).filter(|path| path.is_file()).collect();
     if let Some(window) = native::running() {
         let files: Vec<_> = files.iter().map(|path| path.to_string_lossy()).collect();
-        return kit::window::hand(window, &files.join("\n"));
+        kit::window::hand(window, &files.join("\n"));
+        return;
     }
     let _ = unsafe { OleInitialize(None) };
     kit::window::init();

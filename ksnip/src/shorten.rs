@@ -1,9 +1,9 @@
 //! The window in which a film is played, cut shorter and turned into a GIF.
 
-use crate::clip::{self, with_films, Clip};
+use crate::clip::{self, Clip};
 use crate::grab::Shot;
 use crate::player::{Bell, Player, ENDED, FAILED, SHOWN};
-use crate::press::SECOND;
+use kit::tape::{with_media, SECOND};
 use crate::save;
 use kit::window::{key_down, Pointer};
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Hit, Rect, Spring, Style, Text, View, Win};
@@ -81,7 +81,7 @@ pub struct Shorten {
 
 impl Shorten {
     pub fn open(path: PathBuf, copies: bool) -> Result<Win> {
-        let (long, size) = with_films(|| Clip::open(&path).map(|clip| (clip.long, clip.size())))?;
+        let (long, size) = with_media(|| Clip::open(&path).map(|clip| (clip.long, clip.size())))?;
         let (area, scale) = kit::window::screen_at(kit::window::pointer(), true);
         let (w, h) = (size.0 as f32 / scale + 48.0, size.1 as f32 / scale + HEADER + FOOTER + 40.0);
         let fits = ((area.w * 0.8) / w).min((area.h * 0.84) / h).min(1.0);
@@ -127,7 +127,7 @@ impl Shorten {
         let (send, come) = channel();
         let (path, long) = (self.path.clone(), self.long);
         std::thread::spawn(move || {
-            let _ = with_films(|| {
+            let _ = with_media(|| {
                 let clip = Clip::open(&path)?;
                 for i in 0..THUMBS {
                     clip.go(long * i as i64 / THUMBS as i64)?;
@@ -233,7 +233,7 @@ impl Shorten {
                 }
                 goes.load(Relaxed)
             };
-            let made = with_films(|| if is_gif { clip::gif(&path, begin, end, &out, tell) } else { clip::cut(&path, begin, end, &out, tell) }).is_ok();
+            let made = with_media(|| if is_gif { clip::gif(&path, begin, end, &out, tell) } else { clip::cut(&path, begin, end, &out, tell) }).is_ok();
             if !made {
                 let _ = std::fs::remove_file(&out);
             }
@@ -317,12 +317,7 @@ impl Shorten {
 fn free_name(path: &Path, kind: &str) -> PathBuf {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let name = if kind == "gif" { name.into_owned() } else { format!("{name} short") };
-    let named = |name: String| path.with_file_name(format!("{name}.{kind}"));
-    let first = named(name.clone());
-    if !first.exists() {
-        return first;
-    }
-    (2..).map(|i| named(format!("{name} {i}"))).find(|path| !path.exists()).unwrap_or(first)
+    kit::folder::free(path.parent().unwrap_or(path), &name, kind)
 }
 
 /// `1:05.3`

@@ -260,6 +260,6 @@ mod tests {
 
     #[test]
     fn files_of_windows_are_not_ours() {
-        assert!(!is_ours(Path::new(r"C:\Windows\System32\hostname.exe")) && !is_ours(Path::new(r"C:\Windows\System32\gpedit.msc")));
+        assert!(!is_ours(Path::new(r"C:\Windows\System32\hostname.exe")) && !is_ours(Path::new(r"C:\Windows\System32\azman.msc")));
     }
 }

@@ -8,6 +8,8 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 /// Before the path of any file or folder: it then gets the picture that Windows shows for it, whatever it is.
 pub const FILE: &str = "file:";
+/// Before the path of a film or a song whose frame or cover is wanted, and nothing else in its place.
+pub const FRAME: &str = "frame:";
 
 /// A program's path, and its icon if it has one.
 type Found = (String, Option<Sprite>);
@@ -61,6 +63,18 @@ impl Shelf {
         self.is_waiting()
     }
 
+    /// Looks at this one anew the next time.
+    pub fn forget(&mut self, path: &str) {
+        if self.icons.get(path).is_some_and(Option::is_some) {
+            self.icons.remove(path);
+        }
+    }
+
+    /// Forgets every other one.
+    pub fn keep(&mut self, paths: &[String]) {
+        self.icons.retain(|path, icon| icon.is_none() || paths.contains(path));
+    }
+
     /// Whether icons are on their way, also those that were only asked for while drawing.
     pub fn is_waiting(&self) -> bool {
         self.coming > 0
@@ -69,7 +83,7 @@ impl Shelf {
 
 fn is_picture(path: &str) -> bool {
     let kind = path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
-    ["png", "jpg", "jpeg", "gif", "bmp", "webp"].contains(&kind.as_str())
+    ["png", "jpg", "jpeg", "jfif", "gif", "bmp", "webp", "tif", "tiff", "heic", "heif", "avif", "jxl", "dng", "cr2", "nef", "arw"].contains(&kind.as_str())
 }
 
 fn start(size: i32) -> (Sender<String>, Receiver<Found>) {
@@ -84,6 +98,7 @@ fn start(size: i32) -> (Sender<String>, Receiver<Found>) {
                     let small = is_picture(file).then(|| icon::thumbnail(file, size)).flatten();
                     small.or_else(|| icon::load(file, size))
                 }
+                film if film.starts_with(FRAME) => icon::thumbnail(&film[FRAME.len()..], size),
                 own if own.starts_with(art::MARK) => art::load(own),
                 app if app.starts_with("shell:") => icon::load(app, size),
                 picture if is_picture(picture) => icon::thumbnail(picture, size),
@@ -106,7 +121,7 @@ mod tests {
     fn icons_arrive_and_missing_ones_do_not_keep_a_window_awake() {
         let mut shelf = Shelf::new(32);
         assert!(!shelf.collect(), "nothing was asked for");
-        let paths = ["C:\\Windows\\explorer.exe", "C:\\nothing\\here.exe", "", "file:C:\\Windows", "file:C:\\nothing here"];
+        let paths = ["C:\\Windows\\explorer.exe", "C:\\nothing\\here.exe", "", "file:C:\\Windows", "file:C:\\nothing here", "file:C:\\Windows\\explorer.exe\\inside.txt"];
         assert!(paths.iter().all(|path| matches!(shelf.get(path), Icon::Coming)));
         let start = Instant::now();
         while shelf.collect() {
@@ -115,6 +130,10 @@ mod tests {
         }
         assert!(matches!(shelf.get(paths[0]), Icon::Ready(icon) if icon.size == 32));
         assert!(matches!(shelf.get(paths[1]), Icon::Missing) && matches!(shelf.get(paths[2]), Icon::Missing));
-        assert!(matches!(shelf.get(paths[3]), Icon::Ready(_)) && matches!(shelf.get(paths[4]), Icon::Missing));
+        assert!(matches!(shelf.get(paths[3]), Icon::Ready(_)), "a folder");
+        assert!(matches!(shelf.get(paths[4]), Icon::Missing), "a file that is gone");
+        assert!(matches!(shelf.get(paths[5]), Icon::Ready(_)), "what is in an archive looks like its kind");
+        shelf.keep(&[paths[3].into()]);
+        assert!(matches!(shelf.get(paths[3]), Icon::Ready(_)) && matches!(shelf.get(paths[0]), Icon::Coming));
     }
 }

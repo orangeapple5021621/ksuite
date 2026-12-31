@@ -12,7 +12,6 @@ mod film;
 mod grab;
 mod keep;
 mod marks;
-mod mix;
 mod note;
 mod player;
 mod press;

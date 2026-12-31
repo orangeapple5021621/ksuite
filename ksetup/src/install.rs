@@ -238,10 +238,22 @@ pub fn renew(bundle: &Bundle) -> Outcome {
     let outcome = if is_the_browser_open(&home) { Outcome::InTheWay } else { swap(bundle, &home, &fresh) };
     let _ = std::fs::remove_dir_all(&fresh);
     if outcome == Outcome::Done {
+        if Part::Replace.record().exists() {
+            retire(&home);
+        }
         let more = if Part::Tune.record().exists() { tune::still_on() } else { 0 };
         let _ = notice::is_here(seal::own(), more);
     }
     outcome
+}
+
+/// A newer version may replace more of Windows' programs than the one before did.
+fn retire(home: &Path) {
+    let record = home.join(REPLACED);
+    if packages::remove(&packages::newly_replaced(&record), &record).is_ok() {
+        // They take their kinds of files along.
+        run(home, BAR, &["--claim", "again"]);
+    }
 }
 
 fn swap(bundle: &Bundle, home: &Path, fresh: &Path) -> Outcome {

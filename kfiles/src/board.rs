@@ -397,7 +397,7 @@ impl Board {
         self.shuffle.rename(&path, &new);
         self.expected = Some((new, false));
         later(move || {
-            let _ = modal(|| work::rename(win, &path, &name));
+            modal(|| work::rename(win, &path, &name));
             win.post(CHANGED, 0, 0);
         });
     }

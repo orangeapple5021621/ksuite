@@ -2,7 +2,7 @@
 //! What was there before is written down, so everything can be given back.
 
 use crate::apps;
-use kit::registry::{self, USER};
+use kit::registry::{self, MACHINE, USER};
 use std::path::{Path, PathBuf};
 use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
@@ -31,8 +31,153 @@ const CALCULATOR_LINKS: [&str; 2] = ["calculator", "ms-calculator"];
 /// Kinds of pictures that Windows would print with a window of its own.
 const PRINTED: [&str; 12] = ["image", ".png", ".jpg", ".jpeg", ".jfif", ".webp", ".bmp", ".gif", ".tif", ".tiff", ".heic", ".avif"];
 
-/// The sheet of paper that Windows shows for text.
-const TEXT_ICON: &str = r"C:\Windows\System32\imageres.dll,-102";
+/// An app of Windows whose files are opened by a program of the suite.
+struct Opener {
+    app: &'static str,
+    program: &'static str,
+    /// What the app offers for a file, and what the program is told for it.
+    verbs: &'static [(&'static str, &'static str)],
+    /// It is offered for every file, as each can be looked at as text, and what it opens can be printed.
+    is_for_text: bool,
+    /// The one Windows shows for the app's files.
+    icon: &'static str,
+    kinds: &'static [Kinds],
+}
+
+/// Files that are alike. If the app is gone, they still ask for it, and then get the program.
+struct Kinds {
+    /// The class for those that nothing on this PC opens, and what they are called.
+    class: &'static str,
+    name: &'static str,
+    icon: &'static str,
+    of: &'static [&'static str],
+}
+
+impl Opener {
+    fn all(&self) -> impl Iterator<Item = &'static str> {
+        self.kinds.iter().flat_map(|kinds| kinds.of.iter().copied())
+    }
+}
+
+const OPENERS: [Opener; 7] = [
+    Opener {
+        app: apps::NOTEPAD,
+        program: "knote.exe",
+        verbs: &[("open", ""), ("Edit", "")],
+        is_for_text: true,
+        icon: r"C:\Windows\System32\imageres.dll,-102",
+        kinds: &[Kinds {
+            class: "ksuite.text",
+            name: "Text",
+            icon: r"C:\Windows\System32\imageres.dll,-102",
+            of: &[
+                ".txt", ".log", ".ini", ".inf", ".scp", ".wtx", ".ps1", ".psd1", ".psm1", ".cfg", ".conf", ".config", ".properties", ".env", ".toml", ".yml", ".yaml", ".json", ".jsonc", ".json5", ".xml",
+                ".md", ".markdown", ".csv", ".tsv", ".srt", ".vtt", ".ass", ".ssa", ".lrc", ".cue", ".diz", ".tex", ".patch", ".diff", ".gitignore", ".gitattributes", ".gitconfig", ".editorconfig", ".sh",
+                ".py", ".rs", ".lua", ".luau", ".c", ".h", ".cpp", ".hpp", ".cs", ".java", ".kt", ".go", ".rb", ".php", ".sql", ".css", ".jsx", ".tsx", ".vue", ".gradle", ".cmake", ".glsl", ".hlsl",
+            ],
+        }],
+    },
+    Opener {
+        app: apps::PHOTOS,
+        program: apps::PHOTO_VIEWER,
+        verbs: &[("open", "")],
+        is_for_text: false,
+        icon: r"C:\Windows\System32\imageres.dll,-72",
+        kinds: &[Kinds {
+            class: "ksuite.photo",
+            name: "Picture",
+            icon: r"C:\Windows\System32\imageres.dll,-72",
+            of: &[
+                ".png", ".jpg", ".jpeg", ".jfif", ".webp", ".bmp", ".dib", ".gif", ".tif", ".tiff", ".ico", ".tga", ".qoi", ".heic", ".heif", ".avif", ".jxl", ".jxr", ".dds", ".dng", ".cr2",
+                ".nef", ".arw",
+            ],
+        }],
+    },
+    Opener {
+        app: apps::MEDIA_PLAYER,
+        program: apps::PLAYER,
+        verbs: &[("open", ""), ("Play", ""), ("Enqueue", " --add")],
+        is_for_text: false,
+        icon: r"C:\Windows\System32\imageres.dll,-134",
+        kinds: &[
+            Kinds {
+                class: "ksuite.film",
+                name: "Film",
+                icon: r"C:\Windows\System32\imageres.dll,-133",
+                of: &[
+                    ".mp4", ".m4v", ".mp4v", ".mov", ".mkv", ".mk3d", ".webm", ".avi", ".divx", ".xvid", ".wmv", ".wm", ".asf", ".mpg", ".mpeg", ".mpe", ".m1v", ".m2v", ".m2t", ".m2ts", ".mts", ".vob",
+                    ".3gp", ".3gpp", ".3g2", ".3gp2", ".ogv", ".ogm",
+                ],
+            },
+            Kinds {
+                class: "ksuite.song",
+                name: "Music",
+                icon: r"C:\Windows\System32\imageres.dll,-131",
+                of: &[
+                    ".mp3", ".mp2", ".mpa", ".m4a", ".m4b", ".m4r", ".aac", ".adt", ".adts", ".flac", ".wav", ".ogg", ".oga", ".opus", ".wma", ".aif", ".aiff", ".aifc", ".mka", ".amr", ".ac3", ".ec3",
+                    ".m3u", ".m3u8", ".pls", ".wpl", ".zpl",
+                ],
+            },
+        ],
+    },
+    Opener {
+        app: "",
+        program: "kfiles.exe",
+        verbs: &[("open", "")],
+        is_for_text: false,
+        icon: ARCHIVE_ICON,
+        kinds: &[Kinds {
+            class: "ksuite.archive",
+            name: "Archive",
+            icon: ARCHIVE_ICON,
+            of: &[".zip", ".7z", ".rar", ".tar", ".tgz", ".tbz2", ".txz", ".gz", ".bz2", ".xz", ".zst", ".lzma", ".cab"],
+        }],
+    },
+    Opener {
+        app: "",
+        program: apps::REMOTE,
+        verbs: &[("open", "")],
+        is_for_text: false,
+        icon: REMOTE_ICON,
+        kinds: &[Kinds { class: "ksuite.remote", name: "Way to another PC", icon: REMOTE_ICON, of: &[".rdp"] }],
+    },
+    Opener {
+        app: "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe!App",
+        program: "kapp.exe",
+        verbs: &[("open", "")],
+        is_for_text: false,
+        icon: APP_ICON,
+        kinds: &[Kinds { class: "ksuite.app", name: "App", icon: APP_ICON, of: &[".msix", ".appx", ".msixbundle", ".appxbundle", ".appinstaller"] }],
+    },
+    Opener {
+        app: "",
+        program: VIEWER,
+        verbs: &[("open", "")],
+        is_for_text: false,
+        icon: FONT_ICON,
+        kinds: &[Kinds { class: "ksuite.font", name: "Font", icon: FONT_ICON, of: &[".ttf", ".otf", ".ttc"] }],
+    },
+];
+/// Kinds that Windows itself has classes for: whose they are, what the program is told, and what is done with them.
+const HANDED: [(&str, &str, &[&str], &[&str]); 4] = [
+    (apps::REMOTE, "", &["RDP.File"], &["connect", "open", "edit"]),
+    ("kfiles.exe", "", &ARCHIVES, &["open"]),
+    (VIEWER, "", &["ttffile", "otffile", "ttcfile"], &["open", "preview"]),
+    ("ksettings.exe", " certificates", &["CERFile", "PFXFile", "SPCFile", "CertificateStoreFile"], &["open", "add"]),
+];
+const VIEWER: &str = "kfont.exe";
+const ARCHIVE_ICON: &str = r"C:\Windows\System32\imageres.dll,-174";
+/// What Windows calls its own folders for what is in an archive.
+const REMOTE_ICON: &str = r"C:\Windows\System32\mstscax.dll,-13400";
+const APP_ICON: &str = r"C:\Windows\System32\msiexec.exe,0";
+const FONT_ICON: &str = r"C:\Windows\System32\fontext.dll,-419";
+const ARCHIVES: [&str; 3] = ["CompressedFolder", "ArchiveFolder", "CABFolder"];
+/// The old player that Windows still brings along holds its kinds with classes of this name.
+const OLD_PLAYER: &str = "WMP11.";
+/// Where Windows keeps what the user chose for each kind of file.
+const CHOICES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts";
+/// In the record: which program a class was given to.
+const GIVEN: &str = "*";
 
 #[derive(Clone, PartialEq, Debug)]
 struct Value {
@@ -52,7 +197,7 @@ fn command(key: String, line: String) -> [Value; 2] {
 }
 
 /// Everything that should be in the registry, as far as the programs for it are in `folder`.
-fn wanted(folder: &Path, text_types: &[String]) -> Vec<Value> {
+fn wanted(folder: &Path, classes: &[(String, &Opener)]) -> Vec<Value> {
     let program = |name: &str| Some(folder.join(name)).filter(|path| path.exists()).map(|path| path.to_string_lossy().into_owned());
     let mut all = Vec::new();
     if let Some(files) = program("kfiles.exe") {
@@ -82,6 +227,11 @@ fn wanted(folder: &Path, text_types: &[String]) -> Vec<Value> {
             all.extend(command(format!(r"DesktopBackground\Shell\{verb}"), format!("\"{settings}\" {page}")));
         }
     }
+    for (path, words, classes, verbs) in HANDED.into_iter().filter_map(|(file, words, classes, verbs)| Some((program(file)?, words, classes, verbs))) {
+        for (class, verb) in classes.iter().flat_map(|class| verbs.iter().map(move |verb| (class, verb))) {
+            all.extend(command(format!(r"{class}\shell\{verb}"), format!("\"{path}\"{words} \"%1\"")));
+        }
+    }
     let print = program("kprint.exe");
     if let Some(print) = &print {
         for kind in PRINTED.iter().map(|kind| format!(r"SystemFileAssociations\{kind}\shell\print")) {
@@ -90,26 +240,44 @@ fn wanted(folder: &Path, text_types: &[String]) -> Vec<Value> {
             all.extend(command(kind, format!("\"{print}\" \"%1\"")));
         }
     }
-    if let Some(note) = program("knote.exe") {
-        for class in text_types {
-            for verb in ["open", "Edit"] {
-                all.extend(command(format!(r"{class}\Shell\{verb}"), format!("\"{note}\" \"%1\"")));
-            }
-            if let Some(print) = &print {
-                all.extend(command(format!(r"{class}\Shell\Print"), format!("\"{print}\" \"%1\"")));
-            }
-            all.push(value(format!(r"{class}\DefaultIcon"), "", TEXT_ICON));
+    for (class, opener) in classes {
+        let Some(path) = program(opener.program) else { continue };
+        for (verb, words) in opener.verbs {
+            all.extend(command(format!(r"{class}\Shell\{verb}"), format!("\"{path}\"{words} \"%1\"")));
         }
-        // Under "Open with", for every kind of file.
-        let own = r"Applications\knote.exe";
-        all.push(value(own.into(), "FriendlyAppName", "Notepad"));
-        all.extend(command(format!(r"{own}\shell\open"), format!("\"{note}\" \"%1\"")));
+        if let Some(print) = print.as_ref().filter(|_| opener.is_for_text) {
+            all.extend(command(format!(r"{class}\Shell\Print"), format!("\"{print}\" \"%1\"")));
+        }
+        all.push(value(format!(r"{class}\DefaultIcon"), "", opener.icon));
     }
-    let links = [(apps::SNIPPING, "Snipping Tool", SNIP_LINKS, " \"%1\""), ("kcalc.exe", "Calculator", CALCULATOR_LINKS, "")];
+    for (opener, path) in OPENERS.iter().filter_map(|opener| Some((opener, program(opener.program)?))) {
+        let own = format!(r"Applications\{}", opener.program);
+        all.extend(apps::suite_name(opener.program).map(|name| value(own.clone(), "FriendlyAppName", name)));
+        all.extend(command(format!(r"{own}\shell\open"), format!("\"{path}\" \"%1\"")));
+        for kinds in opener.kinds {
+            let class = kinds.class;
+            all.push(value(class.into(), "", kinds.name));
+            all.push(value(format!(r"{class}\DefaultIcon"), "", kinds.icon));
+            all.extend(command(format!(r"{class}\shell\open"), format!("\"{path}\" \"%1\"")));
+            if !opener.is_for_text {
+                all.extend(kinds.of.iter().map(|kind| value(format!(r"{own}\SupportedTypes"), kind, "")));
+            }
+        }
+    }
+    let links = [
+        (apps::SNIPPING, "Snipping Tool", &SNIP_LINKS[..], " \"%1\""),
+        ("kcalc.exe", "Calculator", &CALCULATOR_LINKS, ""),
+        (apps::STICKY, "Sticky Notes", &["ms-stickynotes"], ""),
+        (apps::CAMERA, "Camera", &["microsoft.windows.camera"], ""),
+        (apps::RECORDER, "Recorder", &["ms-callrecording"], ""),
+        (crate::alarms::CLOCK, "Clock", &["ms-clock"], " \"%1\""),
+        (apps::PHOTO_VIEWER, "Photos", &["ms-photos"], " \"%1\""),
+        (apps::PLAYER, "Player", &["ms-media-player", "mswindowsmusic", "mswindowsvideo"], " \"%1\""),
+    ];
     for (path, name, links, words) in links.into_iter().filter_map(|(file, name, links, words)| Some((program(file)?, name, links, words))) {
         for link in links {
-            all.push(value(link.into(), "", format!("URL:{name}")));
-            all.push(value(link.into(), "URL Protocol", ""));
+            all.push(value(link.to_string(), "", format!("URL:{name}")));
+            all.push(value(link.to_string(), "URL Protocol", ""));
             all.extend(command(format!(r"{link}\shell\open"), format!("\"{path}\"{words}")));
         }
     }
@@ -136,31 +304,77 @@ fn pictures(paint: &str) -> Vec<Value> {
     all
 }
 
-/// Where all this is written, and where the suite is.
+/// Where all this is written, where the user's choices are, and where the suite is.
 struct Place {
     classes: String,
+    choices: String,
     folder: PathBuf,
 }
 
+/// A line of the record: a key, a name, and the old text, which is missing if there was no such value.
+type Line = (String, String, Option<String>);
+
 impl Place {
     fn usual() -> Self {
-        Self { classes: CLASSES.into(), folder: apps::file("") }
+        Self { classes: CLASSES.into(), choices: CHOICES.into(), folder: apps::file("") }
     }
 
-    /// The kinds of file that open in Windows' Notepad. It is a packaged app, and those get a class of
-    /// their own for each group of file types, with a name that nobody can guess. When the app is removed
-    /// they go with it, though the files still ask for them, so the ones in the record are kept alive.
-    fn text_types(&self, known: &[(String, String, Option<String>)]) -> Vec<String> {
-        let belongs = |class: &String| {
-            let app = |verb| registry::text(USER, &format!(r"{}\{class}\Shell\{verb}", self.classes), "AppUserModelID");
-            class.starts_with("AppX") && [app("open"), app("Edit")].iter().flatten().any(|app| app == apps::NOTEPAD)
-        };
-        let class = |key: &str| Some(key.strip_prefix(&self.classes)?.trim_start_matches('\\').split('\\').next()?.to_string());
-        let mut all: Vec<String> = registry::subkeys(USER, &self.classes).into_iter().filter(belongs).collect();
-        all.extend(known.iter().filter_map(|(key, ..)| class(key)).filter(|class| class.starts_with("AppX")));
-        all.sort();
-        all.dedup();
+    /// The classes of the apps that are stood in for. A packaged app gets one for each group of file types and
+    /// each kind of link, with a name that nobody can guess. When it is removed they go with it, though the
+    /// files still ask for them.
+    fn classes_of_apps(&self, known: &[Line]) -> Vec<(String, &'static Opener)> {
+        let read = |class: &str, part: &str, name: &str| registry::text(USER, &format!(r"{}\{class}\{part}", self.classes), name);
+        let owner = |class: &str| ["Application", r"Shell\open", r"Shell\Edit"].into_iter().find_map(|part| read(class, part, "AppUserModelID"));
+        let theirs = registry::subkeys(USER, &self.classes).into_iter().filter(|class| class.starts_with("AppX")).filter_map(|class| {
+            let app = owner(&class)?;
+            let opener = OPENERS.iter().find(|opener| opener.app == app)?;
+            Some((class, opener))
+        });
+        let given = known.iter().filter(|(_, name, _)| name == GIVEN).filter_map(|(key, _, program)| {
+            let opener = OPENERS.iter().find(|opener| Some(opener.program) == program.as_deref())?;
+            Some((self.class(key)?, opener))
+        });
+        let left = OPENERS.iter().flat_map(|opener| opener.all().map(move |kind| (kind, opener))).filter_map(|(kind, opener)| {
+            let chosen = registry::text(USER, &format!(r"{}\{kind}\UserChoice", self.choices), "ProgId")?;
+            (chosen.starts_with("AppX") && owner(&chosen).is_none()).then_some((chosen, opener))
+        });
+        // Before there was more than one, everything in the record went to Notepad.
+        let old = known.iter().filter(|(_, name, _)| name != GIVEN).filter_map(|(key, ..)| Some((self.class(key)?, &OPENERS[0])));
+        let mut all: Vec<(String, &Opener)> = Vec::new();
+        for (class, opener) in theirs.chain(given).chain(left).chain(old) {
+            if !all.iter().any(|(there, _)| *there == class) {
+                all.push((class, opener));
+            }
+        }
+        all.sort_by(|a, b| a.0.cmp(&b.0));
         all
+    }
+
+    /// The class of an app that a key belongs to.
+    fn class(&self, key: &str) -> Option<String> {
+        let class = key.strip_prefix(&self.classes)?.trim_start_matches('\\').split('\\').next()?;
+        class.starts_with("AppX").then(|| class.to_string())
+    }
+
+    fn wanted(&self, known: &[Line]) -> Vec<Value> {
+        let mut all = wanted(&self.folder, &self.classes_of_apps(known));
+        for kinds in OPENERS.iter().filter(|opener| self.folder.join(opener.program).exists()).flat_map(|opener| opener.kinds) {
+            let is_free = |kind: &&&str| {
+                let now = |root, classes: &str| registry::text(root, &format!(r"{classes}\{kind}"), "").filter(|class| !class.is_empty());
+                // Where something was chosen already, a new class would only make Windows ask again, unless that is gone.
+                let chosen = registry::text(USER, &format!(r"{}\{kind}\UserChoice", self.choices), "ProgId");
+                let is_there = |class: String| class.starts_with("AppX") || registry::has(USER, &format!(r"{}\{class}", self.classes)) || registry::has(MACHINE, &format!(r"{CLASSES}\{class}"));
+                !chosen.is_some_and(is_there) && !self.has_app(kind) && now(MACHINE, CLASSES).is_none_or(|class| class.starts_with(OLD_PLAYER)) && now(USER, &self.classes).is_none_or(|class| class == kinds.class)
+            };
+            all.extend(kinds.of.iter().filter(is_free).map(|kind| value(kind.to_string(), "", kinds.class)));
+        }
+        all
+    }
+
+    /// Whether an app from the Store opens this kind. With a class of ours next to its own, Windows would ask which one.
+    fn has_app(&self, kind: &str) -> bool {
+        let offered = registry::values(USER, &format!(r"{}\{kind}\OpenWithProgids", self.classes));
+        offered.iter().any(|class| class.starts_with("AppX") && registry::has(USER, &format!(r"{}\{class}", self.classes)))
     }
 
     fn record(&self) -> PathBuf {
@@ -172,7 +386,16 @@ impl Place {
     fn make(&self, new: bool) {
         let Ok(old) = std::fs::read_to_string(self.record()).or_else(|error| if new { Ok(String::new()) } else { Err(error) }) else { return };
         let (mut before, mut changed) = (read(&old), false);
-        for Value { key, name, text } in wanted(&self.folder, &self.text_types(&before)) {
+        for (class, opener) in self.classes_of_apps(&before) {
+            let line = (format!(r"{}\{class}", self.classes), GIVEN.to_string(), Some(opener.program.to_string()));
+            if !before.contains(&line) {
+                before.push(line);
+                changed = true;
+            }
+        }
+        let wanted = self.wanted(&before);
+        changed |= self.give_way(&mut before, &wanted);
+        for Value { key, name, text } in wanted {
             let key = format!("{}\\{key}", self.classes);
             let now = registry::string(USER, &key, &name);
             if now.as_ref() == Some(&text) {
@@ -184,7 +407,7 @@ impl Place {
             changed = true;
         }
         if changed || new {
-            let line = |(key, name, old): &(String, String, Option<String>)| match old {
+            let line = |(key, name, old): &Line| match old {
                 Some(old) => format!("{key}\t{name}\t{old}\n"),
                 None => format!("{key}\t{name}\n"),
             };
@@ -193,21 +416,41 @@ impl Place {
         }
     }
 
+    /// Gives back the kinds that another program opens by now, or that the user has chosen one for.
+    fn give_way(&self, before: &mut Vec<Line>, wanted: &[Value]) -> bool {
+        let ours = |class: &str| OPENERS.iter().flat_map(|opener| opener.kinds).any(|kinds| kinds.class == class);
+        let count = before.len();
+        before.retain(|(key, name, old)| {
+            let kind = key.strip_prefix(&self.classes).map_or("", |kind| kind.trim_start_matches('\\'));
+            let is_wanted = !kind.starts_with('.') || !name.is_empty() || wanted.iter().any(|value| value.key == kind && value.name.is_empty());
+            if !is_wanted && registry::string(USER, key, "").is_some_and(|class| ours(&class)) {
+                give_back(key, name, old.as_deref());
+            }
+            is_wanted
+        });
+        before.len() != count
+    }
+
     /// Gives everything back that is still the way `make` left it.
     fn withdraw(&self) {
         let before = read(&std::fs::read_to_string(self.record()).unwrap_or_default());
-        for Value { key, name, text } in wanted(&self.folder, &self.text_types(&before)) {
+        for Value { key, name, text } in self.wanted(&before) {
             let key = format!("{}\\{key}", self.classes);
             if registry::string(USER, &key, &name) != Some(text) {
                 continue;
             }
-            match before.iter().find(|(k, n, _)| (k, n) == (&key, &name)) {
-                Some((_, _, Some(old))) => registry::set_text(&key, &name, old),
-                _ => registry::forget(&key, &name),
-            }
+            let old = before.iter().find(|(k, n, _)| (k, n) == (&key, &name)).and_then(|(.., old)| old.as_deref());
+            give_back(&key, &name, old);
         }
         let _ = std::fs::remove_file(self.record());
         tell_windows();
+    }
+}
+
+fn give_back(key: &str, name: &str, old: Option<&str>) {
+    match old {
+        Some(old) => registry::set_text(key, name, old),
+        None => registry::forget(key, name),
     }
 }
 
@@ -261,8 +504,7 @@ pub fn withdraw() {
     Place::usual().withdraw();
 }
 
-/// A line is a key, a name and the old text, which is missing if there was no such value.
-fn read(text: &str) -> Vec<(String, String, Option<String>)> {
+fn read(text: &str) -> Vec<Line> {
     let line = |line: &str| {
         let mut parts = line.split('\t').map(String::from);
         Some((parts.next()?, parts.next()?, parts.next()))
@@ -282,9 +524,9 @@ mod tests {
     fn everything_is_given_back() {
         let folder = std::env::temp_dir().join(format!("claims {}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        ["kfiles.exe", "knote.exe", "kpick.dll", "kpick32.dll", "ksettings.exe"].iter().for_each(|name| std::fs::write(folder.join(name), "").unwrap());
+        ["kfiles.exe", "knote.exe", "kview.exe", "kplay.exe", "kfont.exe", "kpick.dll", "kpick32.dll", "ksettings.exe"].iter().for_each(|name| std::fs::write(folder.join(name), "").unwrap());
         let root = r"Software\ksuite test".to_string();
-        let place = Place { classes: format!(r"{root}\Classes"), folder: folder.clone() };
+        let place = Place { classes: format!(r"{root}\Classes"), choices: format!(r"{root}\Choices"), folder: folder.clone() };
         let key = |key: &str| format!(r"{}\{key}", place.classes);
         let read = |at: &str, name: &str| registry::string(USER, &key(at), name);
         let theirs = r"AppXtext\Shell\open";
@@ -293,6 +535,13 @@ mod tests {
         registry::set_text(&key(&format!(r"{theirs}\command")), "DelegateExecute", "{1}");
         registry::set_text(&key(r"AppXother\Shell\open"), "AppUserModelID", "Paint");
         registry::set_text(&key(r"Drive\shell\theirs"), "", "Scan");
+        registry::set_text(&key(r"AppXphotos\Application"), "AppUserModelID", apps::PHOTOS);
+        registry::set_text(&key(r".flac\OpenWithProgids"), "AppXother", "");
+        registry::set_text(&key(r".wav\OpenWithProgids"), "AppXremoved", "");
+        // An app that is gone, and one that is there but none of Windows'.
+        registry::set_text(&format!(r"{}\.gif\UserChoice", place.choices), "ProgId", "AppXgone");
+        registry::set_text(&format!(r"{}\.png\UserChoice", place.choices), "ProgId", "AppXother");
+        registry::set_text(&format!(r"{}\.mkv\UserChoice", place.choices), "ProgId", "AppXplayer");
 
         place.make(false);
         assert_eq!(read(r"Drive\shell", ""), None, "only an installation starts this");
@@ -301,8 +550,28 @@ mod tests {
         assert_eq!(read(r"AppXtext\Shell\open\command", ""), Some(format!("\"{}\" \"%1\"", note.display())));
         assert_eq!(read(r"AppXtext\Shell\open\command", "DelegateExecute"), Some(String::new()));
         assert_eq!(read(r"AppXother\Shell\open\command", ""), None);
+        let opens = |class: &str, program: &str| read(&format!(r"{class}\Shell\open\command"), "").is_some_and(|line| line.contains(program));
+        let shows = |class: &str| opens(class, "kview.exe");
+        assert!(shows("AppXphotos") && shows("AppXgone") && shows("ksuite.photo"));
+        assert!(opens("AppXplayer", "kplay.exe") && opens("ksuite.film", "kplay.exe") && opens("ksuite.song", "kplay.exe"));
+        assert!(read(r"AppXplayer\Shell\Enqueue\command", "").is_some_and(|line| line.contains("--add")));
+        assert_eq!((read(".qoi", "").as_deref(), read(".jpg", "")), (Some("ksuite.photo"), None), "only kinds that nothing else opens");
+        assert_eq!((read(".webm", "").as_deref(), read(".mkv", "")), (Some("ksuite.film"), None), "and that nobody has chosen something for");
+        assert_eq!((read(".flac", ""), read(".wav", "").as_deref()), (None, Some("ksuite.song")), "an app opens the first one");
+        assert!(opens("ttffile", "kfont.exe") && opens("CompressedFolder", "kfiles.exe") && read(".ttf", "").is_none());
+        assert!(read(r"PFXFile\shell\add\command", "").is_some_and(|line| line.ends_with("ksettings.exe\" certificates \"%1\"")));
         assert_eq!(read(r"Drive\shell", "").as_deref(), Some("kfiles"));
         assert!(read(&format!(r"Wow6432Node\CLSID\{}\InprocServer32", DIALOGS[0]), "").unwrap().ends_with("kpick32.dll"));
+
+        // Somebody chooses a program for a kind that had none.
+        assert_eq!(read(".md", "").as_deref(), Some("ksuite.text"));
+        registry::set_text(&format!(r"{}\.md\UserChoice", place.choices), "ProgId", "Editor.md");
+        place.make(false);
+        assert_eq!(read(".md", "").as_deref(), Some("ksuite.text"), "that program is not there");
+        registry::set_text(&key("Editor.md"), "", "Text");
+        place.make(false);
+        assert_eq!((read(".md", ""), read(".toml", "").as_deref()), (None, Some("ksuite.text")));
+        registry::forget(&key("Editor.md"), "");
 
         // An update of Notepad puts its own command back, in a new version.
         registry::set_text(&key(&format!(r"{theirs}\command")), "", "Notepad 2.exe");
@@ -313,6 +582,9 @@ mod tests {
         let _ = unsafe { windows::Win32::System::Registry::RegDeleteTreeW(USER, &windows::core::HSTRING::from(key("AppXtext"))) };
         place.make(false);
         assert!(read(r"AppXtext\Shell\open\command", "").unwrap().contains("knote.exe"));
+        let _ = unsafe { windows::Win32::System::Registry::RegDeleteTreeW(USER, &windows::core::HSTRING::from(key("AppXphotos"))) };
+        place.make(false);
+        assert!(shows("AppXphotos"), "the record knows whose it was");
         // It writes them anew when it is installed again.
         registry::set_text(&key(theirs), "AppUserModelID", apps::NOTEPAD);
         registry::set_text(&key(&format!(r"{theirs}\command")), "", "Notepad 3.exe");
@@ -323,7 +595,7 @@ mod tests {
         assert_eq!(read(r"AppXtext\Shell\open\command", "DelegateExecute").as_deref(), Some("{1}"));
         let mut left = registry::subkeys(USER, &place.classes);
         left.sort();
-        assert_eq!(left, ["AppXother", "AppXtext", "Drive"]);
+        assert_eq!(left, [".flac", ".wav", "AppXother", "AppXtext", "Drive"]);
         assert_eq!(registry::subkeys(USER, &key(r"Drive\shell")), ["theirs"]);
         let _ = unsafe { windows::Win32::System::Registry::RegDeleteTreeW(USER, &windows::core::HSTRING::from(root)) };
         std::fs::remove_dir_all(folder).unwrap();

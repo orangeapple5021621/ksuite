@@ -49,6 +49,11 @@ pub fn of_monitor(monitor: HMONITOR) -> f32 {
     of_dpi(across)
 }
 
+/// The scale of the screen that the mouse is on.
+pub fn at_pointer() -> f32 {
+    of_monitor(crate::window::monitor_at(crate::window::pointer()))
+}
+
 /// The largest scale of all screens, for pictures that are made once and shown on any of them.
 pub fn largest() -> f32 {
     unsafe extern "system" fn look(monitor: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> BOOL {

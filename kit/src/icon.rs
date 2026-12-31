@@ -1,6 +1,7 @@
 //! Shell icons as sprites.
 
 use crate::canvas::Sprite;
+use std::path::Path;
 use windows::core::*;
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -86,14 +87,42 @@ unsafe fn drawn(icon: HICON) -> Option<Sprite> {
 
 fn image(path: &str, size: i32, kind: SIIGBF) -> Option<Sprite> {
     unsafe {
-        let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
-        let bitmap = item.GetImage(SIZE { cx: size, cy: size }, kind).ok()?;
+        let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).or_else(|gone| if is_in_archive(path) { of_kind(path) } else { Err(gone) }).ok()?;
+        let bitmap = patiently(|| item.GetImage(SIZE { cx: size, cy: size }, kind)).ok()?;
         let mut sprite = read(bitmap);
         let _ = DeleteObject(bitmap.into());
         // Windows multiplies the alpha into some pictures and leaves it out of most icons.
         sprite.iter_mut().filter(|s| is_straight(s)).for_each(premultiply);
         sprite
     }
+}
+
+/// While one thread gets the first icon of a program, Windows tells all others that theirs is not ready yet.
+fn patiently<T>(get: impl Fn() -> Result<T>) -> Result<T> {
+    const TRIES: usize = 40;
+    const E_PENDING: HRESULT = HRESULT(0x8000000A_u32 as i32);
+    let is_pending = |answer: &Result<T>| answer.as_ref().is_err_and(|error| error.code() == E_PENDING);
+    for _ in 0..TRIES {
+        let answer = get();
+        if !is_pending(&answer) {
+            return answer;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    get()
+}
+
+fn is_in_archive(path: &str) -> bool {
+    Path::new(path).ancestors().skip(1).any(Path::is_file)
+}
+
+/// A file that is not on the disk itself, for the icon of its kind.
+unsafe fn of_kind(path: &str) -> Result<IShellItemImageFactory> {
+    let name = HSTRING::from(path.rsplit('\\').next().unwrap_or(path));
+    let list = SHSimpleIDListFromPath(&name);
+    let item = SHCreateItemFromIDList(list);
+    ILFree(Some(list));
+    item
 }
 
 /// True if a colour is brighter than its alpha allows once the two are multiplied.

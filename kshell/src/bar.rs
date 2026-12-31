@@ -178,6 +178,7 @@ pub struct Bar {
     looking: bool,
     leads: bool,
     in_game: bool,
+    alarms: crate::alarms::Watch,
     ticks: u32,
     /// When somebody last saw to a new version of the suite.
     renewed: Instant,
@@ -294,7 +295,7 @@ pub fn volume_glyph(status: &Status) -> &'static str {
 
 impl Bar {
     fn new(hub: Shared, look: Look, leads: bool) -> Self {
-        Self { hub, look, text: Text::new(), zones: Vec::new(), magnet: Magnet::default(), backdrop: Vec::new(), looking: false, leads, in_game: false, ticks: 0, renewed: Instant::now(), docks: [0; 3] }
+        Self { hub, look, text: Text::new(), zones: Vec::new(), magnet: Magnet::default(), backdrop: Vec::new(), looking: false, leads, in_game: false, alarms: Default::default(), ticks: 0, renewed: Instant::now(), docks: [0; 3] }
     }
 
     fn content(&mut self, part: Part, status: &Status) -> (Option<(&'static str, Style)>, String) {
@@ -536,6 +537,7 @@ impl View for Bar {
         match event {
             Event::Timer(TICK) if self.leads => {
                 self.ticks += 1;
+                self.alarms.look(win);
                 // Windows may hand out a tick in the middle of another reading; the next one will do.
                 let Ok(mut hub) = self.hub.try_borrow_mut() else { return };
                 if hub.settings.is_stale() {
@@ -566,6 +568,10 @@ impl View for Bar {
                         crate::renew(&hub.settings, "later");
                     }
                 }
+            }
+            Event::Timer(crate::alarms::TIMER) => {
+                win.stop_timer(crate::alarms::TIMER);
+                self.alarms.look(win);
             }
             Event::User(status::MEDIA_CHANGED | vpn::CHANGED | volume::CHANGED, ..) => catch_up(&self.hub),
             Event::User(message, ..) if message == crate::host::news() => {

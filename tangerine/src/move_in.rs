@@ -2,12 +2,11 @@
 //! extensions. It happens once, before the first start, and the old browser keeps its own copy.
 
 use crate::{home_folder, loading};
+use kit::Dialog;
 use std::io::{Error, ErrorKind, Result};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use windows::core::{w, HSTRING};
-use windows::Win32::UI::WindowsAndMessaging::*;
 
 const PROFILE: &str = "Default";
 /// Tells which keys the passwords and cookies are locked with.
@@ -49,8 +48,8 @@ pub fn run() -> bool {
     let Ok(from) = std::fs::read_to_string(note()) else { return true };
     let from = PathBuf::from(from.trim());
     while is_in_use(&from) {
-        let text = "Chromium is still open. Close it completely, then choose Retry, and your bookmarks, passwords, sign-ins and extensions come along.";
-        if !ask(text, MB_RETRYCANCEL | MB_ICONINFORMATION) {
+        let text = "Chromium is still open\n\nClose it completely, then choose Try again, and your bookmarks, passwords, sign-ins and extensions come along.";
+        if !ask(text, &["Try again", "Cancel"]) {
             return false;
         }
     }
@@ -62,17 +61,19 @@ pub fn run() -> bool {
         }
         // Nothing is half there, so the next start tries again.
         Err(error) => {
-            ask(&format!("Your things from Chromium could not be brought along: {error}\n\nThey are still where they were. Tangerine tries again when it is opened the next time."), MB_OK | MB_ICONWARNING);
+            ask(&format!("Your things from Chromium could not be brought along\n\n{error}\nThey are still where they were. Tangerine tries again when it is opened the next time."), &["OK"]);
             false
         }
     }
 }
 
-fn ask(text: &str, how: MESSAGEBOX_STYLE) -> bool {
+/// Whether the first of two buttons was pressed.
+fn ask(text: &str, buttons: &[&str]) -> bool {
     loading::step_aside(true);
-    let answer = unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Tangerine"), how | MB_SETFOREGROUND | MB_TOPMOST) };
+    let (title, text) = text.split_once("\n\n").unwrap_or((text, ""));
+    let answer = Dialog::new(title, text).buttons(buttons).ask(None).button;
     loading::step_aside(false);
-    answer == IDRETRY
+    buttons.len() > 1 && answer == 0
 }
 
 /// A running Chromium holds this file and lets nobody else open it.

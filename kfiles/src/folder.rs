@@ -9,9 +9,7 @@ use std::sync::{Arc, Mutex};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::*;
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Shell::StrCmpLogicalW;
 
 const MOST_FOUND: usize = 2000;
@@ -213,22 +211,6 @@ impl Drop for Watch {
     fn drop(&mut self) {
         let _ = unsafe { SetEvent(self.stop) };
     }
-}
-
-pub fn date(stamp: u64) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let stamp = FILETIME { dwLowDateTime: stamp as u32, dwHighDateTime: (stamp >> 32) as u32 };
-    let (mut utc, mut at) = Default::default();
-    unsafe {
-        if FileTimeToSystemTime(&stamp, &mut utc).and_then(|_| SystemTimeToTzSpecificLocalTime(None, &utc, &mut at)).is_err() {
-            return String::new();
-        }
-    }
-    let now = unsafe { GetLocalTime() };
-    if (at.wYear, at.wMonth, at.wDay) == (now.wYear, now.wMonth, now.wDay) {
-        return format!("Today {:02}:{:02}", at.wHour, at.wMinute);
-    }
-    format!("{} {} {}", at.wDay, MONTHS[(at.wMonth as usize).clamp(1, 12) - 1], at.wYear)
 }
 
 #[cfg(test)]

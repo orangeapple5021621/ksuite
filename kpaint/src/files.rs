@@ -71,24 +71,46 @@ pub fn can_write(path: &Path) -> bool {
     KINDS.iter().any(|(_, ends)| ends.split(';').any(|end| end == kind))
 }
 
-pub fn open(path: &Path) -> Result<Picture> {
+enum Content {
+    Layered(Picture),
+    Flat(Found),
+}
+
+fn read(path: &Path) -> Result<Content> {
     let bytes = std::fs::read(path)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let broken = |what: &str| Error::other(format!("This {what} file is damaged or of a kind that is not known yet."));
-    let mut picture = if bytes.starts_with(b"PDN3") {
-        crate::pdn::read(&bytes, &name).ok_or_else(|| broken("Paint.NET"))?
-    } else if bytes.starts_with(b"8BPS") {
-        crate::psd::read(&bytes, &name).ok_or_else(|| broken("Photoshop"))?
-    } else if bytes.starts_with(b"PK") {
-        crate::ora::read(&bytes, &name)?
-    } else {
-        let found = if kind(path) == "tga" { from_tga(&bytes).ok_or_else(|| broken("TGA"))? } else { decode(&bytes)? };
-        let mut picture = Picture::from_pixels(found.w, found.h, &found.px, &name);
-        picture.dpi = found.dpi;
-        picture
+    Ok(match &bytes[..] {
+        [b'P', b'D', b'N', b'3', ..] => Content::Layered(crate::pdn::read(&bytes, &name).ok_or_else(|| broken("Paint.NET"))?),
+        [b'8', b'B', b'P', b'S', ..] => Content::Layered(crate::psd::read(&bytes, &name).ok_or_else(|| broken("Photoshop"))?),
+        [b'P', b'K', ..] => Content::Layered(crate::ora::read(&bytes, &name)?),
+        _ if kind(path) == "tga" => Content::Flat(from_tga(&bytes).ok_or_else(|| broken("TGA"))?),
+        _ => Content::Flat(decode(&bytes)?),
+    })
+}
+
+pub fn open(path: &Path) -> Result<Picture> {
+    let mut picture = match read(path)? {
+        Content::Layered(picture) => picture,
+        Content::Flat(found) => {
+            let mut picture = Picture::from_pixels(found.w, found.h, &found.px, &path.file_name().unwrap_or_default().to_string_lossy());
+            picture.dpi = found.dpi;
+            picture
+        }
     };
     picture.path = Some(path.into());
     Ok(picture)
+}
+
+/// Only what is seen of a file, without its layers.
+pub fn look(path: &Path) -> Result<Found> {
+    Ok(match read(path)? {
+        Content::Layered(picture) => {
+            let whole = picture.state.whole();
+            Found { w: whole.w(), h: whole.h(), px: picture.state.merged(whole), dpi: picture.dpi }
+        }
+        Content::Flat(found) => found,
+    })
 }
 
 /// Pixels from any kind of file that Windows knows, and a few more.
@@ -129,9 +151,15 @@ unsafe fn by_windows(bytes: &[u8]) -> windows::core::Result<Found> {
     let frame = best.1;
     let (mut dpi, mut other) = (0.0, 0.0);
     let _ = frame.GetResolution(&mut dpi, &mut other);
-    let turned = tools.CreateBitmapFlipRotator()?;
-    turned.Initialize(&as_usual(&tools, &frame).unwrap_or(frame.cast()?), turn(&frame))?;
-    let source = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, &turned)?;
+    let mut source = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, &as_usual(&tools, &frame).unwrap_or(frame.cast()?))?;
+    let turn = turn(&frame);
+    if turn != WICBitmapTransformRotate0 {
+        // Turning goes from column to column, and would unpack the whole file again for each of them.
+        let unpacked = tools.CreateBitmapFromSource(&source, WICBitmapCacheOnLoad)?;
+        let turned = tools.CreateBitmapFlipRotator()?;
+        turned.Initialize(&unpacked, turn)?;
+        source = turned.cast()?;
+    }
     let (mut w, mut h) = (0, 0);
     source.GetSize(&mut w, &mut h)?;
     let count = fit(w as usize, h as usize).map_err(|_| windows::core::Error::empty())?;
@@ -162,9 +190,14 @@ unsafe fn turn(frame: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
         frame.GetMetadataQueryReader().ok()?.GetMetadataByName(w!("System.Photo.Orientation"), &mut note).ok()?;
         u32::try_from(&note).ok()
     };
+    let mirrored = |turn: WICBitmapTransformOptions| WICBitmapTransformOptions(turn.0 | WICBitmapTransformFlipHorizontal.0);
     match noted() {
+        Some(2) => mirrored(WICBitmapTransformRotate0),
         Some(3) => WICBitmapTransformRotate180,
+        Some(4) => WICBitmapTransformFlipVertical,
+        Some(5) => mirrored(WICBitmapTransformRotate90),
         Some(6) => WICBitmapTransformRotate90,
+        Some(7) => mirrored(WICBitmapTransformRotate270),
         Some(8) => WICBitmapTransformRotate270,
         _ => WICBitmapTransformRotate0,
     }
@@ -277,33 +310,43 @@ pub fn bytes(kind: &str, state: &State, area: Area, choices: &Choices, dpi: f32)
     if kind == "ora" {
         return crate::ora::write(state, dpi);
     }
-    let px = state.merged(area);
-    let size = (area.w(), area.h());
+    flat_bytes(kind, (area.w(), area.h()), &state.merged(area), choices, dpi)
+}
+
+fn flat_bytes(kind: &str, size: (usize, usize), px: &[u32], choices: &Choices, dpi: f32) -> Result<Vec<u8>> {
     let too_large = |most: usize| size.0 > most || size.1 > most;
     match kind {
-        "png" => by_kind(&GUID_ContainerFormatPng, size, &px, dpi, choices.solid, None),
+        "png" => by_kind(&GUID_ContainerFormatPng, size, px, dpi, choices.solid, None),
         "jpg" | "jpeg" if too_large(65_535) => Err(Error::other("A JPEG can be 65,535 pixels wide and high at most.")),
-        "jpg" | "jpeg" => by_kind(&GUID_ContainerFormatJpeg, size, &px, dpi, true, Some(choices.quality as f32 / 100.0)),
-        "bmp" => by_kind(&GUID_ContainerFormatBmp, size, &px, dpi, choices.solid, None),
-        "tif" | "tiff" => by_kind(&GUID_ContainerFormatTiff, size, &px, dpi, choices.solid, None),
-        "gif" => to_gif(size, &px, choices),
+        "jpg" | "jpeg" => by_kind(&GUID_ContainerFormatJpeg, size, px, dpi, true, Some(choices.quality as f32 / 100.0)),
+        "bmp" => by_kind(&GUID_ContainerFormatBmp, size, px, dpi, choices.solid, None),
+        "tif" | "tiff" => by_kind(&GUID_ContainerFormatTiff, size, px, dpi, choices.solid, None),
+        "gif" => to_gif(size, px, choices),
         "webp" if too_large(16_383) => Err(Error::other("A WebP can be 16,383 pixels wide and high at most.")),
-        "webp" => to_webp(size, &px),
-        "ico" => to_icon(size, &px),
+        "webp" => to_webp(size, px),
+        "ico" => to_icon(size, px),
         "tga" if too_large(65_535) => Err(Error::other("A TGA can be 65,535 pixels wide and high at most.")),
-        "tga" => Ok(to_tga(size, &px)),
-        "qoi" => Ok(to_qoi(size, &px)),
+        "tga" => Ok(to_tga(size, px)),
+        "qoi" => Ok(to_qoi(size, px)),
         _ => Err(Error::other("Pictures cannot be saved as this kind of file.")),
     }
 }
 
-/// Writes beside the old file first, so that a full disk never costs the picture.
 pub fn save(path: &Path, state: &State, area: Area, choices: &Choices, dpi: f32) -> Result<()> {
-    let bytes = bytes(&kind(path), state, area, choices, dpi)?;
+    write_over(path, &bytes(&kind(path), state, area, choices, dpi)?)
+}
+
+/// Writes a picture without layers, in the kind that the name says.
+pub fn keep(path: &Path, found: &Found) -> Result<()> {
+    write_over(path, &flat_bytes(&kind(path), (found.w, found.h), &found.px, &Choices::default(), found.dpi)?)
+}
+
+/// Writes beside the old file first, so that a full disk never costs the picture.
+fn write_over(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".new");
     let beside = path.with_file_name(name);
-    let written = std::fs::write(&beside, &bytes).and_then(|_| replace(&beside, path));
+    let written = std::fs::write(&beside, bytes).and_then(|_| replace(&beside, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&beside);
     }

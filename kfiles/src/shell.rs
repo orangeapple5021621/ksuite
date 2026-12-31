@@ -2,7 +2,7 @@
 
 use crate::entries::{self, Found, FIRST, LAST, NEW_FOLDER, NEW_TEXT, UNDO};
 use crate::history::{self, Step};
-use crate::{bin, board, work};
+use crate::{archive, bin, board, openers, unpack, work};
 use kit::popup::{self, Item, Mark};
 use kit::Win;
 use std::cell::{Cell, RefCell};
@@ -44,6 +44,11 @@ impl Drop for Entry {
     fn drop(&mut self) {
         unsafe { ILFree(Some(self.0)) };
     }
+}
+
+/// Files in the form in which they are dragged and copied.
+pub fn data_of(win: Win, paths: &[PathBuf]) -> Result<IDataObject> {
+    helper(win, paths)
 }
 
 /// Asks the folder that holds `paths` for one of its helpers, such as a menu or a drag.
@@ -147,11 +152,28 @@ fn is_plain_folder(folder: &Path) -> bool {
 /// The files in it, if all of them are files already. What is in an archive, a phone or the Recycle Bin only becomes
 /// one through Windows.
 fn plain_files(files: &IDataObject) -> Option<Vec<PathBuf>> {
-    let items: IShellItemArray = unsafe { SHCreateShellItemArrayFromDataObject(files) }.ok()?;
-    let count = unsafe { items.GetCount() }.ok()? as usize;
+    let count = unsafe { SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(files).and_then(|items| items.GetCount()) }.unwrap_or(0) as usize;
     let paths = paths_in(files);
-    let all = count > 0 && paths.len() == count && paths.iter().all(|path| is_plain(path) && path.symlink_metadata().is_ok());
+    // Programs that only give a list of paths have no items for Windows.
+    let all = !paths.is_empty() && (count == 0 || paths.len() == count) && paths.iter().all(|path| is_plain(path) && path.symlink_metadata().is_ok());
     all.then_some(paths)
+}
+
+/// The plain list of paths that some programs give instead of what Windows' own have.
+fn listed(files: &IDataObject) -> Vec<PathBuf> {
+    let format = FORMATETC { cfFormat: CF_HDROP.0, dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32, ..Default::default() };
+    unsafe {
+        let Ok(mut data) = files.GetData(&format) else { return Vec::new() };
+        let list = HDROP(data.u.hGlobal.0);
+        let paths = (0..DragQueryFileW(list, u32::MAX, None)).map(|at| {
+            let mut path = vec![0; DragQueryFileW(list, at, None) as usize + 1];
+            let length = DragQueryFileW(list, at, Some(&mut path)) as usize;
+            PathBuf::from(String::from_utf16_lossy(&path[..length]))
+        });
+        let paths = paths.collect();
+        ReleaseStgMedium(&mut data);
+        paths
+    }
 }
 
 /// Whether the files were copied or cut.
@@ -236,12 +258,16 @@ fn entries_for(found: Vec<Found>, folder: &Path, paths: &[PathBuf], mut own: Vec
     if place.is_some() && kit::sibling("kterm.exe").is_some() {
         own.push(Item::new(TERMINAL, "Open in Terminal").glyph("\u{E756}"));
     }
+    own.extend(unpack::entries(paths));
     if paths.is_empty() {
         let has_files = unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_ok();
         own.push(Item::new(PASTE, "Paste").glyph("\u{E77F}").keys("Ctrl+V").off(!has_files));
         own.extend(entries::undo());
     }
-    entries::arranged(found, own)
+    // Windows shares single files as well, by sharing everything around them.
+    let mut found: Vec<Found> = found.into_iter().filter(|found| place.is_some() || !found.verb.eq_ignore_ascii_case(entries::SHARES)).collect();
+    found.iter_mut().filter(|found| found.verb == "openas").for_each(|found| openers::dress(&mut found.item, paths));
+    entries::arranged(found, own, unpack::packs(paths))
 }
 
 /// Shows the menu and carries out what is picked, unless that is for the window to do. `before` runs in between.
@@ -273,7 +299,7 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
         }
         Some(NEW_FOLDER) => new_folder(folder).map_or(Picked::Nothing, Picked::Made),
         Some(NEW_TEXT) => new_text(folder).map_or(Picked::Nothing, Picked::Made),
-        Some(id) if id < FIRST => Picked::Own(id as usize - 1),
+        Some(id) if id < FIRST => if unpack::picked(id, paths) || openers::picked(win, id, paths) { Picked::Nothing } else { Picked::Own(id as usize - 1) },
         Some(id) => match unsafe { verb_of(&menu, id - FIRST) }.as_str() {
             "rename" => Picked::Rename,
             "open" | "kfiles" if !paths.is_empty() => Picked::Open,
@@ -285,9 +311,14 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
                 paste(win, paths.first().map_or(folder, PathBuf::as_path));
                 Picked::Nothing
             }
+            "empty" if paths.iter().any(|path| bin::is(path)) => {
+                bin::empty();
+                Picked::Nothing
+            }
             "properties" if about(if paths.is_empty() { &itself } else { paths }) => Picked::Nothing,
+            verb if verb.eq_ignore_ascii_case(entries::SHARES) && settings(&["shares".as_ref(), paths.first().map_or(folder, PathBuf::as_path)]) => Picked::Nothing,
             // The page asks again, and has the letter and the name of the drive beside it.
-            "format" if kit::sibling("ksettings.exe").is_some_and(|settings| Command::new(settings).arg("disks").spawn().is_ok()) => Picked::Nothing,
+            "format" if settings(&["disks".as_ref()]) => Picked::Nothing,
             // Windows would start once for each of them.
             "print" if paths.len() > 1 && print(paths) => Picked::Nothing,
             _ => {
@@ -303,6 +334,11 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
     };
     let _ = unsafe { DestroyMenu(list) };
     result
+}
+
+/// Opens a page of Settings.
+fn settings(page: &[&Path]) -> bool {
+    kit::sibling("ksettings.exe").is_some_and(|settings| Command::new(settings).args(page).spawn().is_ok())
 }
 
 /// Prints several pictures in one go. Returns false if it is something else.
@@ -339,13 +375,17 @@ pub fn path_of(item: &IShellItem) -> Option<PathBuf> {
     }
 }
 
+/// Opens a window for a folder or for what is in an archive.
+pub fn show(place: &Path) {
+    if let Ok(own) = std::env::current_exe() {
+        let _ = Command::new(own).arg(place).spawn();
+    }
+}
+
 /// A folder gets a window of ours, a file its program.
 pub fn show_or_open(win: Win, path: &Path) {
-    let is_place = path.is_dir() || path.to_string_lossy().starts_with("::");
-    match std::env::current_exe() {
-        Ok(own) if is_place => _ = Command::new(own).arg(path).spawn(),
-        _ => open(win, path),
-    }
+    let is_place = path.is_dir() || path.to_string_lossy().starts_with("::") || archive::opens(path);
+    if is_place { show(path) } else { open(win, path) }
 }
 
 /// The name Windows uses for a menu entry, such as "copy"; empty if it has none.
@@ -366,9 +406,13 @@ pub fn open(win: Win, path: &Path) {
         }
     }
     let (file, folder) = (HSTRING::from(path.as_os_str()), HSTRING::from(path.parent().unwrap_or(path).as_os_str()));
-    let owner = win.hwnd.0 as isize;
+    let kind = path.extension().map(|kind| format!(".{}", kind.to_string_lossy()));
+    let (owner, path) = (win.hwnd.0 as isize, path.to_path_buf());
     let work = std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if let Some(app) = kind.filter(|_| kit::sight::is_desktop_ours()).and_then(|kind| kit::app::opener(&kind)) {
+            return kit::app::open_with(&app, &path);
+        }
         let _ = ShellExecuteExW(&mut SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             // Done when it returns, because the thread ends right after.
@@ -390,20 +434,8 @@ pub fn finish_later(work: JoinHandle<()>) {
     opening.push(work);
 }
 
-pub fn tar_program() -> PathBuf {
-    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\tar.exe")
-}
-
-/// Unpacks with the program that comes with Windows, which knows most kinds of archives.
-pub fn tar(archive: &Path, into: &Path) -> bool {
-    use std::os::windows::process::CommandExt;
-    const NO_WINDOW: u32 = 0x0800_0000;
-    let mut tar = Command::new(tar_program());
-    tar.arg("-xf").arg(archive).arg("-C").arg(into).creation_flags(NO_WINDOW).status().is_ok_and(|status| status.success())
-}
-
 pub fn say(title: &str, text: &str) {
-    unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), MB_OK | MB_SETFOREGROUND) };
+    kit::Dialog::say(title, text);
 }
 
 /// Lets files that are still being opened get there before the program ends.
@@ -453,7 +485,7 @@ fn first_free(within: &Path, name: &str, kind: &str, make: impl Fn(&Path) -> std
 
 /// Lets the user drag files out of the window; returns when they are dropped.
 pub fn drag(win: Win, paths: &[PathBuf]) {
-    if let Ok(files) = helper::<IDataObject>(win, paths) {
+    if let Ok(files) = data_of(win, paths) {
         let _ = kit::window::modal(|| unsafe {
             SHDoDragDrop(Some(win.hwnd), &files, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)
         });
@@ -552,7 +584,7 @@ impl Target {
         if let Some((_, before)) = current.take() {
             let _ = unsafe { before.DragLeave() };
         }
-        if stays {
+        if stays || archive::split(&place).is_some() {
             return Err(E_ABORT.into());
         }
         unsafe {
@@ -704,7 +736,7 @@ fn link(files: &IDataObject, folder: &Path, at: POINTL) {
 
 fn paths_in(files: &IDataObject) -> Vec<PathBuf> {
     unsafe {
-        let Ok(items) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(files) else { return Vec::new() };
+        let Ok(items) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(files) else { return listed(files) };
         let count = items.GetCount().unwrap_or(0);
         (0..count).filter_map(|i| place_of(&items.GetItemAt(i).ok()?)).collect()
     }
@@ -846,7 +878,7 @@ mod tests {
         std::fs::write(&first, "text").unwrap();
         unsafe { OleInitialize(None).unwrap() };
 
-        work::rename(NOWHERE, &first, "kfiles test b.txt").unwrap();
+        work::rename(NOWHERE, &first, "kfiles test b.txt");
         assert!(second.exists() && !first.exists(), "renaming");
 
         command(NOWHERE, &[second.clone()], "copy", false);
@@ -889,7 +921,7 @@ mod tests {
             finish_opening();
         };
 
-        work::rename(NOWHERE, &first, "second.txt").unwrap();
+        work::rename(NOWHERE, &first, "second.txt");
         undo(false);
         assert!(there(&[&first], &[&second]), "undoing a rename");
         undo(true);

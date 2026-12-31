@@ -158,7 +158,7 @@ impl Card {
                 self.leave(win);
             }
             (Act::Delete, _) => {
-                if self.file().is_some_and(|file| save::throw_away(&file)) {
+                if self.file().is_some_and(|file| kit::folder::to_bin(None, &file)) {
                     self.leave(win);
                 }
             }

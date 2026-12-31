@@ -15,13 +15,17 @@ static LIST: List = List::new();
 /// A file that waits for its password, and where it goes.
 static LOCKED: Mutex<Option<(PathBuf, usize)>> = Mutex::new(None);
 
+/// A file that was opened, whose certificates are shown before anything is done with them.
+static SHOWN: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 /// Its name for people, its name in Windows, and whether it is this user's own.
-const PLACES: [(&str, &str, bool); 5] = [
+const PLACES: [(&str, &str, bool); 6] = [
     ("Yours", "MY", true),
     ("Believed by you", "Root", true),
     ("Believed by everybody on this PC", "Root", false),
     ("In between", "CA", false),
     ("Never believed", "Disallowed", false),
+    ("Makers whose apps can be installed", "TrustedPeople", false),
 ];
 
 struct Certificate {
@@ -31,12 +35,19 @@ struct Certificate {
     print: String,
     until: u64,
     has_key: bool,
+    /// Whether it is meant for signing apps and programs.
+    signs_apps: bool,
     /// Windows keeps it up to date itself.
     is_known: bool,
 }
 
+pub fn look_at(file: &str) {
+    *SHOWN.lock().unwrap() = Some(PathBuf::from(file));
+}
+
 pub fn read() -> Vec<Group> {
-    let mut groups = vec![Group::new("", vec![LIST.search("A name or who vouches for it")])];
+    let mut groups: Vec<Group> = shown().into_iter().collect();
+    groups.push(Group::new("", vec![LIST.search("A name or who vouches for it")]));
     let known: Vec<String> = Store::open("AuthRoot", false, false).map(|store| store.all()).unwrap_or_default().into_iter().map(|one| one.print).collect();
     for (at, (title, ..)) in PLACES.iter().enumerate() {
         let Ok(store) = place(at, false) else { continue };
@@ -51,7 +62,7 @@ pub fn read() -> Vec<Group> {
             rows.push(Row::button("\u{E710}", "Add one", "Choose\u{2026}", move || if let Some(file) = picker::ask(KINDS) { take(at, Path::new(&file)) }));
         }
         if LOCKED.lock().unwrap().as_ref().is_some_and(|(_, to)| *to == at) {
-            rows.push(Row::secret("\u{E8D7}", "Its password", "The file is locked", move |password| {
+            rows.push(Row::secret(KEY, "Its password", "The file is locked", move |password| {
                 if let Some((file, _)) = LOCKED.lock().unwrap().take() {
                     let _ = unsafe { unlock(&file, password, at) };
                 }
@@ -62,6 +73,51 @@ pub fn read() -> Vec<Group> {
         }
     }
     groups
+}
+
+/// What is in the file that was opened, and where it can go.
+fn shown() -> Option<Group> {
+    let file = SHOWN.lock().unwrap().clone()?;
+    let name = file.file_name()?.to_string_lossy().into_owned();
+    let put = |at| {
+        let file = file.clone();
+        move || {
+            *SHOWN.lock().unwrap() = None;
+            take(at, &file);
+        }
+    };
+    let mut rows = Vec::new();
+    if is_locked(&file) {
+        rows.push(Row::button(KEY, "It proves who somebody is", "Add to yours", put(0)).note("It holds a key, so only take one that was meant for you"));
+        return Some(Group::new(name, rows));
+    }
+    let all = inside(&file).map(|store| store.all()).unwrap_or_default();
+    if all.is_empty() {
+        return Some(Group::new(name, vec![Row::value("\u{E7BA}", "This file cannot be read", "")]));
+    }
+    for one in &all {
+        rows.push(Row::value(SEAL, if one.name.is_empty() { "Without a name" } else { &one.name }, "").note(told(one, false)));
+        rows.push(Row::value("", "Valid until", crate::dates::date(&crate::dates::here(one.until), None)));
+        rows.push(Row::value("", "Fingerprint", grouped(&one.print)));
+    }
+    rows.push(Row::button("\u{E710}", "Keep it, without believing everything it says", "Add to yours", put(0)));
+    if all.iter().any(|one| one.signs_apps) {
+        rows.push(Row::button("\u{E7B8}", "Let its apps be installed", "Allow", put(5)).note("Only what was signed with exactly this one. Take it only from somebody you know"));
+    }
+    rows.push(Row::button("\u{EA18}", "Believe it", "Only you", put(1)).note(DANGER));
+    rows.push(Row::button("\u{EA18}", "Believe it on the whole PC", "Everybody", put(2)).note(DANGER));
+    Some(Group::new(name, rows))
+}
+
+const SEAL: &str = "\u{EB95}";
+const KEY: &str = "\u{E8D7}";
+const DANGER: &str = "Whoever made it could then pass off any site or program as real";
+
+/// Who vouches for it, and whether it still counts.
+fn told(one: &Certificate, is_added: bool) -> String {
+    let who = if one.issuer == one.name { "Vouches for itself".to_string() } else { format!("Vouched for by {}", one.issuer) };
+    let is_over = one.until < crate::dates::now();
+    format!("{}{who}{}", if is_added { "Added on this PC. " } else { "" }, if is_over { ". Has expired" } else { "" })
 }
 
 /// What every Windows comes with, though it does not say so.
@@ -78,15 +134,8 @@ fn is_from_microsoft(one: &Certificate) -> bool {
 }
 
 fn rows(at: usize, one: &Certificate) -> Vec<Row> {
-    let is_over = one.until < crate::dates::now();
-    let mut note = if one.issuer == one.name { "Vouches for itself".to_string() } else { format!("Vouched for by {}", one.issuer) };
-    if (1..3).contains(&at) && !one.is_known {
-        note = format!("Added on this PC. {note}");
-    }
-    if is_over {
-        note.push_str(". Has expired");
-    }
-    LIST.entry(&format!("{at} {}", one.print), "\u{EB95}", if one.name.is_empty() { "Without a name" } else { &one.name }, note, || {
+    let note = told(one, (1..3).contains(&at) && !one.is_known);
+    LIST.entry(&format!("{at} {}", one.print), SEAL, if one.name.is_empty() { "Without a name" } else { &one.name }, note, || {
         let (print, name) = (one.print.clone(), one.name.clone());
         let gone = one.print.clone();
         let mut rows = vec![Row::value("", "Valid until", crate::dates::date(&crate::dates::here(one.until), None)), Row::value("", "Fingerprint", grouped(&one.print))];
@@ -167,8 +216,22 @@ impl Certificate {
         let until = (*(*one).pCertInfo).NotAfter;
         let mut size = 0;
         let has_key = CertGetCertificateContextProperty(one, CERT_KEY_PROV_INFO_PROP_ID, None, &mut size).is_ok();
-        Self { name: name(0), issuer: name(CERT_NAME_ISSUER_FLAG), print: fingerprint(one), until: (until.dwHighDateTime as u64) << 32 | until.dwLowDateTime as u64, has_key, is_known: false }
+        Self { name: name(0), issuer: name(CERT_NAME_ISSUER_FLAG), print: fingerprint(one), until: (until.dwHighDateTime as u64) << 32 | until.dwLowDateTime as u64, has_key, signs_apps: signs_apps(one), is_known: false }
     }
+}
+
+unsafe fn signs_apps(one: *const CERT_CONTEXT) -> bool {
+    let mut size = 0;
+    if CertGetEnhancedKeyUsage(one, 0, None, &mut size).is_err() {
+        return false;
+    }
+    let mut room = vec![0u64; size as usize / 8 + 1];
+    let uses: *mut CTL_USAGE = room.as_mut_ptr().cast();
+    if CertGetEnhancedKeyUsage(one, 0, Some(uses), &mut size).is_err() || (*uses).cUsageIdentifier == 0 {
+        return false;
+    }
+    let all = std::slice::from_raw_parts((*uses).rgpszUsageIdentifier, (*uses).cUsageIdentifier as usize);
+    all.iter().any(|name| name.as_bytes() == szOID_PKIX_KP_CODE_SIGNING.as_bytes())
 }
 
 unsafe fn fingerprint(one: *const CERT_CONTEXT) -> String {
@@ -231,9 +294,13 @@ fn remove(at: usize, print: &str) -> Option<()> {
     unsafe { CertDeleteCertificateFromStore(store.find(print)?) }.ok()
 }
 
+/// Files with a key ask for a password.
+fn is_locked(file: &Path) -> bool {
+    file.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("pfx") || kind.eq_ignore_ascii_case("p12"))
+}
+
 fn take(at: usize, file: &Path) {
-    let is_locked = file.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("pfx") || kind.eq_ignore_ascii_case("p12"));
-    if is_locked {
+    if is_locked(file) {
         // Many have no password at all.
         if unsafe { unlock(file, "", at) }.is_err() {
             *LOCKED.lock().unwrap() = Some((file.into(), at));
@@ -245,14 +312,18 @@ fn take(at: usize, file: &Path) {
     }
 }
 
-/// Everything in a file that holds no secrets.
 fn add(at: usize, file: &Path) -> Result<()> {
+    put(&inside(file)?, at)
+}
+
+/// Everything in a file that holds no secrets.
+fn inside(file: &Path) -> Result<Store> {
     let (name, mut found) = (HSTRING::from(file), HCERTSTORE::default());
     unsafe {
         let kinds = CERT_QUERY_CONTENT_TYPE_FLAGS(CERT_QUERY_CONTENT_FLAG_CERT.0 | CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED.0 | CERT_QUERY_CONTENT_FLAG_SERIALIZED_STORE.0);
         CryptQueryObject(CERT_QUERY_OBJECT_FILE, name.as_ptr().cast::<c_void>(), kinds, CERT_QUERY_FORMAT_FLAG_ALL, 0, None, None, None, Some(&mut found), None, None)?;
     }
-    put(&Store(found), at)
+    Ok(Store(found))
 }
 
 unsafe fn unlock(file: &Path, password: &str, at: usize) -> Result<()> {
@@ -292,7 +363,11 @@ mod tests {
         save(2, &one.print, &file).unwrap();
         // A certificate begins as every list in its language does.
         assert_eq!(std::fs::read(&file).unwrap()[..2], [0x30, 0x82]);
+        assert_eq!(inside(&file).unwrap().all()[0].print, one.print);
+        look_at(&file.to_string_lossy());
+        assert_eq!(shown().unwrap().rows.len(), 6);
         std::fs::remove_file(file).unwrap();
+        assert_eq!(shown().unwrap().rows.len(), 1, "it is gone");
         assert!(save(2, "00", Path::new("nowhere")).is_none());
     }
 

@@ -1440,8 +1440,8 @@ impl kit::View for Paint {
         match event {
             Event::User(START, ..) => self.name_window(win),
             Event::User(READY, ..) => self.effect_ready(win),
-            Event::User(WM_COPYDATA, _, data) => {
-                if let Some(text) = kit::window::handed(data) {
+            Event::User(WM_COPYDATA, ..) => {
+                if let Some(text) = win.handed() {
                     self.handed(win, &text);
                 }
             }

@@ -29,6 +29,15 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `kprint` | Print: a preview and everything there is to choose, for pictures and text, on paper or as a PDF | nothing, unless it is in use |
 | `kway` | Stands where screens of Windows stood and opens ours for them: the Control Panel in `kcontrol`, everything else in Settings | nothing |
 | `ksnip`  | Snipping Tool: areas, windows, free shapes, text and colours off the screen, films, and drawing on all of it | nothing, unless it is in use |
+| `kview`  | Photos: a folder at a glance, slide shows, turning, printing      | about 20 MB, and the picture |
+| `kplay`  | Player: films and music, subtitles, languages, speed              | about 20 MB, and the film |
+| `kclock` | Clock: alarms, timers, stopwatch, the time elsewhere. The bar rings the alarms | nothing, unless it is in use |
+| `kstick` | Sticky Notes, from the same code as Notepad                       | about 5 MB, while one is on the desktop |
+| `krec`   | Recorder: microphone, the sound of the PC, or both                | nothing, unless it is in use |
+| `kcam`   | Camera: photos, films, QR codes                                   | nothing, unless it is in use |
+| `kremote` | Remote Desktop. The connection itself is Windows' own library (`mstscax.dll`) | nothing, unless it is in use |
+| `kfont`  | shows a font file and installs it                                 | nothing, unless it is in use |
+| `kapp`   | App Installer: shows an app package and has Windows install it    | nothing, unless it is in use |
 | `kterm`  | Terminal: tabs, splits, looks, pictures and GIFs behind the text  | about 13 MB    |
 | `kcord`  | Kcord: a program of our own for Discord, with calls, looks and plugins | about 14 MB |
 | `tangerine` | the browser, on Chromium's engine, with a blocker built in     | about 70 MB, and what its pages take |
@@ -100,12 +109,13 @@ open. If the new bar does not come up, the version before is back right away. Th
   back. WebView2, which other programs show pages with, stays;
 - the Xbox app, the Game Bar and the Xbox sign-in. What the games on the PC need stays: the app where games of the Game Pass
   are installed, the sign-in for Minecraft, the Game Bar on processors that have the large cache on one half only;
-- what was never opened: Teams, Outlook, To Do, Sticky Notes, Clipchamp, Phone Link, Solitaire, Candy Crush, TikTok and so on.
+- Microsoft's versions of what the suite has itself: Notepad, Paint, Calculator, Terminal, Snipping Tool, Photos, Media Player, Clock,
+  Sticky Notes, Sound Recorder and Camera. One that holds something, such as an album or an alarm, stays;
+- what was never opened: Teams, Outlook, To Do, Clipchamp, Phone Link, Solitaire, Candy Crush, TikTok and so on.
   An app that has saved something stays;
 - OneDrive, if nobody has signed in to it and its folder is empty.
 
-The Store, Photos, Camera, Media Player, Quick Assist, parental control, virus protection and the
-apps of the PC's maker stay. An app that is open goes at the next sign-in. What has gone once and is installed again is left
+The Store, Quick Assist, parental control, virus protection and the apps of the PC's maker stay. An app that is open goes at the next sign-in. What has gone once and is installed again is left
 alone. Apps come back from the Store, and Edge once the switch in Settings > Apps is off: that lets its updater fetch it again,
 and microsoft.com/edge works then too.
 

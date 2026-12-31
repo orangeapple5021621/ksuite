@@ -29,8 +29,16 @@ pub fn wear(look: Option<&'static Look>) {
     crate::window::darken_menus(is_dark());
 }
 
+/// Draws something in another look, such as what lies on a film.
+pub fn wearing<T>(look: &'static Look, draw: impl FnOnce() -> T) -> T {
+    let before = LOOK.swap((look as *const Look).cast_mut(), Relaxed);
+    let result = draw();
+    LOOK.store(before, Relaxed);
+    result
+}
+
 fn worn() -> Option<&'static Look> {
-    // Only `wear` puts something there, and that stays as long as the program.
+    // Only these two put something there, and that stays as long as the program.
     unsafe { LOOK.load(Relaxed).as_ref() }
 }
 

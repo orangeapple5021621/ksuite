@@ -20,6 +20,9 @@ const PICTURE: i32 = 16;
 /// The Terminal of Windows adds itself under this name.
 pub const THEIR_TERMINAL: &str = "{9F156763-7844-4DC4-B2B1-901F640F5155}";
 
+/// Leads to the page for shared folders in Settings.
+pub const SHARES: &str = "windows.share";
+
 /// An entry and the word that programs know it by.
 pub struct Found {
     pub item: Item,
@@ -40,7 +43,7 @@ enum Group {
 
 use Group::*;
 
-const KNOWN: [(&str, Group, &str, &str); 33] = [
+const KNOWN: [(&str, Group, &str, &str); 35] = [
     ("open", Open, "\u{E8A7}", "Enter"),
     ("kfiles", Open, "\u{E838}", "Enter"),
     ("openas", Open, "\u{E7AC}", ""),
@@ -61,6 +64,7 @@ const KNOWN: [(&str, Group, &str, &str); 33] = [
     ("eject", Change, "\u{F847}", ""),
     ("link", More, "\u{E71B}", ""),
     ("windows.modernshare", More, "\u{E72D}", ""),
+    (SHARES, More, "\u{E8F7}", ""),
     ("previousversions", More, "\u{E81C}", ""),
     ("troubleshoot", More, "\u{E90F}", ""),
     ("new", Open, "\u{E710}", ""),
@@ -71,6 +75,7 @@ const KNOWN: [(&str, Group, &str, &str); 33] = [
     ("pintohome", Gone, "", ""),
     ("pintohomefile", Gone, "", ""),
     ("explore", Gone, "", ""),
+    ("extract", Gone, "", ""),
     ("display", Gone, "", ""),
     ("personalize", Gone, "", ""),
     (THEIR_TERMINAL, Gone, "", ""),
@@ -229,9 +234,9 @@ pub fn sign(glyph: &str) -> Option<&'static str> {
     KNOWN.iter().map(|(_, _, known, _)| *known).find(|known| !known.is_empty() && *known == glyph)
 }
 
-/// The menu in our order. `own` entries follow the way to open what it is for; what is seldom used goes into
-/// a menu of its own.
-pub fn arranged(mut found: Vec<Found>, own: Vec<Item>) -> Vec<Item> {
+/// The menu in our order. `own` entries follow the way to open what it is for, and `last` comes after all of those;
+/// what is seldom used goes into a menu of its own.
+pub fn arranged(mut found: Vec<Found>, own: Vec<Item>, last: Option<Item>) -> Vec<Item> {
     let mut groups = [Open, Clipboard, Programs, Change, More, About, Gone].map(|group| (group, Vec::new()));
     // Folders have two ways to open: in Files, and in Explorer. One is enough.
     if found.iter().any(|found| found.verb == "kfiles") {
@@ -242,6 +247,9 @@ pub fn arranged(mut found: Vec<Found>, own: Vec<Item>) -> Vec<Item> {
         if found.verb == "kfiles" {
             found.item.name = "Open".into();
         }
+        if found.verb.eq_ignore_ascii_case(SHARES) {
+            (found.item.name, found.item.more) = ("Share in the network".into(), popup::More::None);
+        }
         let group = group_of(&found);
         let entry = if found.verb.eq_ignore_ascii_case("new") { new(found, false) } else { dressed(found) };
         if let Some((_, items)) = groups.iter_mut().find(|(known, _)| *known == group) {
@@ -250,6 +258,7 @@ pub fn arranged(mut found: Vec<Found>, own: Vec<Item>) -> Vec<Item> {
     }
     let opens = groups[0].1.first().is_some_and(|first| first.keys == "Enter");
     groups[0].1.splice(opens as usize..opens as usize, own);
+    groups[0].1.extend(last);
     let mut all = Vec::new();
     for (group, items) in groups {
         match group {

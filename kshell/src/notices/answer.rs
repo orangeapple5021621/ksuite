@@ -6,9 +6,8 @@ use kit::app;
 use std::path::Path;
 use windows::core::*;
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_NODEFAULT, SND_SYNC, SND_SYSTEM};
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::Win32::UI::Notifications::INotificationActivationCallback;
-use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, AO_NONE};
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
 use windows::UI::Notifications::ToastNotificationManager;
 
@@ -18,7 +17,7 @@ pub fn answer(id: &str, words: &str) {
         return update();
     }
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    let is_done = tell(id, words).is_some() || (id.contains('!') && start_packaged(id, words).is_ok());
+    let is_done = tell(id, words).is_some() || (id.contains('!') && app::start(id, words).is_ok());
     if !is_done && !bring_forward(id) {
         if let Some(address) = app::address(id) {
             crate::apps::execute(&address, "open");
@@ -41,13 +40,6 @@ fn tell(id: &str, words: &str) -> Option<()> {
     unsafe {
         let listener: INotificationActivationCallback = CoCreateInstance(&class, None, CLSCTX_LOCAL_SERVER).ok()?;
         listener.Activate(&id, &words, &[]).ok()
-    }
-}
-
-fn start_packaged(id: &str, words: &str) -> Result<u32> {
-    unsafe {
-        let starter: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_INPROC_SERVER)?;
-        starter.ActivateApplication(&HSTRING::from(id), &HSTRING::from(words), AO_NONE)
     }
 }
 

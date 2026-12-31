@@ -61,7 +61,7 @@ const PAGES: &[(&str, &[&str])] = &[
 ];
 
 /// Those that need more than a page.
-const OTHERS: [&str; 8] = ["calc.exe", "charmap.exe", "control.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe"];
+const OTHERS: [&str; 10] = ["mstsc.exe", "calc.exe", "charmap.exe", "control.exe", "fontview.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe"];
 
 /// Every file of Windows whose work is done by ours.
 pub fn files() -> impl Iterator<Item = &'static str> {
@@ -123,6 +123,10 @@ pub fn lead(program: &str, words: &[String]) -> Way {
         "taskmgr.exe" | "resmon.exe" | "perfmon.exe" | "perfmon.msc" => Way::Program("ktask.exe", Vec::new()),
         "notepad.exe" => Way::Program("knote.exe", words.into()),
         "calc.exe" => Way::Program("kcalc.exe", Vec::new()),
+        // Watching somebody else's desktop, and moving old settings, are for whoever looks after a company's PCs.
+        "mstsc.exe" if !["/shadow", "/migrate", "/edit", "/l", "/?"].iter().any(|word| first.starts_with(word)) => Way::Program("kremote.exe", words.into()),
+        // With `/p` it prints.
+        "fontview.exe" if words.len() == 1 && !first.starts_with('/') => Way::Program("kfont.exe", words.into()),
         "charmap.exe" => Way::Program("kshell.exe", vec!["--insert".into(), "symbols".into()]),
         "presentationsettings.exe" if ["/start", "/stop"].contains(&first.as_str()) => Way::Program("kshell.exe", vec!["--talk".into(), if first == "/start" { "on" } else { "off" }.into()]),
         name if TALKATIVE.contains(&name) && first.starts_with(['/', '-']) => Way::Original,
@@ -186,6 +190,10 @@ mod tests {
         assert_eq!(go("control", &["/name", "Microsoft.MobilityCenter"]), item("mobile"));
         assert_eq!(go("PresentationSettings.exe", &["/start"]), Way::Program("kshell.exe", vec!["--talk".into(), "on".into()]));
         assert_eq!(go("PresentationSettings.exe", &[]), Way::Page("mobile"));
+        assert_eq!(go("fontview.exe", &[r"C:\a b.ttf"]), Way::Program("kfont.exe", vec![r"C:\a b.ttf".into()]));
+        assert_eq!(go("mstsc", &["/v:office"]), Way::Program("kremote.exe", vec!["/v:office".into()]));
+        assert_eq!(go("mstsc.exe", &["/shadow:2"]), Way::Original);
+        assert_eq!(go("fontview.exe", &["/p", r"C:\a b.ttf"]), Way::Original);
         assert_eq!(go("notepad.exe", &[r"C:\a b.txt"]), Way::Program("knote.exe", vec![r"C:\a b.txt".into()]));
     }
 

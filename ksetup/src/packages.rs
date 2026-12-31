@@ -1,6 +1,7 @@
 //! Uninstalls apps that came with Windows, for this user only. As long as new accounts get them too, Windows
 //! keeps its own copy, and they can be put back without the internet.
 
+use crate::bloat;
 use crate::running;
 use crate::screens::STORE;
 use kit::registry::MACHINE;
@@ -26,6 +27,12 @@ const TERMINAL: &str = "Microsoft.WindowsTerminal";
 const PAINT: &str = "Microsoft.Paint";
 const CALCULATOR: &str = "Microsoft.WindowsCalculator";
 const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch";
+const PHOTOS: &str = "Microsoft.Windows.Photos";
+const MEDIA_PLAYER: &str = "Microsoft.ZuneMusic";
+const CLOCK: &str = "Microsoft.WindowsAlarms";
+const CAMERA: &str = "Microsoft.WindowsCamera";
+const SOUND_RECORDER: &str = "Microsoft.WindowsSoundRecorder";
+const STICKY_NOTES: &str = "Microsoft.MicrosoftStickyNotes";
 /// How the terminal is set up, in the folder of its data, and how that is called beside the record.
 const TERMINAL_SETTINGS: (&str, &str) = (r"LocalState\settings.json", "Windows Terminal settings.json");
 
@@ -34,11 +41,18 @@ pub struct App {
     pub family: String,
 }
 
-/// Those that the suite has its own version of. Text that was never saved is worth more than a tidy list of
-/// apps.
+/// Those that the suite has its own version of. Text that was never saved, albums, lists of songs, alarms and notes are worth more
+/// than a tidy list of apps.
 pub fn replaced() -> Vec<&'static str> {
     let notepad = (!notepad_has_text()).then_some(NOTEPAD);
-    notepad.into_iter().chain([PAINT, CALCULATOR, TERMINAL, SNIPPING_TOOL]).collect()
+    let is_empty = |name: &&str| !bloat::has_files(&data_of(&format!("{name}_8wekyb3d8bbwe")));
+    notepad.into_iter().chain([PAINT, CALCULATOR, TERMINAL, SNIPPING_TOOL]).chain([PHOTOS, MEDIA_PLAYER, CLOCK, STICKY_NOTES, SOUND_RECORDER, CAMERA].into_iter().filter(is_empty)).collect()
+}
+
+/// Those that have not been taken away before. One that is back was wanted.
+pub fn newly_replaced(record: &Path) -> Vec<&'static str> {
+    let before = std::fs::read_to_string(record).unwrap_or_default();
+    replaced().into_iter().filter(|name| !before.lines().any(|family| family.rsplit_once('_').is_some_and(|(there, _)| there == *name))).collect()
 }
 
 /// What this user has, without what other apps are built on.
@@ -148,7 +162,7 @@ fn strike_out(family: &str) -> Result<()> {
     let Some((name, publisher)) = family.rsplit_once('_') else { return Err(E_INVALIDARG.into()) };
     let listed = kit::registry::subkeys(MACHINE, &format!(r"{STORE}\Applications"));
     for app in listed.iter().filter(|app| app.starts_with(&format!("{name}_")) && app.ends_with(&format!("_{publisher}"))) {
-        let tool = crate::bloat::windows_folder().join(r"System32\dism.exe");
+        let tool = bloat::windows_folder().join(r"System32\dism.exe");
         let done = Command::new(tool).args(["/Online", "/NoRestart", "/Remove-ProvisionedAppxPackage"]).arg(format!("/PackageName:{app}")).creation_flags(CREATE_NO_WINDOW.0).status()?;
         if !done.success() {
             return Err(E_FAIL.into());
@@ -221,6 +235,16 @@ fn holds_text(tab: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_came_back_was_wanted() {
+        let record = std::env::temp_dir().join(format!("ksetup replaced {}.txt", std::process::id()));
+        assert!([PAINT, TERMINAL].iter().all(|name| newly_replaced(&record).contains(name)));
+        std::fs::write(&record, "Microsoft.Paint_8wekyb3d8bbwe\nMicrosoft.WindowsCalculator_8wekyb3d8bbwe\n").unwrap();
+        let new = newly_replaced(&record);
+        std::fs::remove_file(record).unwrap();
+        assert!(!new.contains(&PAINT) && !new.contains(&CALCULATOR) && new.contains(&TERMINAL));
+    }
 
     #[test]
     fn unsaved_text_is_noticed() {

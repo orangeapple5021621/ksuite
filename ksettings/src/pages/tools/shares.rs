@@ -22,6 +22,11 @@ static LIST: List = List::new();
 /// The folder that is to be shared, until its name is settled.
 static CHOSEN: Mutex<String> = Mutex::new(String::new());
 
+/// Offers to share this folder.
+pub fn choose(folder: &str) {
+    folder.clone_into(&mut CHOSEN.lock().unwrap());
+}
+
 pub fn read() -> Vec<Group> {
     if !services::is_running(SERVICE) {
         return vec![Group::new("", vec![Row::button("\u{E8F7}", "Sharing is switched off", "Switch on", || ask(&["service", SERVICE, "on"])).note("Nobody else can open anything on this PC")])];

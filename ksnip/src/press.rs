@@ -1,7 +1,11 @@
 //! Presses pictures and sound into an MP4 with the encoder of the graphics card.
 
 use crate::eye::{copy_part, read, staging};
-use kit::sound::{Frame, RATE};
+use kit::sound::Frame;
+#[cfg(test)]
+use kit::sound::RATE;
+use kit::film::{attributes, film_kind, film_size, pressed_kind, usual_colours, TALLEST, WIDEST};
+use kit::tape::{add_sound, packed, write_sound, SECOND};
 use std::cell::Cell;
 use std::mem::ManuallyDrop;
 use std::path::Path;
@@ -11,12 +15,6 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Variant::VARIANT;
-
-/// Media Foundation counts in tenths of a microsecond.
-pub const SECOND: i64 = 10_000_000;
-/// No encoder for this kind of film takes more.
-const WIDEST: u32 = 4096;
-const TALLEST: u32 = 2304;
 
 pub struct Press {
     writer: IMFSinkWriter,
@@ -37,33 +35,6 @@ enum Way {
     /// Everything stays on the card, which cuts, shrinks and changes the colours in one go.
     Card { samples: IMFVideoSampleAllocatorEx, device: ID3D11VideoDevice, context: ID3D11VideoContext, about: ID3D11VideoProcessorEnumerator, processor: ID3D11VideoProcessor },
     Memory { context: ID3D11DeviceContext, copy: ID3D11Texture2D },
-}
-
-/// Even numbers that keep the shape and that an encoder takes.
-pub fn film_size(w: u32, h: u32) -> (u32, u32) {
-    let by = (WIDEST as f32 / w as f32).min(TALLEST as f32 / h as f32).min(1.0);
-    let even = |long: u32| ((long as f32 * by) as u32 / 2 * 2).max(64);
-    (even(w), even(h))
-}
-
-/// Bits a second: enough for sharp text, and no more.
-fn bits(w: u32, h: u32, speed: u32) -> u32 {
-    ((w as u64 * h as u64 * (speed as u64 + 30) * 7 / 100) as u32).clamp(1_500_000, 45_000_000)
-}
-
-fn pair(a: u32, b: u32) -> u64 {
-    (a as u64) << 32 | b as u64
-}
-
-pub unsafe fn film_kind(kind: &GUID, (w, h): (u32, u32), speed: u32) -> Result<IMFMediaType> {
-    let about = MFCreateMediaType()?;
-    about.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-    about.SetGUID(&MF_MT_SUBTYPE, kind)?;
-    about.SetUINT64(&MF_MT_FRAME_SIZE, pair(w, h))?;
-    about.SetUINT64(&MF_MT_FRAME_RATE, pair(speed, 1))?;
-    about.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pair(1, 1))?;
-    about.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
-    Ok(about)
 }
 
 /// Turns pixels into what an encoder wants: the brightness of each, then two colours for every four. Windows
@@ -87,37 +58,6 @@ fn film_colours(px: &[u32], pitch: usize, w: usize, h: usize) -> Vec<u8> {
         }));
     }
     all
-}
-
-/// How the pictures lie in the finished film.
-pub unsafe fn pressed_kind(size: (u32, u32), speed: u32) -> Result<IMFMediaType> {
-    let about = film_kind(&MFVideoFormat_H264, size, speed)?;
-    about.SetUINT32(&MF_MT_AVG_BITRATE, bits(size.0, size.1, speed))?;
-    about.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
-    usual_colours(&about)?;
-    Ok(about)
-}
-
-/// Says that colours are written like those of every other film today.
-unsafe fn usual_colours(about: &IMFMediaType) -> Result<()> {
-    about.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
-    about.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32)?;
-    about.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32)?;
-    about.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)
-}
-
-unsafe fn sound_kind(kind: &GUID, bytes: u32) -> Result<IMFMediaType> {
-    let about = MFCreateMediaType()?;
-    about.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-    about.SetGUID(&MF_MT_SUBTYPE, kind)?;
-    about.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-    about.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-    about.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
-    about.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes)?;
-    if *kind == MFAudioFormat_PCM {
-        about.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
-    }
-    Ok(about)
 }
 
 impl Press {
@@ -194,14 +134,7 @@ impl Press {
         let orders = attributes(1)?;
         orders.SetUINT32(&CODECAPI_AVEncMPVGOPSize, speed * 2)?;
         writer.SetInputMediaType(video, given, &orders).or_else(|_| writer.SetInputMediaType(video, given, None))?;
-        let sound = if has_sound {
-            const BYTES: u32 = 24_000;
-            let sound = writer.AddStream(&sound_kind(&MFAudioFormat_AAC, BYTES)?)?;
-            writer.SetInputMediaType(sound, &sound_kind(&MFAudioFormat_PCM, RATE * 4)?, None)?;
-            Some(sound)
-        } else {
-            None
-        };
+        let sound = has_sound.then(|| add_sound(&writer)).transpose()?;
         writer.BeginWriting()?;
         let mut encoder = std::ptr::null_mut();
         let encoder = writer.GetServiceForStream(video, &GUID::zeroed(), &ICodecAPI::IID, &mut encoder).ok().map(|_| ICodecAPI::from_raw(encoder));
@@ -264,13 +197,7 @@ impl Press {
 
     /// Adds the sound from `at` on.
     pub fn sound(&self, frames: &[Frame], at: i64) -> Result<()> {
-        let Some(stream) = self.sound.filter(|_| !frames.is_empty()) else { return Ok(()) };
-        unsafe {
-            let sample = packed(&crate::mix::small(frames))?;
-            sample.SetSampleTime(at)?;
-            sample.SetSampleDuration(frames.len() as i64 * SECOND / RATE as i64)?;
-            self.writer.WriteSample(stream, &sample)
-        }
+        self.sound.map_or(Ok(()), |stream| write_sound(&self.writer, stream, frames, at))
     }
 
     pub fn finish(self) -> Result<()> {
@@ -296,24 +223,6 @@ impl Press {
     }
 }
 
-pub unsafe fn attributes(count: u32) -> Result<IMFAttributes> {
-    let mut made = None;
-    MFCreateAttributes(&mut made, count)?;
-    made.ok_or_else(|| E_FAIL.into())
-}
-
-pub unsafe fn packed(bytes: &[u8]) -> Result<IMFSample> {
-    let buffer = MFCreateMemoryBuffer(bytes.len() as u32)?;
-    let mut to = std::ptr::null_mut();
-    buffer.Lock(&mut to, None, None)?;
-    std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
-    buffer.Unlock()?;
-    buffer.SetCurrentLength(bytes.len() as u32)?;
-    let sample = MFCreateSample()?;
-    sample.AddBuffer(&buffer)?;
-    Ok(sample)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,7 +241,7 @@ mod tests {
         const COLOURS: [u32; 5] = [0xFFF9_F9F9, 0xFFFF_7A1A, 0xFF20_2124, 0xFF0A_84FF, 0xFFFF_FFFF];
         let folder = std::env::temp_dir().join(format!("ksnip colours {}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        crate::clip::with_films(|| unsafe {
+        kit::tape::with_media(|| unsafe {
             let device = crate::eye::device()?.0;
             let area = RECT { left: 10, top: 6, right: 650, bottom: 366 };
             let (w, h) = (800, 480);
@@ -379,13 +288,5 @@ mod tests {
         })
         .unwrap();
         std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn sizes_suit_the_encoder() {
-        assert_eq!(film_size(1281, 721), (1280, 720));
-        assert_eq!(film_size(5120, 1440), (4096, 1152));
-        assert_eq!(film_size(3, 3), (64, 64));
-        assert!(bits(2560, 1440, 60) < 30_000_000 && bits(200, 100, 30) == 1_500_000);
     }
 }

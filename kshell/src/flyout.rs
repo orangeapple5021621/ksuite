@@ -42,6 +42,8 @@ enum Hot {
     Earlier,
     Later,
     Today,
+    /// The line of the next alarm, or of another place, below it.
+    Clock(usize),
     Play,
     Next,
     Previous,
@@ -98,6 +100,8 @@ pub struct Flyout {
     month: i32,
     channels: Vec<Channel>,
     clocks: Vec<clocks::Clock>,
+    /// The next alarm or timer.
+    due: Option<String>,
     pictures: Vec<(String, Sprite)>,
     /// The row that waits for a second click, or that is in use already.
     confirming: Option<usize>,
@@ -108,7 +112,7 @@ pub struct Flyout {
 impl Flyout {
     fn size(&self) -> (f32, f32) {
         match self.kind {
-            Kind::Calendar => (292.0, 322.0 + if self.clocks.is_empty() { 0.0 } else { 14.0 + self.clocks.len() as f32 * 30.0 }),
+            Kind::Calendar => (292.0, 322.0 + if self.lines() == 0 { 0.0 } else { 14.0 + self.lines() as f32 * 30.0 }),
             Kind::Sound => (320.0, 150.0 + self.channels.len() as f32 * 44.0),
             Kind::Power => (200.0, 16.0 + POWER_ORDER.len() as f32 * 40.0),
             Kind::Screens => (232.0, 16.0 + screens::WAYS.len() as f32 * 40.0),
@@ -124,11 +128,21 @@ impl Flyout {
         }
     }
 
+    /// How many there are under the calendar.
+    fn lines(&self) -> usize {
+        self.clocks.len() + self.due.is_some() as usize
+    }
+
     fn prepare(&mut self, kind: Kind) {
         let hub = self.hub.take();
         *self = Self { hub, kind, text: Some(Text::new()), ..Default::default() };
         match kind {
-            Kind::Calendar => self.clocks = clocks::read(),
+            Kind::Calendar => {
+                let kept = kit::clock::Clock::read();
+                let half_day = kit::settings::Settings::load().text("clock") == "12";
+                self.clocks = clocks::read(&kept, half_day);
+                self.due = kept.next().map(|at| status::moment(&kit::clock::local(at), half_day));
+            }
             Kind::Sound => self.channels = status::mixer().unwrap_or_default(),
             Kind::Wallpapers => self.pictures = wallpaper::thumbnails(),
             Kind::Screens => self.confirming = screens::now(),
@@ -190,6 +204,10 @@ impl Flyout {
             }
             Hot::Looks => {
                 apps::open_kify("--looks");
+                return self.close(win);
+            }
+            Hot::Clock(line) => {
+                crate::alarms::open(if line == 0 { "alarms" } else { "world" });
                 return self.close(win);
             }
             Hot::Slider(_) => {}
@@ -279,15 +297,32 @@ impl Flyout {
             text.draw(c, &day.to_string(), Style::ui(13.0, weight), at, Align::Centre, ink.fade(seen));
         }
         let (left, right, mut y) = (card.x + PAD + 6.0, card.right() - PAD - 6.0, card.y + 322.0);
-        if !self.clocks.is_empty() {
+        if self.lines() > 0 {
             c.fill(Rect::new(left, y - 6.0, right - left, 1.0), 0.0, theme::line().fade(seen));
         }
-        for clock in &self.clocks {
+        if let Some(due) = &self.due {
             y += 30.0;
+            self.hot.push((self.line(c, card, y, Hot::Clock(0), seen), Hot::Clock(0)));
+            text.draw(c, "\u{EA8F}", Style::icon(13.0), (left + 7.0, y - 16.0), Align::Centre, theme::accent().fade(seen));
+            text.draw(c, "Rings next", Style::ui(13.0, 450), (left + 22.0, y - 16.0), Align::Left, theme::ink().fade(seen));
+            text.draw(c, due, Style::ui(13.0, 650), (right, y - 16.0), Align::Right, theme::ink().fade(seen));
+        }
+        for (clock, line) in self.clocks.iter().zip(1..) {
+            y += 30.0;
+            self.hot.push((self.line(c, card, y, Hot::Clock(line), seen), Hot::Clock(line)));
             let wide = text.draw(c, &clock.time, Style::ui(13.0, 650), (right, y - 16.0), Align::Right, theme::ink().fade(seen));
             let day = text.draw(c, clock.day, Style::ui(12.0, 450), (right - wide - 10.0, y - 16.0), Align::Right, theme::muted().fade(seen));
             text.draw_fit(c, &clock.name, Style::ui(13.0, 450), (left, y - 16.0), right - left - wide - day - 24.0, theme::ink().fade(seen));
         }
+    }
+
+    /// Where a line under the calendar can be clicked.
+    fn line(&self, c: &mut Canvas, card: Rect, y: f32, hot: Hot, seen: f32) -> Rect {
+        let area = Rect::new(card.x + PAD - 2.0, y - 30.0, card.w - PAD * 2.0 + 4.0, 28.0);
+        if self.over == Some(hot) {
+            c.fill(area, 8.0, theme::hover().fade(seen));
+        }
+        area
     }
 
     fn sound(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {

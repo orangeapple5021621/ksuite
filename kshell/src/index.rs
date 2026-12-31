@@ -2,7 +2,7 @@
 //! loading shell icons leaves tens of megabytes behind in whoever does it.
 
 use crate::apps::{self, App, ICON};
-use crate::tile;
+use crate::{shortcuts, tile};
 use kit::{Sprite, Text};
 use std::collections::HashMap;
 use std::io::Write;
@@ -31,6 +31,12 @@ type Index = (u32, Vec<u8>, Vec<u8>);
 fn gather(suite: &[(App, String)]) -> Result<Index> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let mut found = installed()?;
+    for new in shortcuts::all() {
+        let is_known = found.iter().any(|app| [&new.id, &new.start].iter().any(|own| own.eq_ignore_ascii_case(&app.path)));
+        if !is_known && wanted(&new.name, &new.id) {
+            found.push(App { name: new.name, path: new.start, runs: 0 });
+        }
+    }
     // Notes that were never saved are still in Windows' own version, so it stays within reach.
     if found.iter().any(|app| app.path == apps::NOTEPAD) && apps::own_version(apps::NOTEPAD).is_some() {
         found.push(App { name: "Windows Notepad".into(), path: apps::shell_path(apps::NOTEPAD), runs: 0 });
@@ -130,7 +136,9 @@ fn installed() -> Result<Vec<App>> {
                 Ok(owned?)
             };
             let (Ok(name), Ok(path)) = (read(SIGDN_NORMALDISPLAY), read(SIGDN_PARENTRELATIVEPARSING)) else { continue };
-            if wanted(&name, &path) {
+            // Without Explorer, what was removed stays in this list.
+            let is_gone = shortcuts::target(&item).is_some_and(|program| !program.exists());
+            if wanted(&name, &path) && !is_gone {
                 found.push(App { name, path, runs: 0 });
             }
         }

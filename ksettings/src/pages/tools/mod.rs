@@ -3,7 +3,7 @@
 mod adapters;
 mod backups;
 mod care;
-mod certificates;
+pub mod certificates;
 mod checks;
 mod controllers;
 mod delay;
@@ -41,7 +41,7 @@ mod repairs;
 mod rules;
 mod secrets;
 pub mod services;
-mod shares;
+pub mod shares;
 pub mod sounds;
 mod sources;
 mod speech;

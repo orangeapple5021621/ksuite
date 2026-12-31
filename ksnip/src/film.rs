@@ -2,11 +2,11 @@
 
 use crate::eye::Eye;
 use crate::grab::{moved, Shot};
-use crate::mix::Mixer;
-use crate::press::{Press, SECOND};
+use crate::press::Press;
 use crate::save;
 use crate::wishes::Wishes;
-use kit::sound::{Frame, Listener, RATE};
+use kit::sound::RATE;
+use kit::tape::{listen, Clock, Ear, Heard, Mixer, SECOND};
 use kit::window::Pointer;
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Hit, Rect, Spring, Style, Text, View, Win};
 use std::path::{Path, PathBuf};
@@ -32,30 +32,6 @@ struct Orders {
     pause: AtomicBool,
     /// Milliseconds that are on the film.
     filmed: AtomicU64,
-}
-
-/// A clock that stands still during pauses.
-struct Clock {
-    begin: Instant,
-    away: Duration,
-    since: Option<Instant>,
-}
-
-impl Clock {
-    fn at(&self, moment: Instant) -> Duration {
-        self.since.map_or(moment, |since| since.min(moment)).saturating_duration_since(self.begin).saturating_sub(self.away)
-    }
-
-    fn pause(&mut self, on: bool) {
-        match (on, self.since) {
-            (true, None) => self.since = Some(Instant::now()),
-            (false, Some(since)) => {
-                self.away += since.elapsed();
-                self.since = None;
-            }
-            _ => {}
-        }
-    }
 }
 
 /// Wakes a thread at even steps, more exactly than sleeping would.
@@ -94,29 +70,6 @@ impl Drop for Beat {
     }
 }
 
-type Heard = (usize, Instant, Vec<Frame>);
-
-/// Listens on a thread of its own until the film ends.
-fn listen(source: usize, orders: &Arc<Orders>, send: Sender<Heard>) {
-    let orders = orders.clone();
-    std::thread::spawn(move || {
-        kit::sound::join_audio();
-        let open = || match source {
-            0 => Listener::others(),
-            _ => Listener::microphone(&kit::sound::default_id(true).unwrap_or_default()),
-        };
-        let mut listener = open();
-        while !orders.stop.load(Relaxed) {
-            let heard = listener.as_ref().map(|listener| listener.hear(|frames| _ = send.send((source, Instant::now(), frames.to_vec()))));
-            if !matches!(heard, Ok(Ok(()))) {
-                // Unplugged, or there is none yet.
-                std::thread::sleep(Duration::from_millis(500));
-                listener = open();
-            }
-        }
-    });
-}
-
 /// Films until it is told to stop. `area` is the part of the screen, in its own pixels.
 fn run(path: &Path, screen: HMONITOR, area: RECT, wishes: &Wishes, orders: &Arc<Orders>, first: impl FnOnce(Shot)) -> Result<()> {
     /// Sound is written this much later, so that all of it has arrived.
@@ -127,10 +80,13 @@ fn run(path: &Path, screen: HMONITOR, area: RECT, wishes: &Wishes, orders: &Arc<
     let has_sound = wishes.sound || wishes.microphone;
     let press = Press::new(path, &eye.device, area, wishes.speed, has_sound)?;
     let (send, heard): (Sender<Heard>, Receiver<Heard>) = channel();
-    [wishes.sound, wishes.microphone].into_iter().enumerate().filter(|(_, on)| *on).for_each(|(source, _)| listen(source, orders, send.clone()));
+    for (source, (_, ear)) in [(wishes.sound, Ear::Computer), (wishes.microphone, Ear::Microphone(None))].into_iter().enumerate().filter(|(_, (on, _))| *on) {
+        let orders = orders.clone();
+        listen(source, ear, move || orders.stop.load(Relaxed), send.clone());
+    }
     let mut look = eye.wait()?;
     first(eye.fetch(&look, area)?);
-    let mut clock = Clock { begin: Instant::now(), away: Duration::ZERO, since: None };
+    let mut clock = Clock::new();
     let (mut mixer, mut written) = (Mixer::default(), 0u64);
     let mut beat = Beat::new(Duration::from_secs(1) / wishes.speed)?;
     let long = SECOND / wishes.speed as i64;
@@ -140,7 +96,7 @@ fn run(path: &Path, screen: HMONITOR, area: RECT, wishes: &Wishes, orders: &Arc<
     loop {
         beat.wait();
         let is_over = orders.stop.load(Relaxed);
-        let is_away = clock.since.is_some();
+        let is_away = clock.is_paused();
         clock.pause(orders.pause.load(Relaxed) && !is_over);
         let now = clock.at(Instant::now());
         orders.filmed.store(now.as_millis() as u64, Relaxed);
@@ -290,7 +246,7 @@ impl Film {
         let is_away = self.orders.pause.load(Relaxed);
         let dot = if is_away || self.ends { theme::faint() } else { theme::danger() };
         c.fill(Rect::around(pill.x + 21.0, y, 10.0, 10.0), 5.0, dot.fade(seen));
-        let words = if self.ends { "Saving".into() } else { clock(filmed) };
+        let words = if self.ends { "Saving".into() } else { kit::length(filmed) };
         self.text.draw(c, &words, Style::ui(14.0, 600), (pill.x + 35.0, y - 0.5), Align::Left, theme::ink().fade(seen));
         if self.ends {
             return;
@@ -309,10 +265,6 @@ impl Film {
             }
         }
     }
-}
-
-pub fn clock(seconds: u64) -> String {
-    if seconds < 3600 { format!("{}:{:02}", seconds / 60, seconds % 60) } else { format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60) }
 }
 
 impl View for Film {
@@ -424,18 +376,6 @@ pub fn film_for(seconds: f32, area: RECT, out: &Path, wishes: &Wishes) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn pauses_are_not_on_the_film() {
-        let begin = Instant::now() - Duration::from_secs(10);
-        let mut clock = Clock { begin, away: Duration::from_secs(2), since: Some(begin + Duration::from_secs(6)) };
-        assert_eq!(clock.at(begin + Duration::from_secs(8)), Duration::from_secs(4));
-        assert_eq!(clock.at(begin + Duration::from_secs(5)), Duration::from_secs(3));
-        clock.pause(false);
-        let now = clock.at(Instant::now()).as_secs_f32();
-        assert!((now - 4.0).abs() < 0.1, "{now}");
-        assert_eq!([0, 61, 3725].map(super::clock), ["0:00", "1:01", "1:02:05"]);
-    }
 
     #[test]
     fn beats_are_even() {

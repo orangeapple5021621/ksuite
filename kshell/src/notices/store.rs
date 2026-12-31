@@ -1,6 +1,6 @@
 //! Where Windows keeps the notifications of all apps. They are read from there the moment they arrive.
 
-use super::sqlite::{Database, Row};
+use kit::sqlite::{Database, Row};
 use super::toast::{self, Toast};
 use kit::app::{self, App};
 use std::collections::HashMap;

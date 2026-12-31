@@ -155,17 +155,6 @@ pub fn show(path: &Path) {
     }
 }
 
-/// Moves a file into the bin.
-pub fn throw_away(path: &Path) -> bool {
-    let bin = || unsafe {
-        let work: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-        work.SetOperationFlags(FOF_ALLOWUNDO | FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI)?;
-        work.DeleteItem(&SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None)?, None)?;
-        work.PerformOperations()
-    };
-    bin().is_ok() && !path.exists()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

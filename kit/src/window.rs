@@ -115,6 +115,8 @@ struct Slot {
     view: RefCell<Box<dyn View>>,
     canvas: RefCell<Option<Canvas>>,
     waiting: RefCell<VecDeque<Event>>,
+    /// What other copies of this program have given.
+    handed: RefCell<VecDeque<String>>,
     dirty: Cell<bool>,
     last_frame: Cell<Option<Instant>>,
     tracking: Cell<bool>,
@@ -244,27 +246,45 @@ impl Win {
 
     /// A normal resizable window whose title bar the view draws itself.
     pub fn framed(title: &str, w: i32, h: i32, view: Box<dyn View>) -> Result<Self> {
-        let (area, scale) = (monitor_at_cursor(), scale::of_monitor(monitor_at(pointer())));
+        let (area, scale) = (monitor_at_cursor(), scale::at_pointer());
         let real = |long: i32| (long as f32 * scale) as i32;
         let (w, h) = (real(w).min(area.w as i32 - 40), real(h).min(area.h as i32 - 40));
         let x = area.x as i32 + (area.w as i32 - w) / 2;
         let y = area.y as i32 + (area.h as i32 - h) / 2;
         let win = Self::create(title, WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, (x, y, w, h), Make::Framed, view)?;
-        unsafe {
-            let round = DWMWCP_ROUND;
-            let _ = DwmSetWindowAttribute(
-                win.hwnd,
-                DWMWA_WINDOW_CORNER_PREFERENCE,
-                &round as *const _ as *const _,
-                size_of_val(&round) as u32,
-            );
-            win.colour_frame();
-            let edge = MARGINS { cyTopHeight: 1, ..Default::default() };
-            let _ = DwmExtendFrameIntoClientArea(win.hwnd, &edge);
-            let flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
-            let _ = SetWindowPos(win.hwnd, None, 0, 0, 0, 0, flags);
-        }
+        win.dress();
         Ok(win)
+    }
+
+    /// A window of a fixed size for a question, in the middle of `owner`, which waits until it is gone.
+    pub fn small(title: &str, w: i32, h: i32, owner: Option<Win>, view: Box<dyn View>) -> Result<Self> {
+        let (area, scale) = match owner.filter(|owner| owner.visible() && !owner.minimised()) {
+            Some(owner) => {
+                let mut area = RECT::default();
+                let _ = unsafe { GetWindowRect(owner.hwnd, &mut area) };
+                (Rect::new(area.left as f32, area.top as f32, (area.right - area.left) as f32, (area.bottom - area.top) as f32), owner.scale())
+            }
+            None => (monitor_at_cursor(), scale::at_pointer()),
+        };
+        let (w, h) = ((w as f32 * scale).round(), (h as f32 * scale).round());
+        let place = ((area.centre().0 - w / 2.0) as i32, (area.centre().1 - h / 2.0) as i32, w as i32, h as i32);
+        let win = Self::create(title, WINDOW_EX_STYLE(0), WS_POPUP | WS_CAPTION | WS_SYSMENU, place, Make::Framed, view)?;
+        if let Some(owner) = owner {
+            unsafe { SetWindowLongPtrW(win.hwnd, GWLP_HWNDPARENT, owner.hwnd.0 as isize) };
+        }
+        win.dress();
+        Ok(win)
+    }
+
+    fn dress(self) {
+        let round = DWMWCP_ROUND;
+        unsafe {
+            let _ = DwmSetWindowAttribute(self.hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, size_of_val(&round) as u32);
+            self.colour_frame();
+            let edge = MARGINS { cyTopHeight: 1, ..Default::default() };
+            let _ = DwmExtendFrameIntoClientArea(self.hwnd, &edge);
+            let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+        }
     }
 
     fn create(
@@ -291,6 +311,7 @@ impl Win {
                     view: RefCell::new(view),
                     canvas: RefCell::new(None),
                     waiting: RefCell::new(VecDeque::new()),
+                    handed: RefCell::new(VecDeque::new()),
                     dirty: Cell::new(true),
                     last_frame: Cell::new(None),
                     tracking: Cell::new(false),
@@ -467,6 +488,11 @@ impl Win {
         let _ = unsafe { KillTimer(Some(self.hwnd), id) };
     }
 
+    /// Lets other copies of this program find it, as `hand_over` does.
+    pub fn sign(self, mark: PCWSTR) {
+        let _ = unsafe { SetPropW(self.hwnd, mark, Some(HANDLE(1 as *mut _))) };
+    }
+
     pub fn title(self, title: &str) {
         let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(title)) };
     }
@@ -531,8 +557,19 @@ impl Win {
         }
     }
 
+    /// The next text that another copy of this program has given.
+    pub fn handed(self) -> Option<String> {
+        slot(self.hwnd)?.handed.borrow_mut().pop_front()
+    }
+
+    /// Takes the window away without a word to its view.
     pub fn close(self) {
         let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+
+    /// Sends the view an `Event::Close`, as Alt+F4 does. What answers that has to end by itself, with `quit` or `close`.
+    pub fn ask_to_close(self) {
+        let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 }
 
@@ -558,19 +595,49 @@ pub fn switch_to(window: HWND) {
 
 const HANDED: usize = 0x4B53;
 
-/// Gives text to a window of another copy of this program, which gets it as `User(WM_COPYDATA, …)`.
-pub fn hand(window: HWND, text: &str) {
+/// Gives text to a window of another copy of this program, which gets `User(WM_COPYDATA, …)` and then finds it in `handed`. Returns false if
+/// that one is about to end or does not answer.
+pub fn hand(window: HWND, text: &str) -> bool {
     let units: Vec<u16> = text.encode_utf16().collect();
     let data = COPYDATASTRUCT { dwData: HANDED, cbData: units.len() as u32 * 2, lpData: units.as_ptr() as *mut _ };
     const PATIENCE: u32 = 5000;
-    unsafe { SendMessageTimeoutW(window, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, PATIENCE, None) };
+    let mut taken = 0;
+    unsafe { SendMessageTimeoutW(window, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, PATIENCE, Some(&mut taken)) };
+    taken != 0
 }
 
-/// The text that came with such a message. Only while it is being answered.
-pub fn handed(l: isize) -> Option<String> {
-    let data = unsafe { (l as *const COPYDATASTRUCT).as_ref() }.filter(|data| data.dwData == HANDED && !data.lpData.is_null())?;
+fn text_in(l: LPARAM) -> Option<String> {
+    let data = unsafe { (l.0 as *const COPYDATASTRUCT).as_ref() }.filter(|data| data.dwData == HANDED && !data.lpData.is_null())?;
     let units = unsafe { std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2) };
     Some(String::from_utf16_lossy(units))
+}
+
+/// Gives text to the window of this program that is open already, or is about to be. Returns false if there is none.
+/// The window has to be marked with `sign`.
+pub fn hand_over(mark: PCWSTR, text: &str) -> bool {
+    const PATIENCE: u32 = 5000;
+    const PAUSE: u32 = 25;
+    let find = || {
+        let mut last = None;
+        while let Ok(window) = unsafe { FindWindowExW(None, last, CLASS, None) } {
+            if !unsafe { GetPropW(window, mark) }.is_invalid() {
+                return Some(window);
+            }
+            last = Some(window);
+        }
+        None
+    };
+    // Whoever holds it opens the window. Windows takes it back when that program ends.
+    let first = unsafe { CreateMutexW(None, false, mark) }.unwrap_or_default();
+    for _ in 0..PATIENCE / PAUSE {
+        if find().is_some_and(|window| hand(window, text)) {
+            return true;
+        }
+        if unsafe { WaitForSingleObject(first, PAUSE) } != WAIT_TIMEOUT {
+            break;
+        }
+    }
+    false
 }
 
 pub fn pointer() -> POINT {
@@ -865,6 +932,7 @@ thread_local! {
     static LATER: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
     static MODAL: Cell<bool> = const { Cell::new(false) };
     static KEYS: Cell<Option<HWND>> = const { Cell::new(None) };
+    static ENDS: Cell<bool> = const { Cell::new(false) };
     static PACE: RefCell<Pace> = RefCell::default();
 }
 
@@ -964,6 +1032,7 @@ fn is_on_main_screen(window: HWND) -> bool {
 }
 
 pub fn quit() {
+    ENDS.set(true);
     unsafe { PostQuitMessage(0) };
 }
 
@@ -1125,14 +1194,19 @@ unsafe extern "system" fn on_message(hwnd: HWND, message: u32, w: WPARAM, l: LPA
             SLOTS.with_borrow_mut(|slots| slots.retain(|s| s.win.hwnd != hwnd));
             return LRESULT(0);
         }
-        WM_MOVE | WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_HOTKEY | WM_COPYDATA | WM_APP.. => Event::User(message, w.0, l.0),
+        WM_COPYDATA => {
+            let Some(text) = text_in(l).filter(|_| !ENDS.get()) else { return LRESULT(0) };
+            slot.handed.borrow_mut().push_back(text);
+            Event::User(message, 0, 0)
+        }
+        WM_MOVE | WM_SETTINGCHANGE | WM_DISPLAYCHANGE | WM_HOTKEY | WM_APP.. => Event::User(message, w.0, l.0),
         _ => return DefWindowProcW(hwnd, message, w, l),
     };
     slot.send(event);
     if MODAL.get() && slot.dirty.get() && slot.win.visible() {
         slot.render();
     }
-    LRESULT(0)
+    LRESULT((message == WM_COPYDATA) as isize)
 }
 
 fn frame_size(window: HWND) -> (i32, i32) {

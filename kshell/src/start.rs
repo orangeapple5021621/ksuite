@@ -121,6 +121,13 @@ impl Start {
         self.open.to = 1.0;
     }
 
+    /// Something was installed or removed while the menu is open.
+    fn renew(&mut self) {
+        (self.library, self.pressed) = (Library::load(), None);
+        self.icons.clear();
+        self.search();
+    }
+
     pub fn size(&self) -> (f32, f32) {
         (WIDTH, MARGIN * 2.0 + CIRCLE + GAP + self.rows as f32 * CELL.1)
     }
@@ -442,6 +449,10 @@ impl View for Start {
         match event {
             Event::User(crate::keys::TAPPED, ..) => self.toggle(win),
             Event::User(crate::keys::OVERVIEW, turn, _) => crate::overview::key(turn.checked_sub(1).and_then(|turn| crate::keys::Turn::ALL.get(turn).copied())),
+            Event::User(crate::newcomers::CHANGED, ..) if win.visible() && !self.closing && self.drag.is_none() => {
+                self.renew();
+                win.redraw();
+            }
             Event::User(crate::REVEAL, ..) => {
                 win.show(SW_SHOWNA);
                 win.focus();

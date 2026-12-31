@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod adopt;
+mod alarms;
 mod apps;
 mod arrivals;
 mod autostart;
@@ -20,11 +21,13 @@ mod insert;
 mod keys;
 mod level;
 mod lock;
+mod newcomers;
 mod notices;
 mod overview;
 mod quick;
 mod running;
 mod screens;
+mod shortcuts;
 mod snap;
 mod snips;
 mod start;
@@ -159,6 +162,8 @@ fn run(again: bool) {
         dress_lock_screen();
         renew(&settings, "start");
     }
+    newcomers::watch(menu);
+    bring_back_notes();
     kit::window::announce();
     if !is_alone {
         explorer::look_after();
@@ -168,6 +173,13 @@ fn run(again: bool) {
     kit::window::run();
     if let Ok(bars) = bars {
         bar::close_all(&bars);
+    }
+}
+
+/// Puts the sticky notes back that were on the desktop. They are there already if only the bar has started again.
+fn bring_back_notes() {
+    if kit::settings::folder().join(r"sticky\open").exists() {
+        let _ = kit::sibling(apps::STICKY).map(|program| std::process::Command::new(program).arg("back").spawn());
     }
 }
 

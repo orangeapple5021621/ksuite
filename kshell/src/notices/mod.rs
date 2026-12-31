@@ -2,7 +2,6 @@
 
 mod answer;
 mod desk;
-mod sqlite;
 mod store;
 mod toast;
 

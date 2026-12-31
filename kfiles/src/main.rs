@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod archive;
 mod ask;
 mod bin;
 mod board;
@@ -11,7 +12,10 @@ mod history;
 mod host;
 mod icons;
 mod native;
+mod openers;
 mod places;
+mod plan;
+mod progress;
 mod reception;
 mod screens;
 mod seats;
@@ -54,6 +58,7 @@ fn main() {
             start();
             board::learn();
         }
+        ["--progress-shot", out] => progress::shot(out),
         ["--desk-shot", out] => {
             start();
             desk::shot(out);
@@ -63,7 +68,9 @@ fn main() {
         [path] => {
             let place = folder_named(path);
             start();
-            show_place(if place.is_file() { Place::File(place) } else { Place::Folder(place) });
+            // Whoever asks for one of the others wants to look inside.
+            let is_file = place.is_file() && !archive::knows(&place);
+            show_place(if is_file { Place::File(place) } else { Place::Folder(place) });
         }
         _ => run(view::first_folder(), None),
     }
@@ -116,7 +123,7 @@ fn host() {
 fn show_place(place: Place) {
     match place {
         Place::Folder(folder) => show(folder, None),
-        Place::File(file) if unpack::knows(&file) => unpack::beside(file).into_iter().for_each(|folder| show(folder, None)),
+        Place::File(file) if archive::opens(&file) => show(file, None),
         Place::File(file) => {
             shell::open(Win { hwnd: Default::default() }, &file);
             shell::finish_opening();

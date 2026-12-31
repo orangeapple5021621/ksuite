@@ -1,7 +1,7 @@
 //! The window: places on the left, files on the right, everything else on demand.
 
 use crate::ask::{Ask, Mode};
-use crate::bin;
+use crate::{archive, bin, unpack};
 use crate::folder::{self, By, Entry, Search, Watch};
 use crate::icons::Icons;
 use crate::native::{Listing, Wishes};
@@ -10,7 +10,7 @@ use crate::shell::{self, Picked, SharedDrops};
 use crate::work;
 use kit::window::{key_down, later, modal};
 use kit::canvas::Cut;
-use kit::popup::Item;
+use kit::popup::{self, Item};
 use kit::{theme, Align, Button, Canvas, Color, Event, Hit, Input, Magnet, Rect, Scroll, Shuffle, Spot, Spring, Stretch, Style, Text, View, Win};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -35,6 +35,9 @@ const WISHED: u32 = WM_APP + 7;
 const BIN: u32 = WM_APP + 8;
 const SCROLL: u32 = WM_APP + 9;
 const ABOVE: u32 = WM_APP + 10;
+/// Comes with a boxed folder that was just unpacked, or with a list of files that were unpacked to be copied.
+const UNPACKED: u32 = WM_APP + 11;
+const TAKEN: u32 = WM_APP + 12;
 /// Goes off once the first folder has faded in.
 const ARRIVED: usize = 1;
 /// Goes off when the Recycle Bin has settled after a change.
@@ -125,6 +128,7 @@ enum Hot {
     Item(usize),
     /// The footer of the Recycle Bin.
     PutBack,
+    Unpack,
     Empty,
     /// The footer while files are chosen for another program.
     Name,
@@ -193,6 +197,8 @@ pub struct Files {
     drops: SharedDrops,
     places: Vec<Place>,
     here: PathBuf,
+    /// Set while that is in an archive.
+    inside: Option<unpack::Place>,
     past: Vec<PathBuf>,
     future: Vec<PathBuf>,
     /// Everything in the folder, search results from below it, and what is shown of both.
@@ -264,6 +270,7 @@ impl Files {
             drops,
             places: places::all(),
             here,
+            inside: None,
             past: Vec::new(),
             future: Vec::new(),
             all: Vec::new(),
@@ -359,6 +366,7 @@ impl Files {
             self.arrival = Arrival::OutOf;
         }
         self.expected = self.expected.take().or(left);
+        self.inside = unpack::Place::of(&to);
         self.here = to;
         self.find.clear();
         self.search.stop();
@@ -374,7 +382,11 @@ impl Files {
         self.leaving.clear();
         self.shuffle.forget();
         self.drops.borrow_mut().here = self.here.clone();
-        self.watches = if self.in_bin() { bin::watch(win, BIN) } else { [Watch::new(&self.here, win, CHANGED), Watch::above(&self.here, win, ABOVE)].into_iter().flatten().collect() };
+        self.watches = match &self.inside {
+            Some(place) => place.archive.parent().and_then(|folder| Watch::new(folder, win, CHANGED)).into_iter().collect(),
+            None if self.in_bin() => bin::watch(win, BIN),
+            None => [Watch::new(&self.here, win, CHANGED), Watch::above(&self.here, win, ABOVE)].into_iter().flatten().collect(),
+        };
         if self.ask.is_none() {
             win.title(&name_of(&self.here));
         }
@@ -387,9 +399,13 @@ impl Files {
     /// Reads on a thread, so a slow or missing drive never freezes the window.
     fn load(&mut self, win: Win) {
         let (send, answer) = channel();
-        let (here, window) = (self.here.clone(), win.hwnd.0 as isize);
+        let (here, inside, window) = (self.here.clone(), self.inside.clone(), win.hwnd.0 as isize);
         std::thread::spawn(move || {
-            let _ = send.send(if bin::is(&here) { bin::read() } else { folder::read(&here) });
+            let _ = send.send(match inside {
+                Some(place) => archive::read(&place.archive, &place.inside),
+                None if bin::is(&here) => bin::read(),
+                None => folder::read(&here),
+            });
             Win { hwnd: HWND(window as *mut _) }.post(LOADED, 0, 0);
         });
         match answer.recv_timeout(Duration::from_millis(150)) {
@@ -475,7 +491,9 @@ impl Files {
         self.scroll.go(0.0);
         self.chosen.clear();
         let text = self.find.text().trim().to_string();
-        if text.chars().count() >= 2 && !self.in_bin() {
+        if let Some(place) = self.inside.as_ref().filter(|_| !text.is_empty()) {
+            self.found = archive::find(&place.archive, &place.inside, &text);
+        } else if text.chars().count() >= 2 && !self.in_bin() {
             self.search.start(self.here.clone(), &text, self.taste.hidden, win, FOUND);
         } else {
             self.search.stop();
@@ -585,6 +603,14 @@ impl Files {
             self.suggest(i);
             return self.confirm(win);
         }
+        if let Some(place) = self.inside.clone() {
+            let name = self.names_of(&[path]).remove(0);
+            return unpack::open(win, place, name);
+        }
+        if archive::opens(&path) {
+            self.arrival = self.out_of(i);
+            return self.move_to(win, path);
+        }
         self.leaving.push(Leaving { entry: entry.clone(), from: self.home(i), age: 0.0, grows: true });
         shell::open(win, &path);
     }
@@ -602,9 +628,36 @@ impl Files {
         }
     }
 
+    /// How these are called in the archive that is open, seen from the open folder.
+    fn names_of(&self, paths: &[PathBuf]) -> Vec<String> {
+        paths.iter().filter_map(|path| Some(path.strip_prefix(&self.here).ok()?.to_string_lossy().into_owned())).collect()
+    }
+
+    /// Says that nothing can be changed here, if that is so.
+    fn is_fixed(&mut self) -> bool {
+        if self.inside.is_some() {
+            self.problem = Some("Unpack it first to change something in it".into());
+        }
+        self.inside.is_some()
+    }
+
+    /// Unpacks what is chosen, or everything, into a new folder and goes there.
+    fn unpack(&mut self, win: Win) {
+        let Some(place) = self.inside.clone() else { return };
+        let (names, window) = (self.names_of(&self.picks()), win.hwnd.0 as isize);
+        work::aside(move || {
+            if let Some(folder) = unpack::beside(&place.archive, if names.is_empty() { "" } else { &place.inside }, &names) {
+                Win { hwnd: HWND(window as *mut _) }.post(UNPACKED, 0, Box::into_raw(Box::new(folder)) as isize);
+            }
+        });
+    }
+
     fn command(&mut self, win: Win, verb: &'static str) {
         let paths = self.picks();
-        if !paths.is_empty() {
+        if let (Some(place), "copy", false) = (&self.inside, verb, paths.is_empty()) {
+            return unpack::take(win, place.clone(), self.names_of(&paths), TAKEN);
+        }
+        if !paths.is_empty() && !self.is_fixed() {
             if self.in_bin() {
                 return later(move || _ = modal(|| bin::command(win, &paths, verb)));
             }
@@ -614,14 +667,17 @@ impl Files {
         }
     }
 
-    fn paste(&self, win: Win) {
-        if !self.in_bin() {
+    fn paste(&mut self, win: Win) {
+        if !self.in_bin() && !self.is_fixed() {
             let here = self.here.clone();
             later(move || modal(|| shell::paste(win, &here)));
         }
     }
 
     fn start_rename(&mut self) {
+        if self.is_fixed() {
+            return;
+        }
         let entry = self.entries.get(self.cursor).filter(|e| self.chosen.contains(&e.path) && !self.in_bin());
         self.field = entry.map(|e| Field::Name(e.path.clone(), Input::new(&e.name, e.stem_length())));
     }
@@ -634,7 +690,7 @@ impl Files {
         }
         self.expected = Some((path.with_file_name(&name), false));
         self.renamed = Some((path.clone(), path.with_file_name(&name)));
-        later(move || _ = modal(|| work::rename(win, &path, &name)));
+        later(move || modal(|| work::rename(win, &path, &name)));
     }
 
     /// Puts the name of an existing file into the name field, as a start or to replace it.
@@ -741,8 +797,32 @@ impl Files {
         });
     }
 
+    fn archive_menu(&mut self, win: Win, x: f32, y: f32) {
+        match self.at(x, y) {
+            Some(Hot::Item(i)) if !self.chosen.contains(&self.entries[i].path) => self.choose_only(i),
+            Some(Hot::Item(_)) => {}
+            _ => self.chosen.clear(),
+        }
+        let point = win.screen(x, y);
+        let items = if self.chosen.is_empty() {
+            vec![Item::new(32, "Unpack everything").glyph("\u{E8B7}")]
+        } else {
+            vec![
+                Item::new(30, "Open").glyph("\u{E8A7}").keys("Enter"),
+                Item::line(),
+                Item::new(31, "Copy").glyph("\u{E8C8}").keys("Ctrl+C"),
+                Item::new(32, "Unpack").glyph("\u{E8B7}"),
+            ]
+        };
+        later(move || {
+            if let Some(picked) = popup::show(win, point, items) {
+                win.post(PICKED, picked as usize, 0);
+            }
+        });
+    }
+
     fn new_folder(&mut self, win: Win) {
-        if self.in_bin() {
+        if self.in_bin() || self.is_fixed() {
             return;
         }
         match shell::new_folder(&self.here) {
@@ -775,7 +855,10 @@ impl Files {
         match (code, background) {
             (20, _) => self.command(win, "undelete"),
             (21, _) => self.command(win, "delete"),
-            (22, _) => later(move || modal(|| bin::empty(win))),
+            (22, _) => later(|| modal(bin::empty)),
+            (30, _) => self.open_chosen(win),
+            (31, _) => self.command(win, "copy"),
+            (32, _) => self.unpack(win),
             (100.., _) => {
                 if let Some(ask) = &mut self.ask {
                     ask.choose_type(code - 100);
@@ -809,6 +892,7 @@ impl Files {
     fn menu_at(&mut self, win: Win, x: f32, y: f32) {
         match self.at(x, y) {
             Some(Hot::Item(_)) | None if self.in_bin() => self.bin_menu(win, x, y),
+            Some(Hot::Item(_)) | None if self.inside.is_some() => self.archive_menu(win, x, y),
             Some(Hot::Item(i)) => {
                 if !self.chosen.contains(&self.entries[i].path) {
                     self.choose_only(i);
@@ -883,7 +967,8 @@ impl Files {
                 self.arrange();
             }
             Hot::PutBack => self.command(win, "undelete"),
-            Hot::Empty => later(move || modal(|| bin::empty(win))),
+            Hot::Unpack => self.unpack(win),
+            Hot::Empty => later(|| modal(bin::empty)),
             Hot::Type => self.type_menu(win),
             Hot::Cancel => self.leave(win),
             Hot::Done => self.confirm(win),
@@ -917,7 +1002,7 @@ impl Files {
         let text = expand(text.trim().trim_matches('"'));
         let path = PathBuf::from(if text.ends_with(':') { format!("{text}\\") } else { text });
         self.field = None;
-        if path.is_dir() || bin::is(&path) && self.ask.is_none() {
+        if path.is_dir() || self.ask.is_none() && (bin::is(&path) || archive::split(&path).is_some_and(|(archive, inside)| !inside.is_empty() || archive::opens(&archive))) {
             self.go(win, tidy(&path));
         } else if self.ask.is_some() {
             self.go_near(win, &path);
@@ -1182,7 +1267,10 @@ impl Files {
             if (x - press.at.0).hypot(y - press.at.1) > 6.0 {
                 self.press = None;
                 let paths = self.picks();
-                if !self.in_bin() {
+                if let Some(place) = self.inside.clone() {
+                    let picks = self.entries.iter().filter(|e| self.chosen.contains(&e.path)).filter_map(|e| Some((self.names_of(std::slice::from_ref(&e.path)).pop()?, e.folder))).collect();
+                    later(move || unpack::drag(win, place, picks));
+                } else if !self.in_bin() {
                     later(move || shell::drag(win, &paths));
                 }
             }
@@ -1307,6 +1395,14 @@ impl View for Files {
                 self.shuffle.forget();
             }
             Event::User(PICTURES, ..) => self.icons.collect(),
+            Event::User(UNPACKED, _, folder) => {
+                let folder = unsafe { Box::from_raw(folder as *mut PathBuf) };
+                self.go(win, *folder);
+            }
+            Event::User(TAKEN, _, paths) => {
+                let paths = unsafe { Box::from_raw(paths as *mut Vec<PathBuf>) };
+                later(move || modal(|| shell::command(win, &paths, "copy", false)));
+            }
             Event::User(SCROLL, _, by) => {
                 let (now, most) = (self.scroll.x(), self.furthest());
                 self.scroll.wheel((by as f32).clamp(-now.max(0.0), (most - now).max(0.0)), most);
@@ -1415,7 +1511,7 @@ impl Files {
 
     /// Tells the drop handler which folders are where.
     fn mark_drops(&mut self) {
-        let mut areas: Vec<_> = (self.visible()).filter(|i| self.entries[*i].folder && !self.in_bin()).map(|i| (self.body_of(i), self.entries[i].path.clone())).collect();
+        let mut areas: Vec<_> = (self.visible()).filter(|i| self.entries[*i].folder && !self.in_bin() && self.inside.is_none()).map(|i| (self.body_of(i), self.entries[i].path.clone())).collect();
         areas.retain(|(r, _)| self.grid.area.has(r.centre().0, r.centre().1));
         let places = self.hot.iter().filter_map(|(r, hot)| match hot {
             Hot::Place(i) => Some((*r, self.places[*i].path.clone())),
@@ -1572,6 +1668,7 @@ impl Files {
             (_, true) if self.loading.is_some() => "Opening\u{2026}",
             (_, true) if !self.find.is_empty() => "Nothing found",
             (_, true) if self.in_bin() => "The Recycle Bin is empty",
+            (_, true) if self.inside.is_some() => "This archive is empty",
             (_, true) if self.ask.as_ref().is_some_and(|ask| ask.mode == Mode::Folder) => "No folders in here",
             (_, true) if !self.all.is_empty() => "Nothing that fits in here",
             (_, true) => "This folder is empty",
@@ -1594,8 +1691,15 @@ impl Files {
         };
         let y = h - FOOTER / 2.0 - 1.0;
         self.text.draw(c, &note, SMALL, ((SIDE + w) / 2.0, y), Align::Centre, theme::muted());
-        if self.in_bin() && !self.entries.is_empty() {
-            let (label, hot) = if self.chosen.is_empty() { ("Empty", Hot::Empty) } else { ("Put back", Hot::PutBack) };
+        let offer = match (self.in_bin(), self.inside.is_some(), self.chosen.is_empty()) {
+            _ if self.entries.is_empty() => None,
+            (true, _, true) => Some(("Empty", Hot::Empty)),
+            (true, _, false) => Some(("Put back", Hot::PutBack)),
+            (_, true, true) => Some(("Unpack everything", Hot::Unpack)),
+            (_, true, false) => Some(("Unpack", Hot::Unpack)),
+            _ => None,
+        };
+        if let Some((label, hot)) = offer {
             let wide = self.text.width(label, BUTTON) + 24.0;
             let area = Rect::new(w - EDGE - wide, y - 13.0, wide, 26.0);
             if self.over == Some(hot) {
@@ -1884,7 +1988,7 @@ impl Files {
                     }
                 }
                 let muted = theme::muted().fade(opacity);
-                self.text.draw(c, &folder::date(entry.modified), SMALL, (date_x, y - 0.5), Align::Left, muted);
+                self.text.draw(c, &kit::date(entry.modified), SMALL, (date_x, y - 0.5), Align::Left, muted);
                 let size = if entry.folder { "\u{2013}".into() } else { kit::amount(entry.size) };
                 self.text.draw(c, &size, SMALL, (size_x, y - 0.5), Align::Right, muted);
             }

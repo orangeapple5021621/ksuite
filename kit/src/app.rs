@@ -4,13 +4,17 @@
 use crate::registry::{text, MACHINE, USER};
 use std::path::{Path, PathBuf};
 use windows::core::*;
-use windows::Win32::Foundation::PROPERTYKEY;
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, PROPERTYKEY};
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
-use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName, SHLoadIndirectString, SIGDN_NORMALDISPLAY};
+use windows::Win32::UI::Shell::*;
 
+/// The folder in which Windows keeps all apps by their ids.
+const APPS: &str = r"shell:AppsFolder\";
 const ABOUT: GUID = GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3);
 const HOME: PROPERTYKEY = PROPERTYKEY { fmtid: ABOUT, pid: 15 };
+/// Who draws the app's frame: 1 stands for Explorer.
+const FRAME: PROPERTYKEY = PROPERTYKEY { fmtid: ABOUT, pid: 14 };
 const ACTIVATOR: PROPERTYKEY = PROPERTYKEY { fmtid: ABOUT, pid: 26 };
 const TARGET: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25), pid: 2 };
 
@@ -29,7 +33,7 @@ pub fn known(id: &str) -> Option<App> {
         name: registered(id, "DisplayName").and_then(|name| plain(&name)).or_else(|| item.as_ref().and_then(name_of))?,
         icon: match icon {
             Some(path) => path.to_string_lossy().into_owned(),
-            None if item.is_some() => format!(r"shell:AppsFolder\{id}"),
+            None if item.is_some() => format!("{APPS}{id}"),
             None => String::new(),
         },
     })
@@ -75,6 +79,67 @@ pub fn can_start(id: &str) -> bool {
     item(id).is_some()
 }
 
+/// The app that a path in Windows' folder of apps stands for, if that is one from a package.
+pub fn packaged(path: &str) -> Option<&str> {
+    path.strip_prefix(APPS).filter(|id| id.contains('!') && !id.contains('\\'))
+}
+
+/// The packaged app that opens files with this ending, such as `.txt`.
+pub fn opener(kind: &str) -> Option<String> {
+    let (mut units, mut length) = ([0u16; 520], 520);
+    let found = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_APPID, &HSTRING::from(kind), None, Some(PWSTR(units.as_mut_ptr())), &mut length) };
+    let id = String::from_utf16_lossy(units[..].split(|unit| *unit == 0).next()?);
+    (found.is_ok() && id.contains('!')).then_some(id)
+}
+
+/// Starts a packaged app without Explorer, through which Windows goes otherwise.
+pub fn start(id: &str, words: &str) -> Result<u32> {
+    unsafe {
+        let starter: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_INPROC_SERVER)?;
+        starter.ActivateApplication(&HSTRING::from(id), &HSTRING::from(words), AO_NONE)
+    }
+}
+
+/// What Microsoft's own commands start a program inside a package with.
+#[interface("f158268a-d5a5-45ce-99cf-00d6c3f3fc0a")]
+unsafe trait IStarter: IUnknown {
+    fn activate(&self, app: PCWSTR, program: PCWSTR, words: PCWSTR, process: *mut HANDLE) -> HRESULT;
+}
+const STARTER: GUID = GUID::from_u128(0x168EB462_775F_42AE_9111_D714B2306C2E);
+
+/// Starts one of the programs in the package of an app, which need not be the one that shows its window.
+pub fn start_program(id: &str, program: &str, words: &str) -> Result<()> {
+    let (mut process, texts) = (HANDLE::default(), [id, program, words].map(HSTRING::from));
+    let [id, program, words] = texts.each_ref().map(|text| PCWSTR(text.as_ptr()));
+    unsafe {
+        let starter: IStarter = CoCreateInstance(&STARTER, None, CLSCTX_INPROC_SERVER)?;
+        starter.activate(id, program, words, &mut process).ok()?;
+        CloseHandle(process)
+    }
+}
+
+/// Hands a file to a packaged app the way every program gets it. Windows' own way for files needs Explorer.
+pub fn open_with(id: &str, file: &Path) {
+    open(id, &format!("\"{}\"", file.display()));
+}
+
+/// Starts a packaged app, or says why it does not come.
+pub fn open(id: &str, words: &str) {
+    // Windows would take half a minute to find out.
+    if needs_explorer(id) || start(id, words).is_err() {
+        regret(id);
+    }
+}
+
+/// Whether the app is of the Store's older kind, whose frames only Explorer draws. Windows lets nobody else do it.
+pub fn needs_explorer(id: &str) -> bool {
+    item(id).and_then(|item| unsafe { item.GetUInt32(&FRAME) }.ok()) == Some(1)
+}
+
+fn regret(id: &str) {
+    crate::Dialog::say(format!("{} needs Explorer", find(id).name), "Apps of this kind only open while Explorer runs. To bring it back, switch off \u{201C}Leave out Explorer\u{201D} in Settings, under Look.");
+}
+
 fn registered(id: &str, name: &str) -> Option<String> {
     let key = format!(r"Software\Classes\AppUserModelId\{id}");
     let value = text(USER, &key, name).or_else(|| text(MACHINE, &key, name)).filter(|value| !value.is_empty())?;
@@ -84,7 +149,7 @@ fn registered(id: &str, name: &str) -> Option<String> {
 }
 
 fn item(id: &str) -> Option<IShellItem2> {
-    unsafe { SHCreateItemFromParsingName(&HSTRING::from(format!(r"shell:AppsFolder\{id}")), None) }.ok()
+    unsafe { SHCreateItemFromParsingName(&HSTRING::from(format!("{APPS}{id}")), None) }.ok()
 }
 
 fn name_of(item: &IShellItem2) -> Option<String> {
@@ -97,7 +162,7 @@ fn name_of(item: &IShellItem2) -> Option<String> {
 }
 
 /// Follows names that only say in which file of Windows they are written.
-fn plain(name: &str) -> Option<String> {
+pub fn plain(name: &str) -> Option<String> {
     if !name.starts_with('@') {
         return Some(name.into());
     }
@@ -118,6 +183,13 @@ fn guess(id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn packaged_apps_have_an_exclamation_mark() {
+        assert_eq!(super::packaged(r"shell:AppsFolder\Contoso.Sums_x!App"), Some("Contoso.Sums_x!App"));
+        assert_eq!((super::packaged(r"shell:AppsFolder\Valve.Steam.Client"), super::packaged(r"C:\Wow!\a.exe")), (None, None));
+        assert_eq!(super::packaged(r"shell:AppsFolder\{6D809377-6AF0-444B-8957-A3773F02200E}\Wow!\a.exe"), None);
+    }
+
     use super::*;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 

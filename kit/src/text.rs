@@ -1,6 +1,7 @@
 //! DirectWrite text turned into cached coverage masks.
 
 use crate::canvas::{Canvas, Color, Rect};
+use crate::fonts::{Borrowed, Face};
 use crate::scale;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,6 +31,8 @@ pub struct Style {
     /// Every line is equally high, whatever letters it has.
     even: bool,
     slanted: bool,
+    /// How wide the letters are, from 1 over 5, as usual, to 9.
+    stretch: u8,
     /// How large it really is, in percent.
     grown: u16,
     /// Only the soft edge around the letters.
@@ -47,12 +50,17 @@ impl Style {
     }
 
     pub const fn family(family: &'static str, size: f32) -> Self {
-        Self { family, tenths: (size * 10.0) as u16, weight: 400, even: false, slanted: false, grown: 100, halo: false }
+        Self { family, tenths: (size * 10.0) as u16, weight: 400, even: false, slanted: false, stretch: 5, grown: 100, halo: false }
     }
 
     /// For text of many lines.
     pub const fn lines(family: &'static str, size: f32) -> Self {
         Self { even: true, ..Self::family(family, size) }
+    }
+
+    /// One face of a family.
+    pub fn of(family: &'static str, face: &Face, size: f32) -> Self {
+        Self { weight: face.weight, stretch: face.stretch, slanted: face.is_slanted, ..Self::family(family, size) }
     }
 
     pub const fn slanted(self) -> Self {
@@ -208,6 +216,8 @@ pub struct Text {
     formats: HashMap<Style, IDWriteTextFormat>,
     masks: Known<Mask>,
     cuts: Known<Vec<Cut>>,
+    /// A font from a file, and the name it has here.
+    borrowed: Option<(&'static str, IDWriteFontCollection)>,
 }
 
 impl Text {
@@ -217,7 +227,17 @@ impl Text {
             formats: HashMap::new(),
             masks: Known::new(),
             cuts: Known::new(),
+            borrowed: None,
         }
+    }
+
+    /// Lets a style ask for the font of a file, by the name that is returned.
+    pub fn borrow(&mut self, font: &Borrowed) -> &'static str {
+        // A window shows one or a few fonts in its life, so their names may stay.
+        let family = Box::leak(font.family.clone().into_boxed_str());
+        self.borrowed = Some((family, font.collection.clone()));
+        (self.formats, self.masks, self.cuts) = (HashMap::new(), Known::new(), Known::new());
+        family
     }
 
     fn layout(&mut self, text: &str, style: Style) -> Result<IDWriteTextLayout> {
@@ -226,10 +246,10 @@ impl Text {
             None => unsafe {
                 let format = self.factory.CreateTextFormat(
                     &HSTRING::from(at_hand(style.family)),
-                    None,
+                    self.borrowed.as_ref().filter(|(family, _)| *family == style.family).map(|(_, collection)| collection),
                     DWRITE_FONT_WEIGHT(style.weight as i32),
                     if style.slanted { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL },
-                    DWRITE_FONT_STRETCH_NORMAL,
+                    DWRITE_FONT_STRETCH(style.stretch as i32),
                     style.size(),
                     w!("en-us"),
                 )?;

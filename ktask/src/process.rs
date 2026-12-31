@@ -250,7 +250,8 @@ mod tests {
         assert!(own.path.to_lowercase().ends_with(r"system32\cmd.exe") && !own.user.is_empty() && !own.is_paused);
         let about = About::read(&own, &sampler.processes);
         println!("{} | {} | {}", about.title, about.command, about.facts);
-        assert!(about.command.contains("ping -n 60") && about.facts.contains("64-bit") && about.facts.contains("by ktask"));
+        let own_name = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(about.command.contains("ping -n 60") && about.facts.contains("64-bit") && about.facts.contains(&format!("by {own_name}")));
         assert!(about.priority.is_some() && about.cores == Some(0));
 
         for wanted in [Change::Priority(1), Change::Cores(cores().len() - 1), Change::Pause(true)] {
@@ -258,7 +259,7 @@ mod tests {
         }
         let after = find(&mut sampler, child.id()).unwrap();
         let now = About::read(&after, &sampler.processes);
-        assert!(after.is_paused && now.priority == Some(1) && now.cores == Some(cores().len() - 1));
+        assert_eq!((after.is_paused, now.priority, now.cores), (true, Some(1), Some(cores().len() - 1)));
         assert!(make(&own, Change::Pause(false)) && !find(&mut sampler, child.id()).unwrap().is_paused);
 
         let stranger = Process { started: own.started + 1, ..own.clone() };

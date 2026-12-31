@@ -4,7 +4,7 @@ version.workspace = true
 edition = "2021"
 
 [dependencies]
-kit = { workspace = true, features = ["sound"] }
+kit = { workspace = true, features = ["tape"] }
 kpick = { path = "../kpick" }
 rqrr = { version = "0.11", default-features = false }
 

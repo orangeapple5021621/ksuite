@@ -1,10 +1,13 @@
-#![windows_subsystem = "windows"]
+//! Notepad, and the sticky notes that are written with the same editor.
 
 mod document;
 mod file;
+mod list;
 mod native;
 mod page;
+mod plum;
 mod print;
+mod stick;
 mod view;
 
 use kit::{Event, Win};
@@ -26,7 +29,7 @@ enum Wish {
     Print(PathBuf),
 }
 
-fn main() {
+pub fn notepad() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     if let ["--shot", path, layout, out] = arguments[..] {
@@ -34,6 +37,19 @@ fn main() {
     }
     let line = unsafe { String::from_utf16_lossy(PCWSTR(GetCommandLineW().0).as_wide()) };
     run(wish(&line));
+}
+
+pub fn sticky() {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if let [shot, kind, out] = &words[..] {
+        if shot == "--shot" {
+            return view::shot_of_stick(kind, out);
+        }
+    }
+    let _ = unsafe { OleInitialize(None) };
+    kit::window::init();
+    kit::settings::Settings::load();
+    stick::run(words.first().map_or("", String::as_str));
 }
 
 /// What the command line asks for. When it stands in for Windows' Notepad, it is told so, and the name of

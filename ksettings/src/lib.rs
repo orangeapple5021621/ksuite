@@ -84,6 +84,14 @@ pub fn main(program: Program) {
             pages::tools::registry::take_in(file);
             run(program, Some(Page::Registry), None, false);
         }
+        ["certificates", file] => {
+            pages::tools::certificates::look_at(file);
+            run(program, Some(Page::Certificates), None, false);
+        }
+        ["shares", folder] => {
+            pages::tools::shares::choose(folder);
+            run(program, Some(Page::Shares), None, false);
+        }
         [page, ..] => match pages::panel::named(page).filter(|_| program == Program::Panel) {
             Some((item, page, row)) => {
                 worker::seek(row);

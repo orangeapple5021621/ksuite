@@ -3,7 +3,7 @@ import os
 import struct
 import subprocess
 import sys
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 sys.argv = [sys.argv[0], os.path.expandvars(r'%LOCALAPPDATA%\ksuite\icons')]
 from build import SIZES, encode, entries, folder, save_ico
@@ -118,6 +118,49 @@ def paint(size):
     return picture.resize((size, size), Image.LANCZOS)
 
 
+def photo(size):
+    """Two white hills under an orange sun on the suite's dark square."""
+    zoom = 8
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    left, top, right, bottom = (round(size * part) * zoom for part in (0.2, 0.22, 0.8, 0.78))
+    hills = Image.new('L', (s, s))
+    cut = ImageDraw.Draw(hills)
+    for x, y, reach in ((0.38, 0.45, 0.4), (0.64, 0.56, 0.3)):
+        cut.polygon([(s * x, s * y), (s * (x + reach), s * (y + reach)), (s * (x - reach), s * (y + reach))], fill=255)
+        cut.line([(s * (x - reach), s * (y + reach)), (s * x, s * y), (s * (x + reach), s * (y + reach))], fill=255, width=round(s * 0.05), joint='curve')
+    frame = Image.new('L', (s, s))
+    ImageDraw.Draw(frame).rounded_rectangle((left, top, right - 1, bottom - 1), s * 0.09, fill=255)
+    picture.paste('white', mask=ImageChops.multiply(hills, frame))
+    ring = max(3, round(size * 0.17)) * zoom / 2
+    x, y = s * 0.67, s * 0.345
+    draw.ellipse((x - ring, y - ring, x + ring - 1, y + ring - 1), fill=(255, 122, 26, 255))
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def film(size):
+    """A white strip of film with an orange arrow on the suite's dark square."""
+    zoom = 8
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    left, top, right, bottom = (round(size * part) * zoom for part in (0.2, 0.22, 0.8, 0.78))
+    draw.rounded_rectangle((left, top, right - 1, bottom - 1), s * 0.09, fill='white')
+    hole, count = max(1, round(size * 0.065)) * zoom, 4 if size >= 32 else 3
+    for i in range(count):
+        y = top + (bottom - top) * (i + 0.5) / count
+        for x in (left + s * 0.075, right - s * 0.075):
+            draw.rounded_rectangle((x - hole / 2, y - hole / 2, x + hole / 2 - 1, y + hole / 2 - 1), hole * 0.3, fill=(29, 29, 31, 255))
+    x, y, reach = s * 0.515, (top + bottom) / 2, s * 0.13
+    corners = [(x - reach * 0.75, y - reach), (x + reach, y), (x - reach * 0.75, y + reach)]
+    draw.polygon(corners, fill=(255, 122, 26, 255))
+    draw.line(corners + corners[:2], fill=(255, 122, 26, 255), width=round(s * 0.045), joint='curve')
+    return picture.resize((size, size), Image.LANCZOS)
+
+
 def chat(size):
     """A white speech bubble with three orange dots on the suite's dark square."""
     zoom = 8
@@ -181,6 +224,131 @@ def block(key, value=b'', children=b'', is_text=True):
     return aligned(struct.pack('<HHH', len(body), length, int(is_text)) + body[6:])
 
 
+def dial(size):
+    """A white clock face on the suite's dark square, with one orange hand."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    middle, round_ = s / 2, s * 0.31
+    draw.ellipse((middle - round_, middle - round_, middle + round_, middle + round_), fill='white')
+    thick = max(zoom, s * 0.055)
+    for (x, y), color in (((-0.13, -0.1), (29, 29, 31, 255)), ((0, -0.225), (255, 122, 26, 255))):
+        end = (middle + x * s, middle + y * s)
+        draw.line((middle, middle, *end), fill=color, width=round(thick))
+        for at in ((middle, middle), end):
+            draw.ellipse((at[0] - thick / 2, at[1] - thick / 2, at[0] + thick / 2, at[1] + thick / 2), fill=color)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def stick(size):
+    """A note on the suite's dark square, with a corner that comes off."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    left, right, corner = s * 0.24, s * 0.76, s * 0.19
+    paper = Image.new('L', (s, s))
+    shape = ImageDraw.Draw(paper)
+    shape.rounded_rectangle((left, left, right, right), s * 0.06, fill=255)
+    shape.polygon([(right + 1, right - corner), (right + 1, right + 1), (right - corner, right + 1)], fill=0)
+    picture.paste((255, 211, 92, 255), mask=paper)
+    draw.polygon([(right, right - corner), (right - corner, right - corner), (right - corner, right)], fill=(255, 148, 61, 255))
+    if size >= 24:
+        thick = max(1, round(size * 0.045)) * zoom
+        for i, long in enumerate((0.36, 0.28)):
+            top = round(size * (0.35 + i * 0.12)) * zoom
+            draw.rounded_rectangle((s * 0.32, top, s * (0.32 + long), top + thick), thick / 2, fill=(29, 29, 31, 255))
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def voice(size):
+    """A wave that is recorded, on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    tall = (0.16, 0.36, 0.56, 0.28, 0.14) if size >= 24 else (0.24, 0.56, 0.24)
+    thick = max(1, round(size * (0.07 if size >= 24 else 0.12))) * zoom
+    step = max(2, round(size * (0.125 if size >= 24 else 0.2))) * zoom
+    for i, long in enumerate(tall):
+        x = s / 2 + (i - len(tall) // 2) * step
+        colour = (255, 84, 73, 255) if i == len(tall) // 2 else (255, 255, 255, 255)
+        draw.rounded_rectangle((x - thick / 2, s * (0.5 - long / 2), x + thick / 2, s * (0.5 + long / 2)), thick / 2, fill=colour)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def lens(size):
+    """A camera on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    draw.rounded_rectangle((s * 0.38, s * 0.26, s * 0.62, s * 0.42), s * 0.05, fill=(255, 255, 255, 255))
+    draw.rounded_rectangle((s * 0.2, s * 0.33, s * 0.8, s * 0.73), s * 0.08, fill=(255, 255, 255, 255))
+    for reach, colour in ((0.155, (29, 29, 31, 255)), (0.105, (64, 156, 255, 255))):
+        draw.ellipse((s * (0.5 - reach), s * (0.53 - reach), s * (0.5 + reach), s * (0.53 + reach)), fill=colour)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def letter(size):
+    """Two letters on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    white, orange = (255, 255, 255, 255), (255, 148, 61, 255)
+    thick = s * 0.085
+    top, low, left, right = s * 0.27, s * 0.73, s * 0.17, s * 0.55
+    middle = (left + right) / 2
+    draw.polygon([(middle - thick * 0.55, top), (middle + thick * 0.55, top), (right, low), (right - thick * 1.1, low), (middle, top + s * 0.13), (left + thick * 1.1, low), (left, low)], fill=white)
+    draw.rectangle((left + s * 0.09, s * 0.56, right - s * 0.09, s * 0.56 + thick * 0.85), fill=white)
+    bowl = (s * 0.57, s * 0.43, s * 0.81, low + s * 0.005)
+    draw.ellipse(bowl, fill=orange)
+    draw.ellipse((bowl[0] + thick, bowl[1] + thick * 0.95, bowl[2] - thick * 0.75, bowl[3] - thick * 0.95), fill=(29, 29, 31, 255))
+    draw.rectangle((bowl[2] - thick * 0.85, s * 0.44, bowl[2] + thick * 0.15, low), fill=orange)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def far(size):
+    """A screen with another one inside, on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    white, orange, dark = (255, 255, 255, 255), (255, 148, 61, 255), (29, 29, 31, 255)
+    thick = s * 0.065
+    draw.rounded_rectangle((s * 0.18, s * 0.23, s * 0.76, s * 0.62), s * 0.06, fill=white)
+    draw.rounded_rectangle((s * 0.18 + thick, s * 0.23 + thick, s * 0.76 - thick, s * 0.62 - thick), s * 0.02, fill=dark)
+    draw.rounded_rectangle((s * 0.32, s * 0.70, s * 0.50, s * 0.70 + thick), thick / 2, fill=white)
+    draw.rounded_rectangle((s * 0.44, s * 0.41, s * 0.86, s * 0.76), s * 0.07, fill=dark)
+    draw.rounded_rectangle((s * 0.48, s * 0.45, s * 0.82, s * 0.72), s * 0.05, fill=orange)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def parcel(size):
+    """A parcel with an arrow into it, on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    white, orange = (255, 255, 255, 255), (255, 148, 61, 255)
+    thick = s * 0.075
+    for x in (0.22, 0.78):
+        draw.rounded_rectangle((s * x - thick / 2, s * 0.50, s * x + thick / 2, s * 0.76), thick / 2, fill=white)
+    draw.rounded_rectangle((s * 0.22 - thick / 2, s * 0.76 - thick, s * 0.78 + thick / 2, s * 0.76), thick / 2, fill=white)
+    draw.rounded_rectangle((s * 0.5 - thick * 0.55, s * 0.22, s * 0.5 + thick * 0.55, s * 0.52), thick / 2, fill=orange)
+    draw.polygon([(s * 0.35, s * 0.44), (s * 0.65, s * 0.44), (s * 0.5, s * 0.61)], fill=orange)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
 def version(name, description):
     fixed = struct.pack('<13I', 0xFEEF04BD, 0x10000, 0x10000, 0, 0x10000, 0, 0x3F, 0, 0x40004, 1, 0, 0, 0)
     fields = {'CompanyName': 'K Suite', 'FileDescription': description, 'FileVersion': '1.0', 'InternalName': name, 'ProductName': 'K Suite', 'ProductVersion': '1.0'}
@@ -210,6 +378,13 @@ write('kshell', 'Bar and Start menu', [glyph(0xE8A9, n) for n in SIZES])
 write('ktask', 'Task Manager', [glyph(0xEEA1, n) for n in SIZES])
 write('knote', 'Notepad', [note(n) for n in SIZES])
 write('kcalc', 'Calculator', [glyph(0xE8EF, n) for n in SIZES])
+write('kclock', 'Clock', [dial(n) for n in SIZES])
+write('kfont', 'Font', [letter(n) for n in SIZES])
+write('kremote', 'Remote Desktop', [far(n) for n in SIZES])
+write('kapp', 'App Installer', [parcel(n) for n in SIZES])
+write('kcam', 'Camera', [lens(n) for n in SIZES])
+write('krec', 'Recorder', [voice(n) for n in SIZES])
+write('kstick', 'Sticky Notes', [stick(n) for n in SIZES])
 write('kterm', 'Terminal', [terminal(n) for n in SIZES])
 write('kcord', 'Kcord', [chat(n) for n in SIZES])
 write('kpaint', 'Paint', [paint(n) for n in SIZES])
@@ -221,6 +396,8 @@ write('ksound', 'Soundboard', [sound(n) for n in SIZES])
 write('kprint', 'Print', [glyph(0xE749, n) for n in SIZES])
 # It stands in many places, and nobody looks at it for long.
 write('kway', 'K Suite in place of Windows', [glyph(0xE713, n) for n in SIZES if n <= 48])
+write('kview', 'Photos', [photo(n) for n in SIZES])
+write('kplay', 'Player', [film(n) for n in SIZES])
 write('ksnip', 'Snipping Tool', [glyph(0xE8C6, n) for n in SIZES])
 write('kwall', 'Wallpaper', [glyph(0xE91B, n) for n in SIZES])
 write('ksetup', 'K Suite', [fruit(n) for n in SIZES])

@@ -269,6 +269,13 @@ impl Canvas {
         self.row(y)
     }
 
+    /// All lines of real pixels at once, for several threads to paint.
+    pub fn rows(&mut self) -> Vec<&mut [u32]> {
+        let wide = (self.real.0 + self.margin * 2) as usize;
+        // No two of them share a pixel.
+        (0..self.real.1 as usize).map(|y| unsafe { std::slice::from_raw_parts_mut(self.px.add(y * wide), self.real.0 as usize) }).collect()
+    }
+
     fn row(&mut self, y: i32) -> &mut [u32] {
         debug_assert!(y >= 0 && y < self.real.1);
         let below = y as usize * (self.real.0 + self.margin * 2) as usize;

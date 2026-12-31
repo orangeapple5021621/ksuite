@@ -1,0 +1,26 @@
+[package]
+name = "kapp"
+version.workspace = true
+edition = "2021"
+
+[dependencies]
+kit.workspace = true
+windows-collections = "0.3.2"
+windows-future = "0.3.2"
+
+[dependencies.windows]
+workspace = true
+features = [
+  "ApplicationModel",
+  "Foundation",
+  "Foundation_Collections",
+  "Management_Deployment",
+  "Win32_Foundation",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Registry",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+]

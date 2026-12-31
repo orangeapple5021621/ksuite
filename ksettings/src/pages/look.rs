@@ -2,13 +2,11 @@
 
 use crate::picker;
 use crate::rows::{Group, Row};
-use kit::registry::{number, set_number, set_text, USER};
+use kit::registry::{number, set_number, USER};
 use kit::settings::{self, Settings};
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use windows::core::*;
-use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::AddFontResourceW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const THEME: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
@@ -72,32 +70,11 @@ pub fn read() -> Vec<Group> {
         ]),
         Group::new("Fonts", vec![
             Row::button("\u{E710}", "Add a font", "Choose", || if let Some(file) = picker::ask(picker::FONTS) {
-                let _ = add_font(Path::new(&file));
+                let _ = kit::fonts::install(Path::new(&file));
             }).note("Only for you, so it needs no administrator"),
-            Row::link("\u{E8D2}", "Your fonts", font_folder().to_string_lossy()),
+            Row::link("\u{E8D2}", "Your fonts", kit::fonts::folder().to_string_lossy()),
         ]),
     ]
-}
-
-/// Where Windows keeps the fonts of one user.
-fn font_folder() -> PathBuf {
-    let folder = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Fonts");
-    let _ = std::fs::create_dir_all(&folder);
-    folder
-}
-
-fn add_font(file: &Path) -> std::io::Result<()> {
-    let name = file.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
-    let kept = font_folder().join(name);
-    std::fs::copy(file, &kept)?;
-    let path = HSTRING::from(kept.as_os_str());
-    if unsafe { AddFontResourceW(&path) } == 0 {
-        return std::fs::remove_file(kept);
-    }
-    let title = Path::new(name).file_stem().unwrap_or(name).to_string_lossy().into_owned();
-    set_text(r"Software\Microsoft\Windows NT\CurrentVersion\Fonts", &format!("{title} (TrueType)"), &kept.to_string_lossy());
-    let _ = unsafe { PostMessageW(Some(HWND_BROADCAST), WM_FONTCHANGE, WPARAM(0), LPARAM(0)) };
-    Ok(())
 }
 
 fn animations() -> bool {

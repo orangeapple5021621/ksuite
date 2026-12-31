@@ -4,8 +4,10 @@ use crate::document::{find_in, Document, End, Kind, Pos};
 use crate::file::{self, Code, Draft, CODES};
 use crate::native;
 use crate::page::{Page, Shown};
+use crate::stick::{self, Stick, COLOURS};
 use kit::menu::{self, Entry};
-use kit::{theme, Align, Button, Canvas, Event, Hit, Input, Rect, Spring, Style, Text, Win};
+use kit::popup::{self, Item, Mark};
+use kit::{rgb, theme, Align, Button, Canvas, Event, Hit, Input, Rect, Spring, Sprite, Style, Text, Win};
 use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -23,6 +25,10 @@ const KEEP: usize = 1;
 const HEADER: f32 = 52.0;
 const FOOTER: f32 = 32.0;
 const EDGE: f32 = 34.0;
+/// The strip, the lower end and the sides of a sticky note.
+const STRIP: f32 = 34.0;
+const FOOT: f32 = 12.0;
+const SIDE: f32 = 16.0;
 const TITLE: Style = Style::ui(14.0, 600);
 const PLAIN: Style = Style::ui(13.0, 400);
 const SMALL: Style = Style::ui(12.0, 400);
@@ -66,6 +72,9 @@ impl Taste {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hot {
     Menu,
+    /// Another sticky note, and what can be done with this one.
+    Add,
+    Paint,
     Minimise,
     Maximise,
     Close,
@@ -116,6 +125,8 @@ pub struct Note {
     document: Document,
     page: Page,
     taste: Taste,
+    /// It is a sticky note, which saves itself.
+    stick: Option<Stick>,
     fixed: bool,
     path: Option<PathBuf>,
     code: Code,
@@ -175,8 +186,8 @@ pub fn go_to_open(path: &Path) -> bool {
 
 /// Starts this program once more.
 pub fn another(arguments: &[&OsStr]) {
-    if let Ok(own) = std::env::current_exe() {
-        let _ = std::process::Command::new(own).args(arguments).spawn();
+    if let Some(notepad) = kit::sibling("knote.exe") {
+        let _ = std::process::Command::new(notepad).args(arguments).spawn();
     }
 }
 
@@ -227,6 +238,7 @@ impl Note {
             document: Document::new(""),
             page: Page::new(PLAIN, taste.letters, taste.wrap),
             taste,
+            stick: None,
             fixed: false,
             path: None,
             code: Code::Utf8,
@@ -253,6 +265,27 @@ impl Note {
         };
         note.page.style = note.style();
         note
+    }
+
+    /// The window of a sticky note.
+    pub fn stuck(stick: Stick) -> Self {
+        // It is not told by Notepad how its lines break or how large its letters are.
+        let mut note = Self::new(Taste { wrap: true, ..Taste::parse("") });
+        note.document = Document::new(&stick.text());
+        note.caret = note.document.last();
+        note.anchor = note.caret;
+        note.stick = Some(stick);
+        note
+    }
+
+    /// Where the text begins and ends, and how far it is from the sides.
+    fn frame_of_text(&self) -> (f32, f32, f32) {
+        if self.stick.is_some() { (STRIP + 8.0, FOOT, SIDE) } else { (HEADER, FOOTER, EDGE) }
+    }
+
+    /// Down to here it is moved with the mouse.
+    fn head(&self) -> f32 {
+        if self.stick.is_some() { STRIP } else { HEADER }
     }
 
     fn style(&self) -> Style {
@@ -304,6 +337,9 @@ impl Note {
     }
 
     fn announce(&self, win: Win) {
+        if self.stick.is_some() {
+            return;
+        }
         win.title(&format!("{} - Notepad", self.name()));
         let mark = self.path.as_deref().map_or(0, mark_of);
         let _ = unsafe { SetPropW(win.hwnd, SHOWS, Some(HANDLE(mark as *mut _))) };
@@ -343,7 +379,7 @@ impl Note {
         // What was chosen with the mouse so far may be gone.
         (self.problem, self.selecting) = (None, None);
         self.page.reveal(&self.document, self.caret);
-        win.timer(KEEP, 1500 + (self.document.lines.len() / 100) as u32, 500);
+        win.timer(KEEP, if self.stick.is_some() { 400 } else { 1500 } + (self.document.lines.len() / 100) as u32, 500);
     }
 
     fn undo(&mut self, win: Win, again: bool) {
@@ -354,7 +390,14 @@ impl Note {
     }
 
     fn keep(&mut self) {
-        if !self.is_dirty() {
+        if let Some(stick) = &self.stick {
+            if !self.document.is_saved() {
+                match stick.keep_text(&self.document.text()) {
+                    Ok(()) => self.document.saved(),
+                    Err(error) => self.problem = Some(format!("Not saved: {}", why(&error))),
+                }
+            }
+        } else if !self.is_dirty() {
             self.draft.drop();
         } else if self.draft.keep(&self.document, self.path.as_deref(), self.code).is_err() {
             self.problem = Some("The disk is full: this text is not safe until it is saved".into());
@@ -562,7 +605,10 @@ impl Note {
         }
     }
 
-    fn close(&mut self) {
+    fn close(&mut self, win: Win) {
+        if self.stick.is_some() {
+            return self.put_away(win);
+        }
         if self.is_dirty() {
             self.question = Some((Question::Close, Spring { x: 0.0, v: 0.0, to: 1.0 }));
             return;
@@ -572,12 +618,71 @@ impl Note {
         kit::window::quit();
     }
 
+    /// Takes a sticky note off the desktop. One without a word is gone.
+    fn put_away(&mut self, win: Win) {
+        self.keep();
+        self.keep_place(win);
+        let Some(stick) = &mut self.stick else { return };
+        if self.document.is_empty() {
+            stick.remove(false);
+        } else {
+            stick.is_open = false;
+            stick.keep_look();
+        }
+        stick::leave(win);
+    }
+
+    fn keep_place(&mut self, win: Win) {
+        let Some(stick) = &mut self.stick else { return };
+        let place = stick::place_of(win).or(stick.place);
+        if place != stick.place {
+            stick.place = place;
+            stick.keep_look();
+        }
+    }
+
+    /// Another sticky note of the same colour.
+    fn beside_it(&self) {
+        Stick::new(self.stick.as_ref().map_or(0, |stick| stick.colour)).open();
+    }
+
+    fn stick_menu(&mut self, win: Win) {
+        const TOP: u32 = 20;
+        const ALL: u32 = 21;
+        const DELETE: u32 = 22;
+        let Some(stick) = &self.stick else { return };
+        let colours = COLOURS.iter().zip(1..).map(|((name, _, strip), id)| Item { picture: Some(dot(*strip)), ..Item::new(id, *name).mark(Mark::Dot, id as usize == stick.colour + 1) });
+        let rest = [Item::line(), Item::new(TOP, "Always in front").glyph("\u{E718}").mark(Mark::Tick, stick.is_on_top), Item::new(ALL, "All notes").glyph("\u{E8FD}"), Item::line(), Item::new(DELETE, "Delete").glyph("\u{E74D}").keys("Ctrl+D")];
+        let (w, _) = win.size();
+        let picked = popup::show(win, win.screen(w - 60.0, STRIP), colours.chain(rest).collect());
+        let Some(stick) = &mut self.stick else { return };
+        match picked {
+            Some(ALL) => return stick::open_list(),
+            Some(DELETE) => return self.throw_away(win),
+            Some(TOP) => {
+                stick.is_on_top = !stick.is_on_top;
+                stick::stay_on_top(win, stick.is_on_top);
+            }
+            Some(colour) => stick.colour = colour as usize - 1,
+            None => return,
+        }
+        stick.keep_look();
+    }
+
+    fn throw_away(&mut self, win: Win) {
+        self.keep();
+        if self.document.is_empty() || crate::list::is_sure(win) {
+            self.stick.iter().for_each(|stick| stick.remove(!self.document.is_empty()));
+            stick::leave(win);
+        }
+    }
+
     fn answer(&mut self, win: Win, hot: Hot) {
         let Some((question, _)) = self.question else { return };
         match (question, hot) {
             (Question::Close, Hot::Save) => {
                 if self.save(win, false) {
-                    self.close();
+                    self.close(win);
                 }
                 self.question = None;
             }
@@ -719,7 +824,7 @@ impl Note {
             Some(12) => self.zoom(1.0),
             Some(13) => self.zoom(-1.0),
             Some(15) => self.print(),
-            Some(16) => self.close(),
+            Some(16) => self.close(win),
             _ => {}
         }
     }
@@ -776,7 +881,7 @@ impl Note {
         if go_to_open(path) {
             return;
         }
-        if self.path.is_some() || !self.document.is_empty() {
+        if self.stick.is_some() || self.path.is_some() || !self.document.is_empty() {
             return another(&[path.as_os_str()]);
         }
         self.open(path);
@@ -810,6 +915,15 @@ impl Note {
             }
             return;
         }
+        if self.stick.is_some() {
+            match key {
+                VK_N if ctrl => return self.beside_it(),
+                VK_D if ctrl => return self.throw_away(win),
+                VK_S if ctrl => return self.keep(),
+                VK_O | VK_P | VK_G if ctrl => return,
+                _ => {}
+            }
+        }
         match key {
             VK_N if ctrl => return another(&["--new".as_ref()]),
             VK_O if ctrl => return self.choose(win),
@@ -817,7 +931,7 @@ impl Note {
                 self.save(win, shift);
                 return;
             }
-            VK_W if ctrl => return self.close(),
+            VK_W if ctrl => return self.close(win),
             VK_P if ctrl => return self.print(),
             VK_F if ctrl => return self.find(false, false),
             VK_H if ctrl => return self.find(true, false),
@@ -972,7 +1086,7 @@ impl Note {
             win.capture(true);
             return self.drag(y);
         }
-        if y < HEADER || y > self.page.area.bottom() {
+        if y < self.head() || y > self.page.area.bottom() {
             return;
         }
         if let Some(finder) = &mut self.finder {
@@ -994,7 +1108,9 @@ impl Note {
             Hot::Menu => self.main_menu(win),
             Hot::Minimise => win.command(SC_MINIMIZE),
             Hot::Maximise => win.command(if win.maximised() { SC_RESTORE } else { SC_MAXIMIZE }),
-            Hot::Close => self.close(),
+            Hot::Close => self.close(win),
+            Hot::Add => self.beside_it(),
+            Hot::Paint => self.stick_menu(win),
             Hot::Form => self.form_menu(win),
             Hot::Save | Hot::Discard | Hot::Stay => self.answer(win, hot),
             Hot::Previous | Hot::Next => self.next(hot == Hot::Previous, false),
@@ -1023,7 +1139,7 @@ impl Note {
         let (far, part) = self.page.progress(&self.document)?;
         let area = self.page.area;
         let long = (area.h * part).max(34.0);
-        Some(Rect::new(area.right() + EDGE - 11.0, area.y + (area.h - long) * far, 5.0, long))
+        Some(Rect::new(area.right() + self.frame_of_text().2 - 11.0, area.y + (area.h - long) * far, 5.0, long))
     }
 
     fn drag(&mut self, y: f32) {
@@ -1037,7 +1153,16 @@ impl kit::View for Note {
     fn event(&mut self, win: Win, event: Event) {
         match event {
             Event::User(START, ..) => self.announce(win),
-            Event::User(WM_ENDSESSION, ..) => return self.keep(),
+            Event::User(WM_ENDSESSION, ..) => {
+                self.keep_place(win);
+                return self.keep();
+            }
+            Event::User(WM_COPYDATA, ..) => {
+                while let Some(word) = win.handed() {
+                    stick::obey(&word);
+                }
+                return;
+            }
             Event::User(..) => return,
             Event::Timer(KEEP) => {
                 win.stop_timer(KEEP);
@@ -1049,6 +1174,7 @@ impl kit::View for Note {
                     self.look_again();
                 } else {
                     self.keep();
+                    self.keep_place(win);
                 }
             }
             Event::Move(x, y) => {
@@ -1069,7 +1195,7 @@ impl kit::View for Note {
             Event::Down(Button::Left, x, y) => self.down(win, x, y, false),
             Event::Double(x, y) => self.down(win, x, y, true),
             Event::Up(Button::Left, x, y) => self.up(win, x, y),
-            Event::Up(Button::Right, x, y) if y > HEADER && self.question.is_none() => {
+            Event::Up(Button::Right, x, y) if y > self.head() && self.question.is_none() => {
                 let at = self.under(x, y);
                 let (from, to) = self.selection();
                 if at < from || at > to {
@@ -1096,7 +1222,12 @@ impl kit::View for Note {
                 }
             }
             Event::Shown(false) => return kit::window::trim_memory(),
-            Event::Close => self.close(),
+            Event::Close => {
+                self.close(win);
+                if self.stick.is_some() {
+                    return;
+                }
+            }
             _ => return,
         }
         win.redraw();
@@ -1104,13 +1235,16 @@ impl kit::View for Note {
 
     fn frame(&mut self, win: Win, c: &mut Canvas, dt: f32) -> bool {
         self.maximised = win.maximised();
-        self.draw(c, dt)
+        match &self.stick {
+            Some(stick) => theme::wearing(stick.look(theme::is_dark()), || self.draw(c, dt)),
+            None => self.draw(c, dt),
+        }
     }
 
     fn hit(&self, x: f32, y: f32) -> Hit {
         match self.at(x, y) {
             Some(Hot::Maximise) => Hit::Maximise,
-            None if y < HEADER && self.question.is_none() => Hit::Drag,
+            None if y < self.head() && self.question.is_none() => Hit::Drag,
             _ => Hit::Client,
         }
     }
@@ -1118,18 +1252,19 @@ impl kit::View for Note {
     fn over_text(&self) -> bool {
         let (x, y) = self.mouse;
         let field = matches!(self.over, Some(Hot::What | Hot::With));
-        field || self.over.is_none() && self.question.is_none() && y > HEADER && y < self.page.area.bottom() && x < self.page.area.right() + EDGE - 14.0
+        field || self.over.is_none() && self.question.is_none() && y > self.head() && y < self.page.area.bottom() && x < self.page.area.right() + self.frame_of_text().2 - 14.0
     }
 
     fn least(&self) -> (i32, i32) {
-        (360, 260)
+        if self.stick.is_some() { (180, 120) } else { (360, 260) }
     }
 }
 
 impl Note {
     fn draw(&mut self, c: &mut Canvas, dt: f32) -> bool {
         let (w, h) = (c.w as f32, c.h as f32);
-        let area = Rect::new(EDGE, HEADER, w - EDGE * 2.0, h - HEADER - FOOTER);
+        let (head, foot, side) = self.frame_of_text();
+        let area = Rect::new(side, head, w - side * 2.0, h - head - foot);
         let style = self.style();
         self.page.arrange(&self.document, area, style, self.taste.letters, self.taste.wrap);
         self.search();
@@ -1152,8 +1287,12 @@ impl Note {
             c.fill(bar, 2.5, theme::shade(if held { 90 } else { 40 }));
             self.hot.push((Rect::new(bar.x - 6.0, area.y, 17.0, area.h), Hot::Bar));
         }
-        self.header(c, w);
-        self.footer(c, w, h);
+        if self.stick.is_some() {
+            self.strip(c, w);
+        } else {
+            self.header(c, w);
+            self.footer(c, w, h);
+        }
         moving |= self.bar_for_finding(c, w, dt);
         moving | self.ask(c, w, h, dt)
     }
@@ -1242,6 +1381,18 @@ impl Note {
         }
     }
 
+    /// The top of a sticky note.
+    fn strip(&mut self, c: &mut Canvas, w: f32) {
+        c.fill(Rect::new(0.0, 0.0, w, STRIP), 0.0, theme::side());
+        let y = STRIP / 2.0;
+        self.icon_button(c, 20.0, y, "\u{E710}", 13.0, Hot::Add);
+        self.icon_button(c, w - 52.0, y, "\u{E712}", 13.0, Hot::Paint);
+        self.icon_button(c, w - 20.0, y, "\u{E8BB}", 9.5, Hot::Close);
+        if let Some(problem) = &self.problem {
+            self.text.draw_fit(c, problem, SMALL, (42.0, y), w - 116.0, theme::danger());
+        }
+    }
+
     fn footer(&mut self, c: &mut Canvas, w: f32, h: f32) {
         let y = h - FOOTER / 2.0 - 2.0;
         let ends = match self.document.end {
@@ -1299,7 +1450,7 @@ impl Note {
         let moving = finder.open.step(dt, 0.26, 0.86);
         let wide = (w - 24.0).min(if finder.line { 230.0 } else { 392.0 });
         let high = if finder.with.is_some() { 88.0 } else { 48.0 };
-        let card = Rect::new(w - wide - 14.0, HEADER - 2.0 - (1.0 - finder.open.x) * 18.0, wide, high);
+        let card = Rect::new(w - wide - 14.0, self.head() - 2.0 - (1.0 - finder.open.x) * 18.0, wide, high);
         c.shadow(card, 14.0, 18.0, theme::shadow(34));
         c.fill(card, 14.0, theme::raised());
         c.stroke(card, 14.0, 1.0, theme::line());
@@ -1400,6 +1551,35 @@ impl Note {
     }
 }
 
+/// A round spot of a colour, for a menu.
+fn dot(colour: u32) -> Sprite {
+    const SIZE: i32 = 64;
+    let mut canvas = Canvas::exact(SIZE, SIZE);
+    canvas.fill(Rect::new(6.0, 6.0, 52.0, 52.0), 26.0, rgb(colour));
+    canvas.stroke(Rect::new(6.0, 6.0, 52.0, 52.0), 26.0, 3.0, theme::shade(40));
+    Sprite::new(SIZE as usize, canvas.pixels().to_vec())
+}
+
+/// `kstick --shot COLOUR|list OUT`
+pub fn shot_of_stick(kind: &str, out: &str) {
+    kit::settings::Settings::load();
+    if kind == "list" {
+        let _ = crate::list::picture(340, 560).save(out);
+        return;
+    }
+    let colour = COLOURS.iter().position(|(name, ..)| *name == kind).unwrap_or(0);
+    let mut note = Note::stuck(Stick { id: "none".into(), ..Stick::new(colour) });
+    note.document = Document::new("Shopping\r\n\r\nMilk, two lemons and the bread with the seeds that they only have on Thursdays\r\nCoffee");
+    note.go(Pos::new(3, 6), false);
+    let mut canvas = Canvas::new(290, 290);
+    let look = note.stick.as_ref().map(|stick| stick.look(theme::is_dark()));
+    let mut draw = || note.draw(&mut canvas, 0.1);
+    for _ in 0..3 {
+        look.map(|look| theme::wearing(look, &mut draw));
+    }
+    let _ = canvas.save(out);
+}
+
 /// `--shot FILE LAYOUT OUT`: draws the window into a picture.
 pub fn shot(path: &Path, layout: &str, out: &str) {
     kit::settings::Settings::load();
@@ -1421,7 +1601,7 @@ pub fn shot(path: &Path, layout: &str, out: &str) {
         }
         "ask" => {
             note.letter(win, 'x');
-            note.close();
+            note.close(win);
         }
         "end" => note.go(note.document.last(), false),
         _ => {}

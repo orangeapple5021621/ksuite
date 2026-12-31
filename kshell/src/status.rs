@@ -227,12 +227,13 @@ fn clock(long: bool, half_day: bool) -> String {
 }
 
 pub fn time(at: &SYSTEMTIME, half_day: bool) -> String {
-    if half_day {
-        let half = if at.wHour < 12 { "AM" } else { "PM" };
-        format!("{}:{:02} {half}", (at.wHour + 11) % 12 + 1, at.wMinute)
-    } else {
-        format!("{:02}:{:02}", at.wHour, at.wMinute)
-    }
+    kit::clock::time(at.wHour, at.wMinute, half_day)
+}
+
+/// A time soon, with the day if it is another one.
+pub fn moment(at: &SYSTEMTIME, half_day: bool) -> String {
+    let time = time(at, half_day);
+    if at.wDay == unsafe { GetLocalTime() }.wDay { time } else { format!("{} {time}", &weekday(at)[..3]) }
 }
 
 pub fn weekday(at: &SYSTEMTIME) -> &'static str {

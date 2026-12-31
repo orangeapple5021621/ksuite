@@ -10,6 +10,10 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 /// Asks for administrator rights only when it has to.
 pub fn set(entry: &Entry, on: bool) -> bool {
+    if let Some(task) = &entry.task {
+        task.set(on);
+        return true;
+    }
     if write(entry.everyone, entry.list, &entry.name, on) {
         return true;
     }

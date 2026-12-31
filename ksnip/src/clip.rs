@@ -1,8 +1,8 @@
 //! A film that is already written: looks at single pictures of it, cuts it and turns it into a GIF.
 
 use crate::grab::{together, Shot};
-use crate::press::{attributes, SECOND};
-use kit::sound::{Frame, RATE};
+use kit::film::{attributes, film_kind, go, pressed_kind, read, Lie, Read, CHANGED, ENDS, VIDEO};
+use kit::tape::SECOND;
 use std::cell::Cell;
 use std::path::Path;
 use windows::core::{w, Result, GUID, HSTRING};
@@ -13,20 +13,7 @@ use windows::Win32::System::Com::StructuredStorage::{CAUB, PROPVARIANT};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Variant::{VARENUM, VT_UI1, VT_VECTOR};
 
-const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const SOUND: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
-const ENDS: u32 = MF_SOURCE_READERF_ENDOFSTREAM.0 as u32;
-const CHANGED: u32 = MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0 as u32;
-
-/// Runs `job` while Windows is ready for films.
-pub fn with_films<T>(job: impl FnOnce() -> Result<T>) -> Result<T> {
-    crate::with_com(|| unsafe {
-        MFStartup(MF_VERSION, MFSTARTUP_LITE)?;
-        let result = job();
-        let _ = MFShutdown();
-        result
-    })
-}
 
 pub struct Clip {
     reader: IMFSourceReader,
@@ -76,94 +63,6 @@ impl Clip {
             }
         }
     }
-}
-
-/// How pictures lie in memory. They are stored in whole squares, of which not all belongs to the picture.
-#[derive(Clone, Copy)]
-struct Lie {
-    size: (i32, i32),
-    /// Lines there are, and how far apart; below nought if the last one comes first.
-    rows: i32,
-    pitch: i32,
-}
-
-impl Lie {
-    fn of(reader: &IMFSourceReader, bytes: i32) -> Result<Self> {
-        unsafe {
-            let about = reader.GetCurrentMediaType(VIDEO)?;
-            let pair = about.GetUINT64(&MF_MT_FRAME_SIZE)?;
-            let (w, h) = ((pair >> 32) as i32, pair as u32 as i32);
-            let mut seen = MFVideoArea::default();
-            let room = std::slice::from_raw_parts_mut((&raw mut seen).cast::<u8>(), size_of::<MFVideoArea>());
-            let is_told = about.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, room, None).is_ok() && (1..=w).contains(&seen.Area.cx) && (1..=h).contains(&seen.Area.cy);
-            let size = if is_told { (seen.Area.cx, seen.Area.cy) } else { (w, h) };
-            Ok(Self { size, rows: h, pitch: about.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(w * bytes, |pitch| pitch as i32) })
-        }
-    }
-}
-
-fn go(reader: &IMFSourceReader, to: i64) -> Result<()> {
-    unsafe { reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(to)) }
-}
-
-/// The sound of a film, ready for a speaker.
-pub struct Sound(IMFSourceReader);
-
-impl Sound {
-    pub fn open(path: &Path) -> Result<Self> {
-        unsafe {
-            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None)?;
-            reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
-            reader.SetStreamSelection(SOUND, true)?;
-            let wanted = MFCreateMediaType()?;
-            wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-            wanted.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
-            wanted.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
-            wanted.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-            reader.SetCurrentMediaType(SOUND, None, &wanted)?;
-            Ok(Self(reader))
-        }
-    }
-
-    /// Goes to a moment and hands over what is heard around it.
-    pub fn go(&self, to: i64) -> Result<Option<(i64, Vec<Frame>)>> {
-        go(&self.0, to)?;
-        self.next()
-    }
-
-    pub fn next(&self) -> Result<Option<(i64, Vec<Frame>)>> {
-        loop {
-            match read(&self.0, SOUND)? {
-                Read::End => return Ok(None),
-                Read::Nothing => continue,
-                Read::Sample(at, sample, _) => unsafe {
-                    let buffer = sample.ConvertToContiguousBuffer()?;
-                    let (mut first, mut long) = (std::ptr::null_mut(), 0);
-                    buffer.Lock(&mut first, None, Some(&mut long))?;
-                    let frames = std::slice::from_raw_parts(first.cast::<Frame>(), long as usize / size_of::<Frame>()).to_vec();
-                    buffer.Unlock()?;
-                    return Ok(Some((at, frames)));
-                },
-            }
-        }
-    }
-}
-
-enum Read {
-    /// When it is seen, and whether pictures lie differently from this one on.
-    Sample(i64, IMFSample, bool),
-    Nothing,
-    End,
-}
-
-fn read(reader: &IMFSourceReader, stream: u32) -> Result<Read> {
-    let (mut flags, mut at, mut sample) = (0, 0, None);
-    unsafe { reader.ReadSample(stream, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample))? };
-    Ok(match sample {
-        Some(sample) => Read::Sample(at, sample, flags & CHANGED != 0),
-        None if flags & ENDS != 0 => Read::End,
-        None => Read::Nothing,
-    })
 }
 
 fn picture(sample: &IMFSample, lie: Lie) -> Result<Shot> {
@@ -292,8 +191,8 @@ unsafe fn pressed(writer: &IMFSinkWriter, before: &IMFMediaType, (w, h): (i32, i
     let rate = before.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(30 << 32 | 1);
     let speed = ((rate >> 32) as f32 / (rate as u32).max(1) as f32).round().clamp(1.0, 240.0) as u32;
     let size = (w as u32 & !1, h as u32 & !1);
-    let into = writer.AddStream(&crate::press::pressed_kind(size, speed)?)?;
-    writer.SetInputMediaType(into, &crate::press::film_kind(&MFVideoFormat_NV12, size, speed)?, None)?;
+    let into = writer.AddStream(&pressed_kind(size, speed)?)?;
+    writer.SetInputMediaType(into, &film_kind(&MFVideoFormat_NV12, size, speed)?, None)?;
     Ok(into)
 }
 
@@ -307,7 +206,7 @@ unsafe fn trimmed(sample: &IMFSample, lie: Lie) -> Result<IMFSample> {
     let rows = (0..h).chain((0..h / 2).map(|y| lie.rows + y)).map(|y| (y * lie.pitch) as usize);
     let all: Vec<u8> = rows.filter_map(|start| bytes.get(start..start + w as usize)).flatten().copied().collect();
     buffer.Unlock()?;
-    crate::press::packed(&all)
+    kit::tape::packed(&all)
 }
 
 /// So many pictures a second, and no wider than this: a GIF is large for what it shows.
@@ -441,7 +340,7 @@ mod tests {
     #[ignore = "makes a GIF of the film in KSNIP_FILM"]
     fn gif_of_a_real_film() {
         let film = std::path::PathBuf::from(std::env::var_os("KSNIP_FILM").unwrap());
-        with_films(|| gif(&film, 0, Clip::open(&film)?.long, &film.with_extension("gif"), |_| true)).unwrap();
+        kit::tape::with_media(|| gif(&film, 0, Clip::open(&film)?.long, &film.with_extension("gif"), |_| true)).unwrap();
     }
 
     #[test]
@@ -463,7 +362,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("ksnip film {}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let [film, short, gif_file] = ["film.mp4", "short.mp4", "film.gif"].map(|name| folder.join(name));
-        with_films(|| {
+        kit::tape::with_media(|| {
             Press::sample(&film, (320, 200), 30, 6.0)?;
             let whole = Clip::open(&film)?;
             assert!((whole.long - 6 * SECOND).abs() < SECOND / 5, "{}", whole.long);
@@ -483,7 +382,7 @@ mod tests {
                 assert!(at < SECOND / 20 && (part(first.at(10, 10)) - blue as i32).abs() < 14, "{at} {:x}, {blue}", first.at(10, 10));
                 assert!(clip_reader(&short)?.has_sound());
             }
-            let sound = Sound::open(&film)?;
+            let sound = kit::tape::Played::open(&film)?;
             let (at, frames) = sound.go(2 * SECOND)?.unwrap();
             assert!((at - 2 * SECOND).abs() < SECOND / 10 && frames.len() > 400, "{at} {}", frames.len());
             let mut told = 0;

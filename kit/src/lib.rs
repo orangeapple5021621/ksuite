@@ -5,16 +5,22 @@ pub mod act;
 pub mod app;
 pub mod art;
 pub mod canvas;
+pub mod clock;
 pub mod cpu;
 pub mod crash;
+pub mod dialog;
 pub mod door;
 #[cfg(feature = "fetch")]
 pub mod fetch;
+pub mod far;
+pub mod folder;
+pub mod fonts;
 pub mod ghost;
 pub mod gpu;
 pub mod hue;
 pub mod icon;
 pub mod input;
+pub mod markup;
 pub mod menu;
 pub mod motion;
 pub mod mullvad;
@@ -23,6 +29,7 @@ pub mod own;
 pub mod pace;
 pub mod pages;
 pub mod panel;
+pub mod places;
 pub mod popup;
 pub mod program;
 pub mod registry;
@@ -34,13 +41,20 @@ pub mod sight;
 pub mod policy;
 #[cfg(feature = "sound")]
 pub mod sound;
+#[cfg(feature = "tape")]
+pub mod film;
+#[cfg(feature = "tape")]
+pub mod tape;
+pub mod sqlite;
 pub mod startup;
 pub mod talk;
 pub mod text;
 pub mod theme;
+pub mod veil;
 pub mod window;
 
 pub use canvas::{rgb, rgba, Canvas, Color, Rect, Sprite};
+pub use dialog::Dialog;
 pub use input::Input;
 pub use motion::{Magnet, Scroll, Shuffle, Spot, Spring, Stretch};
 pub use shelf::{Icon, Shelf};
@@ -65,6 +79,32 @@ pub fn amount(bytes: u64) -> String {
     }
     let digits = if unit == 0 || value >= 100.0 { 0 } else if value >= 10.0 { 1 } else { 2 };
     format!("{value:.digits$} {}", UNITS[unit])
+}
+
+/// How long something runs: `0:42`, or `1:02:05`.
+pub fn length(seconds: u64) -> String {
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, minutes, seconds) => format!("{minutes}:{seconds:02}"),
+        (hours, minutes, seconds) => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
+}
+
+/// The day that is, in steps of 100 ns since 1601, and for today the time.
+pub fn date(stamp: u64) -> String {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let stamp = FILETIME { dwLowDateTime: stamp as u32, dwHighDateTime: (stamp >> 32) as u32 };
+    let (mut utc, mut at) = Default::default();
+    if unsafe { FileTimeToSystemTime(&stamp, &mut utc).and_then(|_| SystemTimeToTzSpecificLocalTime(None, &utc, &mut at)) }.is_err() {
+        return String::new();
+    }
+    let now = unsafe { GetLocalTime() };
+    if (at.wYear, at.wMonth, at.wDay) == (now.wYear, now.wMonth, now.wDay) {
+        return format!("Today {:02}:{:02}", at.wHour, at.wMinute);
+    }
+    format!("{} {} {}", at.wDay, MONTHS[(at.wMonth as usize).clamp(1, 12) - 1], at.wYear)
 }
 
 /// Shows a file in its folder. Kcord may be installed without Files.

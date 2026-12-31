@@ -1,10 +1,9 @@
 //! Plays a film: one thread for its pictures, one for its sound.
 
 use crate::card::smaller;
-use crate::clip::{with_films, Clip, Sound};
+use crate::clip::Clip;
 use crate::grab::Shot;
-use crate::press::SECOND;
-use kit::sound::{default_id, join_audio, Frame, Speaker};
+use kit::tape::with_media;
 use kit::Win;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -54,7 +53,7 @@ impl Player {
         let shown = Arc::new(Mutex::new(None));
         let (own, to) = (path.to_path_buf(), shown.clone());
         std::thread::spawn(move || {
-            if with_films(|| run(&own, &given, &to, bell)).is_err() {
+            if with_media(|| run(&own, &given, &to, bell)).is_err() {
                 bell.ring(FAILED, 0);
             }
         });
@@ -77,7 +76,7 @@ impl Player {
         let on = Arc::new(AtomicBool::new(true));
         let (path, still_on) = (self.path.clone(), on.clone());
         std::thread::spawn(move || {
-            let _ = with_films(|| sound(&path, from, to, &still_on));
+            let _ = kit::tape::play(&path, from, to, &still_on, |_| {});
         });
         self.playing = Some(on);
     }
@@ -176,33 +175,4 @@ fn run(path: &Path, orders: &Receiver<Order>, to: &Mutex<Option<Shot>>, bell: Be
             }
         }
     }
-}
-
-fn sound(path: &Path, from: i64, to: i64, on: &AtomicBool) -> Result<()> {
-    let sound = Sound::open(path)?;
-    let mut left = ((to - from) * kit::sound::RATE as i64 / SECOND).max(0) as usize;
-    let mut ready = std::collections::VecDeque::new();
-    let begins = sound.go(from)?;
-    if let Some((at, frames)) = begins {
-        let early = ((from - at).max(0) * kit::sound::RATE as i64 / SECOND) as usize;
-        ready.extend(frames.into_iter().skip(early));
-    }
-    join_audio();
-    let speaker = Speaker::open(&default_id(false).unwrap_or_default())?;
-    while on.load(Relaxed) && left > 0 {
-        while ready.len() < 4800 {
-            let Some((_, frames)) = sound.next()? else { break };
-            ready.extend(frames);
-        }
-        if ready.is_empty() {
-            break;
-        }
-        speaker.play(|room| {
-            for frame in room {
-                *frame = if left > 0 { ready.pop_front().unwrap_or_default() } else { Frame::default() };
-                left = left.saturating_sub(1);
-            }
-        })?;
-    }
-    Ok(())
 }

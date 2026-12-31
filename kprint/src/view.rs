@@ -248,7 +248,7 @@ impl Sheet {
             self.finish_typing();
         }
         match hot {
-            Hot::Close | Hot::Cancel => win.close(),
+            Hot::Close | Hot::Cancel => win.ask_to_close(),
             Hot::Before => self.turn(-1),
             Hot::After => self.turn(1),
             Hot::Fewer => self.choices.copies = (self.choices.copies - 1).max(1),
@@ -296,7 +296,7 @@ impl Sheet {
     fn key(&mut self, win: Win, key: VIRTUAL_KEY) {
         match key {
             VK_ESCAPE if self.types => self.finish_typing(),
-            VK_ESCAPE => win.close(),
+            VK_ESCAPE => win.ask_to_close(),
             VK_RETURN if self.types => self.finish_typing(),
             VK_RETURN => self.print(win),
             _ if self.types => {
@@ -348,7 +348,7 @@ impl View for Sheet {
                 self.choices.pages = self.pages.text().into();
             }
             Event::User(TOLD, ..) => self.hear(win),
-            Event::Timer(GONE) => win.close(),
+            Event::Timer(GONE) => win.ask_to_close(),
             Event::Close => kit::window::quit(),
             _ => {}
         }

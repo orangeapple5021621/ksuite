@@ -519,7 +519,7 @@ impl Calc {
 
     fn press(&mut self, win: Win, hot: Hot) {
         match hot {
-            Hot::Close => win.close(),
+            Hot::Close => win.ask_to_close(),
             Hot::Minimise => win.command(SC_MINIMIZE),
             Hot::Maximise => win.command(if win.maximised() { SC_RESTORE } else { SC_MAXIMIZE }),
             Hot::History => (self.shows_history, self.scroll) = (!self.shows_history, 0.0),

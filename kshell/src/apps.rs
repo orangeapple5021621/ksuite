@@ -211,22 +211,48 @@ pub const TASK_MANAGER: &str = "{F38BF404-1D43-42F2-9305-67DE0B28FC23}\\Taskmgr.
 
 const TERMINAL: &str = "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
 const CALCULATOR: &str = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+pub const STICKY: &str = "kstick.exe";
+const STICKY_NOTES: &str = "Microsoft.MicrosoftStickyNotes_8wekyb3d8bbwe!App";
+
+pub const CAMERA: &str = "kcam.exe";
+const WINDOWS_CAMERA: &str = "Microsoft.WindowsCamera_8wekyb3d8bbwe!App";
+
+pub const REMOTE: &str = "kremote.exe";
+const REMOTE_DESKTOP: &str = "Microsoft.Windows.RemoteDesktop";
+
+pub const RECORDER: &str = "krec.exe";
+const SOUND_RECORDER: &str = "Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe!App";
+
+const ALARMS: &str = "Microsoft.WindowsAlarms_8wekyb3d8bbwe!App";
 pub const NOTEPAD: &str = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
+
+pub const PHOTOS: &str = "Microsoft.Windows.Photos_8wekyb3d8bbwe!App";
+pub const PHOTO_VIEWER: &str = "kview.exe";
+
+pub const MEDIA_PLAYER: &str = "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic";
+pub const PLAYER: &str = "kplay.exe";
 
 pub const SNIPPING: &str = "ksnip.exe";
 const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
 
 /// The suite's own programs in the order they are first pinned: name, file, and the id of the program they replace.
 /// Those keep that id, so whatever was pinned before opens the new one.
-const SUITE: [(&str, &str, &str); 15] = [
+const SUITE: [(&str, &str, &str); 22] = [
     ("Files", "kfiles.exe", EXPLORER),
     ("Tangerine", "Tangerine\\Tangerine.exe", ""),
     ("Kcord", "kcord.exe", ""),
     ("Kify", "kmusic.exe", SPOTIFY),
     ("Notepad", "knote.exe", NOTEPAD),
+    ("Photos", PHOTO_VIEWER, PHOTOS),
+    ("Player", PLAYER, MEDIA_PLAYER),
     ("Paint", "kpaint.exe", ""),
     ("Calculator", "kcalc.exe", CALCULATOR),
+    ("Clock", crate::alarms::CLOCK, ALARMS),
+    ("Sticky Notes", STICKY, STICKY_NOTES),
+    ("Recorder", RECORDER, SOUND_RECORDER),
+    ("Camera", CAMERA, WINDOWS_CAMERA),
     ("Snipping Tool", SNIPPING, SNIPPING_TOOL),
+    ("Remote Desktop", REMOTE, REMOTE_DESKTOP),
     ("Terminal", "kterm.exe", TERMINAL),
     ("Task Manager", "ktask.exe", TASK_MANAGER),
     ("Settings", "ksettings.exe", SETTINGS),
@@ -366,6 +392,9 @@ pub fn execute(target: &str, verb: &str) {
 }
 
 pub fn execute_with(target: &str, arguments: &str, verb: &str) {
+    if let Some(app) = kit::app::packaged(target).filter(|_| kit::sight::is_desktop_ours()) {
+        return kit::app::open(app, arguments);
+    }
     let folder = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| HSTRING::from(p.as_os_str()));
     unsafe {
         let folder = folder.unwrap_or_default();

@@ -1789,7 +1789,7 @@ impl kit::View for Chat {
             Event::User(WM_HOTKEY, id, _) => return self.app.iter_mut().for_each(|app| app.key(id)),
             Event::User(END, ..) => return self.close(),
             Event::User(AROUND, ..) => return self.look_around(win, 150),
-            Event::User(WM_COPYDATA, _, l) => match kit::window::handed(l) {
+            Event::User(WM_COPYDATA, ..) => match win.handed() {
                 Some(files) => self.wake(win, &files),
                 None => return,
             },
