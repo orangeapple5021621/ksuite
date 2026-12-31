@@ -1,0 +1,7 @@
+/* The way to Kify's own window, next to who is signed in. */
+#ksuite-brush { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin: 0 4px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--k-quiet, #b3b3b3); -webkit-app-region: no-drag; transition: color .15s, transform .18s; }
+#ksuite-brush:hover { color: var(--k-accent, #fff); transform: scale(1.06); }
+#ksuite-brush:active { transform: scale(.94); }
+#ksuite-brush:focus-visible { outline: 2px solid var(--k-accent, #fff); }
+#ksuite-brush.is-stuck { animation: ksuite-stuck .4s; }
+@keyframes ksuite-stuck { 25%, 75% { transform: translateX(-3px); } 50% { transform: translateX(3px); } }

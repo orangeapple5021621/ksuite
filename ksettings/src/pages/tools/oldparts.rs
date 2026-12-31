@@ -43,7 +43,7 @@ const PARTS: [Part; 11] = [
 static WORK: Mutex<Vec<&str>> = Mutex::new(Vec::new());
 static CHANGED: AtomicBool = AtomicBool::new(false);
 
-fn build() -> u32 {
+pub fn build() -> u32 {
     text(MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|build| build.parse().ok()).unwrap_or(0)
 }
 

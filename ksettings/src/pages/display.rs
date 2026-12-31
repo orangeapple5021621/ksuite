@@ -77,6 +77,16 @@ pub fn read() -> Vec<Group> {
     groups
 }
 
+/// Each screen's name, how often a second it shows a new picture, and how often it could at this resolution.
+pub fn rates() -> Vec<(String, u32, u32)> {
+    screens().into_iter().filter_map(|screen| {
+        let now = mode(&screen.device, ENUM_CURRENT_SETTINGS)?;
+        let same = |other: &DEVMODEW| (other.dmPelsWidth, other.dmPelsHeight) == (now.dmPelsWidth, now.dmPelsHeight);
+        let most = modes(&screen.device).into_iter().filter(same).map(|mode| mode.dmDisplayFrequency).max()?;
+        Some((screen.name, now.dmDisplayFrequency, most.max(now.dmDisplayFrequency)))
+    }).collect()
+}
+
 fn night_light() -> Vec<Row> {
     let now = night::read();
     let span = (night::COOLEST - night::WARMEST) as f32;

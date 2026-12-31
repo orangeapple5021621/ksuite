@@ -49,8 +49,10 @@ mod tests {
 
     #[test]
     fn other_places_have_other_times() {
-        let hours = |zone| in_zone(zone).unwrap().0 as i32;
-        assert_eq!((hours("India Standard Time") * 60 + in_zone("India Standard Time").unwrap().1 as i32 - hours("UTC") * 60 - in_zone("UTC").unwrap().1 as i32).rem_euclid(1440), 330);
+        let minutes = |zone| in_zone(zone).map(|(hour, minute, _)| hour as i32 * 60 + minute as i32).unwrap();
+        // The clock may move on between the two.
+        let apart = (minutes("India Standard Time") - minutes("UTC")).rem_euclid(1440);
+        assert!((329..=330).contains(&apart), "{apart}");
         assert!(in_zone("Nowhere").is_none());
     }
 }

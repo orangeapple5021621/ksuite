@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 pub const SWITCH: &str = "--admin";
 
 /// Numbers in the registry of the PC: what they are called here, their key and their name.
-pub const NUMBERS: [(&str, &str, &str); 10] = [
+pub const NUMBERS: [(&str, &str, &str); 11] = [
     ("gpu scheduling", r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode"),
     ("fast startup", r"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled"),
     ("developer mode", r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock", "AllowDevelopmentWithoutDevLicense"),
@@ -25,6 +25,7 @@ pub const NUMBERS: [(&str, &str, &str); 10] = [
     ("processor share", r"SYSTEM\CurrentControlSet\Control\PriorityControl", "Win32PrioritySeparation"),
     ("restart after crash", r"SYSTEM\CurrentControlSet\Control\CrashControl", "AutoReboot"),
     ("crash dump", r"SYSTEM\CurrentControlSet\Control\CrashControl", "CrashDumpEnabled"),
+    ("one timer", r"SYSTEM\CurrentControlSet\Control\Session Manager\kernel", "GlobalTimerResolutionRequests"),
     ("remote help", r"SYSTEM\CurrentControlSet\Control\Remote Assistance", "fAllowToGetHelp"),
 ];
 
@@ -132,9 +133,14 @@ pub fn is_computer_name(name: &str) -> bool {
 
 /// Runs a command of Windows without its black window.
 pub fn quietly(program: &str, arguments: &[&str]) -> bool {
+    ending(program, arguments) == Some(0)
+}
+
+/// The same for commands that say more than whether it worked.
+pub fn ending(program: &str, arguments: &[&str]) -> Option<i32> {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
-    std::process::Command::new(program).args(arguments).creation_flags(NO_WINDOW).status().is_ok_and(|status| status.success())
+    std::process::Command::new(program).args(arguments).creation_flags(NO_WINDOW).status().ok()?.code()
 }
 
 #[cfg(test)]

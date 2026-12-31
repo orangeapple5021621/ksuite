@@ -10,7 +10,7 @@ use windows::core::*;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Security::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject, INFINITE};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, SW_SHOWNORMAL, MB_ICONINFORMATION};
@@ -80,18 +80,40 @@ fn original(target: &str, words: &[String]) -> bool {
     let and_words = |first: &[String]| first.iter().chain(words).cloned().collect::<Vec<_>>();
     let path = file.to_string_lossy().into_owned();
     match ending.as_str() {
-        "msc" => run(&system.join("mmc.exe"), &and_words(&[path])),
-        "cpl" => run(&system.join("rundll32.exe"), &and_words(&["shell32.dll,Control_RunDLL".into(), path])),
+        "msc" => run(&system.join("mmc.exe"), &and_words(&[path])).is_some(),
+        "cpl" => run(&system.join("rundll32.exe"), &and_words(&["shell32.dll,Control_RunDLL".into(), path])).is_some(),
         // Without its own copy this would only start itself again.
-        "exe" if removed(&whole).exists() => run(&file, words),
+        "exe" if removed(&whole).exists() => run(&file, words).map(|running| end_with(*running)).is_some(),
         _ => false,
     }
 }
 
 /// Some programs ask for the rights of an administrator, which only the shell can see to.
-fn run(program: &Path, words: &[String]) -> bool {
+fn run(program: &Path, words: &[String]) -> Option<Owned<HANDLE>> {
     let words = words.iter().map(|word| if word.contains(' ') { format!("\"{word}\"") } else { word.clone() }).collect::<Vec<_>>().join(" ");
-    unsafe { ShellExecuteW(None, None, &HSTRING::from(program.as_os_str()), &HSTRING::from(words), None, SW_SHOWNORMAL).0 as usize > 32 }
+    let (program, words) = (HSTRING::from(program.as_os_str()), HSTRING::from(words));
+    let mut start = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpFile: PCWSTR(program.as_ptr()),
+        lpParameters: PCWSTR(words.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        ShellExecuteExW(&mut start).ok()?;
+        Some(Owned::new(start.hProcess))
+    }
+}
+
+/// Scripts wait for a program and ask how it went, so the one in its place has to know, too.
+fn end_with(running: HANDLE) {
+    let mut code = 0;
+    unsafe {
+        WaitForSingleObject(running, INFINITE);
+        let _ = GetExitCodeProcess(running, &mut code);
+    }
+    std::process::exit(code as i32)
 }
 
 /// Not sure counts as yes.

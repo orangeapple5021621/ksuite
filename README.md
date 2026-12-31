@@ -21,13 +21,13 @@ Store. It is still a big change, so make a backup or a restore point first.
 |----------|-------------------------------------------------------------------|----------------|
 | `kshell` | the bar on every screen, Start, Alt+Tab, Win+Tab, notifications and the keyboard shortcuts, and what stands in for Explorer | about 4 MB |
 | `kfiles` | Files, its save and open windows, the right-click menus, and a desktop without Explorer | about 13 MB |
-| `ksettings` | Settings                                                       | about 8 MB     |
+| `ksettings` | Settings, and in `kcontrol` the Control Panel                  | about 8 MB     |
 | `ktask`  | Task Manager                                                      | about 8 MB     |
 | `knote`  | Notepad                                                           | about 7 MB     |
 | `kcalc`  | Calculator: standard, scientific, programmer, graphs, units and currencies, dates | about 7 MB |
 | `kpaint` | Paint: layers, 19 tools, 75 effects and adjustments               | about 16 MB    |
 | `kprint` | Print: a preview and everything there is to choose, for pictures and text, on paper or as a PDF | nothing, unless it is in use |
-| `kway` | Stands where screens of Windows stood, such as the Control Panel, and opens the page of Settings for them | nothing |
+| `kway` | Stands where screens of Windows stood and opens ours for them: the Control Panel in `kcontrol`, everything else in Settings | nothing |
 | `ksnip`  | Snipping Tool: areas, windows, free shapes, text and colours off the screen, films, and drawing on all of it | nothing, unless it is in use |
 | `kterm`  | Terminal: tabs, splits, looks, pictures and GIFs behind the text  | about 13 MB    |
 | `kcord`  | Kcord: a program of our own for Discord, with calls, looks and plugins | about 14 MB |
@@ -210,6 +210,8 @@ without opening a window. `KSUITE_SCALE=1.5` makes a program draw as on a screen
 - `TANGERINE_HOME` is another folder for everything it keeps, for trying things out.
 - **Links that open other programs**, such as Roblox's "Play": the engine drops them, so `outside.rs` asks and opens them. It keeps
   what was allowed for good where Chromium does. Kinds that reach into Windows itself are never opened.
+- **WebGL** has a page of its own (`webgl.rs`, `tangerine://home/webgl`): it tries it out, names the graphics card, and can lift Chromium's list
+  of cards that it does not trust, or switch 3D off. The choice is a file beside the profile, because the engine wants to know before it starts.
 - **One engine for the browser and for Kcord.** Discord's own app in Kcord is one more page of the Tangerine that is running (`web.rs`), in
   a folder of its own beside the browser's (`User Data\Kcord`). Whichever of the two starts first runs the engine (`turn.rs`), the other
   one joins it, and it ends when the last window and Kcord's page are gone. Kcord and Tangerine talk through two pipes that Kcord makes
@@ -286,7 +288,9 @@ how Discord should be shown, and nothing is sent to Discord before that.
   They are not in this source or in the installer: Kify fetches their official releases once, checks their SHA-256 and lets Spicetify
   work on a copy of Spotify's pages (`plugins.rs`). They are programs by other people that can see everything in Spotify, and each has a
   switch. Spotify takes a change over when it starts anew.
-- Kify and Spotify are one entry in Start and Alt+Tab. The looks open from the brush in the bar's music card.
+- Kify and Spotify are one entry in Start and Alt+Tab. The looks open from the brush in Spotify, next to your picture, and from the one in
+  the bar's music card. Spotify's page can start no program, so it asks the bar (`kshell/src/brush.rs`), which listens on this PC only and
+  for one address that nobody else knows (`kit/src/door.rs`).
 - While Spotify is not in front, the bar has Windows take back the memory it doesn't need (`kshell/src/thrift.rs`): 673 MB became 93 MB here.
 - The Soundboard needs no driver from anyone else. `kmic` is a sound effect (an APO) that Windows' own sound engine loads. The installer
   copies it to `C:\Program Files\K Suite`, tells Windows about it and allows effects that Microsoft has not signed
@@ -324,7 +328,8 @@ how Discord should be shown, and nothing is sent to Discord before that.
   when the network changes. Remove the word `mullvad` from `settings.txt` to hide it.
 - Settings covers what people change most, with a page "Tools" for what used to be in the Control Panel and its consoles: devices and
   drivers, disks, services, tasks, events, accounts, variables, Windows' features, restore points, network cards, VPN, power plans,
-  visual effects, mouse pointers, saved passwords, certificates and controllers. Printers are under Devices, the hotspot under
+  visual effects, mouse pointers, saved passwords, certificates, controllers, databases, shared components, drives in the network, a check
+  of all drivers and a stick that starts a broken PC (`pages/tools/rescue.rs`). Printers are under Devices, the hotspot under
   Network, PIN, fingerprint and face under Account. When another program opens Windows' Settings, the bar hides that window
   and shows ours at the same page (`kshell/src/usurp.rs`). A new resolution or refresh rate goes back by itself after
   12 seconds without a "Keep".
@@ -350,7 +355,8 @@ how Discord should be shown, and nothing is sent to Discord before that.
   buttons are on its own window (`SetPropW`). It follows Windows' "Animation effects" switch.
 - No folder opens in an Explorer window any more. Folders, drives, Win+E and the Recycle Bin are sent to Files in the
   registry; what still starts `explorer.exe` itself is made invisible while its window appears, and closed once Files
-  shows the same place (`kshell/src/adopt.rs`). The Control Panel and the inside of zip files keep Explorer's window.
+  shows the same place (`kshell/src/adopt.rs`). The Control Panel becomes ours in the same way. Only the inside of zip files keeps
+  Explorer's window.
 - Programs that save or open a file get Files too: `kpick.dll` stands in for Windows' two dialog objects, for this user
   only, and starts `kfiles --pick`. Older programs, and those that were open before the suite was installed, still make
   Windows' own window; the bar keeps that one invisible, shows Files and hands the choice to it (`kshell/src/dialogs.rs`).

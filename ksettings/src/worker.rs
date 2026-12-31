@@ -45,6 +45,17 @@ pub fn go(page: Page) {
     let _ = unsafe { PostMessageW(Some(window()), GO, WPARAM(page as usize), LPARAM(0)) };
 }
 
+/// The row that lights up on the page that is shown next.
+static SOUGHT: Mutex<Option<&'static str>> = Mutex::new(None);
+
+pub fn seek(row: &'static str) {
+    *SOUGHT.lock().unwrap() = Some(row).filter(|row| !row.is_empty());
+}
+
+pub fn sought() -> Option<&'static str> {
+    SOUGHT.lock().unwrap().take()
+}
+
 pub fn close() {
     let _ = unsafe { PostMessageW(Some(window()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }

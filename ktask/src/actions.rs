@@ -1,9 +1,8 @@
 //! Ending programs.
 
 use crate::sample::Program;
+pub use kit::program::end;
 use windows::core::*;
-use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
@@ -34,19 +33,6 @@ pub fn end_each(ids: impl Iterator<Item = u32>) {
 pub fn ask_as_admin(arguments: &str) {
     if let Ok(own) = std::env::current_exe() {
         open(&own.to_string_lossy(), arguments, true);
-    }
-}
-
-/// Exit code 1 tells Windows and the bar that Explorer did not mean to end, so one of them starts it again.
-pub fn end(id: u32) -> bool {
-    unsafe {
-        let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, id) else {
-            // Gone already, for example because its parent closed it.
-            return OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).map(|p| CloseHandle(p)).is_err();
-        };
-        let ended = TerminateProcess(process, 1).is_ok();
-        let _ = CloseHandle(process);
-        ended
     }
 }
 

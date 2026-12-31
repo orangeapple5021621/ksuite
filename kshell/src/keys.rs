@@ -368,6 +368,11 @@ pub fn alt_is_held() -> bool {
     unsafe { held(VK_MENU) }
 }
 
+/// Whether one of these is down, or was since this was last asked.
+pub fn was_pressed(keys: &[VIRTUAL_KEY]) -> bool {
+    keys.iter().fold(false, |pressed, key| pressed | (unsafe { GetAsyncKeyState(key.0 as i32) } != 0))
+}
+
 unsafe fn held(key: VIRTUAL_KEY) -> bool {
     GetAsyncKeyState(key.0 as i32) < 0
 }

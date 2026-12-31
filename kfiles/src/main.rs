@@ -122,7 +122,7 @@ fn show_place(place: Place) {
         }
         Place::Start => show(view::first_folder(), None),
         Place::Bin => show(folder_named("shell:RecycleBinFolder"), None),
-        Place::Other => {}
+        Place::Panel(_) | Place::Other => {}
     }
 }
 

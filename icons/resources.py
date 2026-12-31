@@ -135,6 +135,26 @@ def chat(size):
     return picture.resize((size, size), Image.LANCZOS)
 
 
+def levels(size):
+    """Three sliders on the suite's dark square, the middle one orange."""
+    zoom = 8
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=(29, 29, 31, 255))
+    left, wide = round(size * 0.22), size - 2 * round(size * 0.22)
+    thick, knob = max(1, round(size * 0.055)), max(3, round(size * 0.155))
+    step = max(knob + 1, round(size * 0.205))
+    for i, at in enumerate((0.72, 0.28, 0.58)):
+        middle = size / 2 + (i - 1) * step
+        ink = (255, 122, 26, 255) if i == 1 else (255, 255, 255, 255)
+        top = round(middle - thick / 2)
+        draw.rounded_rectangle((left * zoom, top * zoom, (left + wide) * zoom - 1, (top + thick) * zoom - 1), thick * zoom / 2, fill=(110, 110, 118, 255))
+        x, y = left + round((wide - knob) * at), top + thick / 2 - knob / 2
+        draw.ellipse((x * zoom, y * zoom, (x + knob) * zoom - 1, (y + knob) * zoom - 1), fill=ink)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
 def fruit(size):
     """The orange, as the browser's and the installer's own code draws it."""
     drawn = subprocess.run(['cargo', 'run', '-q', '-p', 'fruit', '--example', 'raw', '--', str(size)], cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), stdout=subprocess.PIPE, check=True)
@@ -196,6 +216,7 @@ write('kpaint', 'Paint', [paint(n) for n in SIZES])
 write('kfiles', 'Files', [folder(n) for n in SIZES])
 write('kmusic', 'Kify', [glyph(0xEC4F, n) for n in SIZES])
 write('ksettings', 'Settings', [glyph(0xE713, n) for n in SIZES])
+write('kcontrol', 'Control Panel', [levels(n) for n in SIZES])
 write('ksound', 'Soundboard', [sound(n) for n in SIZES])
 write('kprint', 'Print', [glyph(0xE749, n) for n in SIZES])
 # It stands in many places, and nobody looks at it for long.

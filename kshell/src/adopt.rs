@@ -1,6 +1,7 @@
 //! Turns an Explorer window into a Files window. Windows asks Files for folder windows in the first place
 //! (see `kfiles/src/host.rs`), so this is for the few that come another way, such as from administrators.
 
+use kpanel::ways::{lead, Way};
 use kpick::place::{path_of, Place};
 use crate::{dialogs, snips, usurp};
 use std::path::PathBuf;
@@ -133,6 +134,9 @@ pub fn adopt(window: HWND) {
         }
         std::thread::sleep(Duration::from_millis(25));
     };
+    if let (Place::Panel(ref class), _) = shown {
+        return if instead_of_panel(class.as_deref()) { close(window) } else { show(window) };
+    }
     let mut files = match kit::sibling("kfiles.exe") {
         Some(program) => std::process::Command::new(program),
         None => return show(window),
@@ -142,7 +146,7 @@ pub fn adopt(window: HWND) {
         (Place::Folder(ref folder), None) => _ = files.arg(folder),
         (Place::Start, _) => {}
         (Place::Bin, _) => _ = files.arg("shell:RecycleBinFolder"),
-        (Place::File(_) | Place::Other, _) => return show(window),
+        (Place::File(_) | Place::Panel(_) | Place::Other, _) => return show(window),
     }
     if files.spawn().is_ok() {
         if let (Place::Folder(_), None) = shown {
@@ -154,6 +158,23 @@ pub fn adopt(window: HWND) {
     } else {
         show(window);
     }
+}
+
+/// Opens our Control Panel at the item of `class`, if it has one.
+fn instead_of_panel(class: Option<&str>) -> bool {
+    if kit::settings::Settings::load().text("replace settings") == "no" {
+        return false;
+    }
+    let words = match class {
+        // Such as "Microsoft.PowerOptions".
+        Some(class) => match kit::registry::text(kit::registry::MACHINE, &format!(r"SOFTWARE\Classes\CLSID\{class}"), "System.ApplicationName") {
+            Some(name) => vec!["/name".to_string(), name],
+            None => return false,
+        },
+        None => Vec::new(),
+    };
+    let Way::Program(program, told) = lead("control.exe", &words) else { return false };
+    kit::sibling(program).is_some_and(|program| std::process::Command::new(program).args(told).spawn().is_ok())
 }
 
 pub fn close(window: HWND) {

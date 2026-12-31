@@ -13,7 +13,7 @@ mod store;
 
 pub use session::{addresses, forget_unused, windows};
 
-use crate::{home, home_folder, tabs};
+use crate::{home, home_folder, tabs, webgl};
 use cef::*;
 use find::Profile;
 use marks::{Mark, Marks};
@@ -27,6 +27,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The switch of a Tangerine that waits for the one before it to end.
 pub const SWITCH: &str = "--bring";
 const DONE: &str = "tangerine://home/bring/done";
+/// Pages that lead to a new start, and are not opened a second time after it.
+const OWN: [&str; 2] = ["tangerine://home/bring", webgl::ADDRESS];
 
 static LEAVES: AtomicBool = AtomicBool::new(false);
 /// What is opened once everything is in place.
@@ -80,7 +82,7 @@ pub fn page(address: &str, pass: &str) -> Option<String> {
 
 fn shown(what: &str, all: Vec<Value>, pass: &str) -> String {
     let all = json!({ "what": what, "all": all, "pass": pass }).to_string();
-    include_str!("../bring.html").replace("{fruit}", &home::fruit()).replace("{all}", &home::quoted(&all))
+    include_str!("../bring.html").replace("{style}", home::STYLE).replace("{fruit}", &home::fruit()).replace("{all}", &home::quoted(&all))
 }
 
 fn offers() -> Vec<Value> {
@@ -103,7 +105,16 @@ fn begin(asked: &str) -> Result<()> {
     if from.is_empty() || what.is_empty() {
         return Err(Error::other("nothing was chosen"));
     }
-    replace(&wish(), json!({ "from": from, "what": what }).to_string().as_bytes())?;
+    leave_for(json!({ "from": from, "what": what, "then": DONE }))
+}
+
+/// Closes Tangerine and comes back with the same tabs and `then`, which has to be one of our own pages.
+pub fn start_again(then: &str) {
+    let _ = leave_for(json!({ "then": then }));
+}
+
+fn leave_for(wanted: Value) -> Result<()> {
+    replace(&wish(), wanted.to_string().as_bytes())?;
     post_delayed_task(ThreadId::UI, Some(&mut Leave::new()), 600);
     Ok(())
 }
@@ -114,7 +125,7 @@ wrap_task! {
     impl Task {
         fn execute(&self) {
             let Some(mut asked) = parsed(&wish()) else { return };
-            asked["tabs"] = tabs::addresses().into_iter().filter(|address| !address.starts_with("tangerine://home/bring")).collect::<Vec<_>>().into();
+            asked["tabs"] = tabs::addresses().into_iter().filter(|address| !OWN.iter().any(|own| address.starts_with(own))).collect::<Vec<_>>().into();
             if replace(&wish(), asked.to_string().as_bytes()).is_ok() {
                 LEAVES.store(true, Relaxed);
                 tabs::close_all();
@@ -147,11 +158,14 @@ pub fn run() {
     let _ = std::fs::remove_file(wish());
     let has = |list: &str, one: &str| asked[list].as_array().is_some_and(|all| all.iter().any(|other| other == one));
     let chosen: Vec<Profile> = find::all().into_iter().filter(|from| has("from", &from.key())).collect();
-    let done: Vec<Value> = chosen.iter().map(|from| bring(from, &own(), &|what| has("what", what))).collect();
-    let _ = replace(&told(), Value::from(done).to_string().as_bytes());
+    if !chosen.is_empty() {
+        let done: Vec<Value> = chosen.iter().map(|from| bring(from, &own(), &|what| has("what", what))).collect();
+        let _ = replace(&told(), Value::from(done).to_string().as_bytes());
+    }
+    let then = asked["then"].as_str().filter(|then| then.starts_with(home::ADDRESS)).unwrap_or(DONE);
     let tabs = asked["tabs"].as_array().into_iter().flatten().filter_map(|tab| tab.as_str().map(String::from));
     if let Ok(mut next) = NEXT.lock() {
-        *next = tabs.chain([DONE.into()]).collect();
+        *next = tabs.chain([then.into()]).collect();
     }
 }
 

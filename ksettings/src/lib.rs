@@ -1,4 +1,4 @@
-#![windows_subsystem = "windows"]
+//! Settings and the Control Panel: two programs that share their pages.
 
 mod admin;
 mod audio;
@@ -26,11 +26,40 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const TITLE: &str = "Settings";
+/// Which of the two programs this is.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Program {
+    Settings,
+    Panel,
+}
 
-fn main() {
+impl Program {
+    fn title(self) -> PCWSTR {
+        match self {
+            Self::Settings => w!("Settings"),
+            Self::Panel => w!("Control Panel"),
+        }
+    }
+
+    fn start(self) -> Page {
+        match self {
+            Self::Settings => Page::Display,
+            Self::Panel => Page::Panel,
+        }
+    }
+
+    fn size(self) -> (i32, i32) {
+        match self {
+            Self::Settings => (view::WIDTH, view::HEIGHT),
+            Self::Panel => view::PANEL,
+        }
+    }
+}
+
+pub fn main(program: Program) {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    pages::belong_to(program);
     match arguments[..] {
         ["--shot", what, path] => view::shot(what, path),
         [admin::SWITCH, ref change @ ..] => {
@@ -39,31 +68,38 @@ fn main() {
         }
         ["registry", file] => {
             pages::tools::registry::take_in(file);
-            run(Some(Page::Registry), false);
+            run(program, Some(Page::Registry), None, false);
         }
-        [page, ..] => run(Page::named(page), true),
-        [] => run(None, true),
+        [page, ..] => match pages::panel::named(page).filter(|_| program == Program::Panel) {
+            Some((item, page, row)) => {
+                worker::seek(row);
+                run(program, Some(page), Some(item), true);
+            }
+            None => run(program, Page::named(page), None, true),
+        },
+        [] => run(program, None, None, true),
     }
 }
 
 /// Goes on in the window that is there already, if it may.
-fn run(page: Option<Page>, may_share: bool) {
+fn run(program: Program, page: Option<Page>, item: Option<usize>, may_share: bool) {
     kit::window::init();
     unsafe {
-        if let Some(open) = FindWindowW(w!("ksuite"), w!("Settings")).ok().filter(|_| may_share) {
+        if let Some(open) = FindWindowW(w!("ksuite"), program.title()).ok().filter(|_| may_share) {
             if IsIconic(open).as_bool() {
                 let _ = ShowWindow(open, SW_RESTORE);
             }
             if let Some(page) = page {
-                let _ = PostMessageW(Some(open), worker::GO, WPARAM(page as usize), LPARAM(0));
+                let _ = PostMessageW(Some(open), worker::GO, WPARAM(page as usize), LPARAM(item.map_or(0, |item| item as isize + 1)));
             }
             let _ = SetForegroundWindow(open);
             return;
         }
     }
     kit::settings::Settings::load();
-    let page = page.unwrap_or(Page::Display);
-    let Ok(win) = Win::framed(TITLE, view::WIDTH, view::HEIGHT, Box::new(View::new(page))) else { return };
+    let (page, (w, h)) = (page.unwrap_or(program.start()), program.size());
+    let title = unsafe { program.title().to_string() }.unwrap_or_default();
+    let Ok(win) = Win::framed(&title, w, h, Box::new(View::new(page))) else { return };
     worker::start(win.hwnd);
     worker::load(page);
     win.lively(kit::act::HOME);

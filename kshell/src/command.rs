@@ -15,10 +15,10 @@ const HISTORY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMR
 const ORDER: &str = "MRUList";
 const END: &str = "\\1";
 /// What people have always typed here, and our program for it.
-const KNOWN: [(&str, &str); 9] = [
+const KNOWN: [(&str, &str); 10] = [
     ("explorer", "kfiles.exe"), ("mspaint", "kpaint.exe"), ("pbrush", "kpaint.exe"), ("notepad", "knote.exe"),
     ("snippingtool", "ksnip.exe"), ("taskmgr", "ktask.exe"), ("wt", "kterm.exe"), ("write", "knote.exe"),
-    ("calc", "kcalc.exe"),
+    ("calc", "kcalc.exe"), ("control", "kcontrol.exe"),
 ];
 /// The same for pages of Settings. Windows Home has only the first of these programs.
 const PAGES: [(&str, &str); 3] = [("regedit", "registry"), ("gpedit.msc", "policies"), ("secpol.msc", "rules")];

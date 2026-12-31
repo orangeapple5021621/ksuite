@@ -1,11 +1,13 @@
-//! Alt+Tab: the open windows as icons in one panel, and a highlight that glides between them.
+//! Alt+Tab: the open windows as icons in one panel, and a highlight that glides between them. A right-click on one
+//! offers to end it, which is also there after Alt was let go.
 
 use crate::keys::{self, Turn};
 use crate::running::{self, Task};
 use kit::window::{pointer, screen_at, switch_to};
 use kit::{rgba, theme, Align, Button, Canvas, Event, Rect, Spring, Stretch, Sprite, Style, Text, View, Win};
 use std::sync::Arc;
-use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const ICONS: u32 = WM_APP + 11;
@@ -25,6 +27,11 @@ const NARROWEST: f32 = 340.0;
 const MARGIN: f32 = 64.0;
 
 const TITLE: Style = Style::ui(14.0, 600);
+
+/// The button that ends a program, and how far it sits below the middle of the icon.
+const END: (f32, f32) = (84.0, 30.0);
+const END_DOWN: f32 = 24.0;
+const END_WORDS: Style = Style::ui(12.5, 600);
 
 struct Item {
     task: Task,
@@ -81,6 +88,10 @@ pub struct Switcher {
     height: Spring,
     open: Spring,
     closing: bool,
+    /// The window that the button to end it is shown for, how far it has come up, and whether the pointer is on it.
+    ending: Option<HWND>,
+    end: Spring,
+    on_end: bool,
     /// It closes because a window was chosen, not because the user changed their mind.
     switched: bool,
     cursor: POINT,
@@ -187,6 +198,11 @@ impl Switcher {
         }
         let columns = panel(count).0;
         match turn {
+            // The button waits for the hand to get there.
+            Turn::Go if self.ending.is_some() => return,
+            _ => self.ending = None,
+        }
+        match turn {
             Turn::Next | Turn::Right => self.choose(win, (self.chosen + 1) % count, false),
             Turn::Back | Turn::Left => self.choose(win, (self.chosen + count - 1) % count, true),
             Turn::Up if self.chosen >= columns => self.choose(win, self.chosen - columns, true),
@@ -221,6 +237,30 @@ impl Switcher {
         }
     }
 
+    fn offer_end(&mut self, win: Win, index: usize) {
+        let window = self.items[index].task.window;
+        self.ending = Some(window).filter(|window| self.ending != Some(*window));
+        (self.end, self.on_end) = (Spring::default(), false);
+        self.choose(win, index, index < self.chosen);
+        // What was pressed before does not count.
+        self.is_dismissed(win);
+        win.redraw();
+    }
+
+    fn end_button(&self) -> Option<Rect> {
+        let item = self.items.iter().find(|item| Some(item.task.window) == self.ending)?;
+        Some(Rect::around(item.x.to, item.y.to + END_DOWN, END.0, END.1))
+    }
+
+    /// Whether something beside the panel was clicked, or Esc was pressed. Without Alt, nobody else says so.
+    fn is_dismissed(&self, win: Win) -> bool {
+        let (x, y) = win.inside(pointer());
+        let (w, h) = win.size();
+        let is_inside = Rect::around(w / 2.0, h / 2.0, self.width.to, self.height.to).has(x, y);
+        let (is_clicked, is_left) = (keys::was_pressed(&[VK_LBUTTON, VK_RBUTTON]), keys::was_pressed(&[VK_ESCAPE]));
+        is_left || is_clicked && !is_inside
+    }
+
     fn finish(&mut self, win: Win, switch: bool) {
         win.stop_timer(REVEAL);
         win.stop_timer(WATCH);
@@ -245,6 +285,9 @@ impl Switcher {
         if self.items.len() == count {
             return;
         }
+        if self.end_button().is_none() {
+            self.ending = None;
+        }
         let count = self.items.len();
         if count == 0 {
             return self.finish(win, false);
@@ -264,10 +307,17 @@ impl Switcher {
         self.items.iter().position(|item| Rect::around(item.x.to, item.y.to, CELL, CELL).has(x, y))
     }
 
+    fn is_on_end(&self, win: Win, x: f32, y: f32) -> bool {
+        let (w, h) = win.size();
+        self.end_button().is_some_and(|button| button.has(x - w / 2.0, y - h / 2.0))
+    }
+
     /// Returns true while something moves.
     fn advance(&mut self, dt: f32) -> bool {
         let mut moving = if self.closing { self.open.step(dt, 0.15, 1.0) } else { self.open.step(dt, 0.26, 0.78) };
         moving |= self.glow.step(dt) | self.change.step(dt, 0.22, 1.0);
+        self.end.to = self.ending.is_some() as u8 as f32;
+        moving |= self.end.step(dt, 0.22, 0.72);
         moving |= self.width.step(dt, 0.30, 0.9) | self.height.step(dt, 0.30, 0.9);
         for (i, item) in self.items.iter_mut().enumerate() {
             item.chosen.to = (self.chosen == i) as u8 as f32;
@@ -306,7 +356,8 @@ impl Switcher {
                 size *= 1.0 + 0.45 * (1.0 - seen) * picked.clamp(0.0, 1.0);
             }
             let at = zoomed(Rect::around(item.x.x, item.y.x - 1.5 * picked, size, size));
-            let fade = seen * item.arrive.x.clamp(0.0, 1.0);
+            let is_ending = self.ending == Some(item.task.window);
+            let fade = seen * item.arrive.x.clamp(0.0, 1.0) * if is_ending { 1.0 - 0.55 * self.end.x.clamp(0.0, 1.0) } else { 1.0 };
             match &item.icon {
                 Some(icon) => {
                     c.sprite_shadow(icon, at, at.w * 0.07, rgba(0x000000, 84).fade(fade));
@@ -319,6 +370,16 @@ impl Switcher {
                     text.draw(c, "\u{E737}", Style::icon(24.0), disc.centre(), Align::Centre, theme::muted().fade(fade));
                 }
             }
+        }
+
+        if let Some(button) = self.end_button() {
+            let (up, grown) = (self.end.x.clamp(0.0, 1.0), 0.8 + 0.2 * self.end.x);
+            let at = zoomed(Rect::around(button.centre().0, button.centre().1, button.w * grown, button.h * grown));
+            let red = if self.on_end { theme::danger().towards(theme::WHITE, 0.14) } else { theme::danger() };
+            c.shadow(Rect { y: at.y + 3.0, ..at }, at.h / 2.0, 10.0, rgba(0x000000, 90).fade(seen * up));
+            c.fill(at, at.h / 2.0, red.fade(seen * up));
+            let text = self.text.get_or_insert_with(Text::new);
+            text.draw(c, "End task", END_WORDS, at.centre(), Align::Centre, theme::WHITE.fade(seen * up));
         }
 
         let y = back.bottom() - FOOTER * zoom / 2.0 - 3.0;
@@ -354,10 +415,21 @@ impl View for Switcher {
             }
             Event::Timer(WATCH) => {
                 // Locking the PC and the like can swallow the moment Alt is let go.
-                if keys::alt_is_held() { self.tidy(win) } else { self.finish(win, true) }
+                match self.ending {
+                    _ if keys::alt_is_held() => self.tidy(win),
+                    None => self.finish(win, true),
+                    Some(_) if self.is_dismissed(win) => self.finish(win, false),
+                    Some(_) => self.tidy(win),
+                }
             }
             Event::Shown(false) if self.closing => *self = Self::default(),
             _ if self.closing => {}
+            Event::Move(x, y) if self.ending.is_some() => {
+                let is_on = self.is_on_end(win, x, y);
+                if std::mem::replace(&mut self.on_end, is_on) != is_on {
+                    win.redraw();
+                }
+            }
             Event::Move(x, y) => {
                 // The panel can open right under a cursor that nobody is moving.
                 let now = cursor();
@@ -365,6 +437,18 @@ impl View for Switcher {
                     if let Some(index) = self.at(win, x, y) {
                         self.choose(win, index, index < self.chosen);
                     }
+                }
+            }
+            Event::Up(Button::Left, x, y) if self.is_on_end(win, x, y) => {
+                self.ending.take().into_iter().for_each(running::end);
+                if !keys::alt_is_held() {
+                    self.finish(win, false);
+                }
+                win.redraw();
+            }
+            Event::Up(Button::Right, x, y) => {
+                if let Some(index) = self.at(win, x, y) {
+                    self.offer_end(win, index);
                 }
             }
             Event::Up(Button::Left, x, y) => {
@@ -400,7 +484,7 @@ fn sample(count: usize) -> Vec<Task> {
     names.take(count).map(|app| Task::sample(app.name, app.path)).collect()
 }
 
-/// `--shot-switch COUNT[,open=MS|glide=MS|leave=MS]`: draws the panel without opening a window.
+/// `--shot-switch COUNT[,open=MS|glide=MS|leave=MS|end=MS]`: draws the panel without opening a window.
 pub fn shot(scene: &str, path: &str) -> std::io::Result<()> {
     kit::settings::Settings::load();
     let (count, moment) = scene.split_once(',').unwrap_or((scene, ""));
@@ -421,6 +505,14 @@ pub fn shot(scene: &str, path: &str) -> std::io::Result<()> {
             run(&mut switcher, 1500.0);
             switcher.chosen = (switcher.chosen + 1) % switcher.items.len();
             switcher.point_out(false);
+            run(&mut switcher, ms);
+        }
+        "end" => {
+            // Made-up windows are all the same one, so only the chosen one may stay so.
+            let chosen = switcher.chosen;
+            switcher.items[chosen].task.window = HWND(1 as *mut _);
+            run(&mut switcher, 1500.0);
+            switcher.ending = Some(switcher.items[chosen].task.window);
             run(&mut switcher, ms);
         }
         "leave" => {
@@ -489,6 +581,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_end_button_stays_inside_the_panel_and_on_its_own_icon() {
+        for wanted in [1, 2, 5, 11, 12, 33] {
+            let mut switcher = Switcher::with(sample(wanted), 0);
+            let count = switcher.items.len();
+            let (_, width, height) = panel(count);
+            for i in 0..count {
+                switcher.items[i].task.window = HWND((i + 1) as *mut _);
+            }
+            for i in 0..count {
+                switcher.ending = Some(switcher.items[i].task.window);
+                let button = switcher.end_button().expect("no button");
+                let (x, y) = button.centre();
+                assert!(x.abs() + button.w / 2.0 <= width / 2.0 && y.abs() + button.h / 2.0 <= height / 2.0, "{i} of {count} sticks out");
+                let covered = switcher.items.iter().filter(|item| Rect::around(item.x.to, item.y.to, CELL, CELL).has(x, y)).count();
+                assert_eq!(covered, 1, "{i} of {count} lies on a neighbour");
+            }
+        }
+        let mut switcher = Switcher::with(sample(3), 0);
+        switcher.ending = Some(HWND(0x7FFF_FFF0 as *mut _));
+        assert!(switcher.end_button().is_none(), "a window that is gone has no button");
+    }
+
     /// The whole way with real windows, on a hidden desktop so nothing shows on the user's screen.
     #[test]
     fn switches_between_real_windows() {
@@ -503,9 +618,16 @@ mod tests {
             kit::window::init();
             let style = WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MINIMIZE;
             let window = |name: PCWSTR| CreateWindowExW(WINDOW_EX_STYLE(0), w!("Static"), name, style, 0, 0, 300, 200, None, None, None, None).unwrap();
-            let windows = [w!("one"), w!("two"), w!("three")].map(|name| window(name).0 as isize);
+            let windows = [w!("one"), w!("two"), w!("three")].map(|name| {
+                let window = window(name);
+                // The first one otherwise stays hidden if the test itself was started that way.
+                let _ = ShowWindow(window, SW_SHOWMINNOACTIVE);
+                window.0 as isize
+            });
             let switcher = create().unwrap().hwnd.0 as isize;
-            let order: Vec<_> = running::list().iter().map(|task| task.window.0 as isize).collect();
+            let tasks = running::list();
+            let names: Vec<String> = tasks.iter().map(|task| task.title.clone()).collect();
+            let order: Vec<_> = tasks.iter().map(|task| task.window.0 as isize).collect();
 
             let hand = std::thread::spawn(move || {
                 let handle = |window: isize| HWND(window as *mut _);
@@ -532,14 +654,15 @@ mod tests {
                 wait(600);
                 let (left, after_hold) = (!shown(), open());
                 PostThreadMessageW(GetWindowThreadProcessId(handle(switcher), None), WM_QUIT, WPARAM(0), LPARAM(0)).unwrap();
-                (order.len(), flashed, after_tap, appeared, left, after_hold)
+                (names, flashed, after_tap, appeared, left, after_hold)
             });
             kit::window::run();
             let _ = windows;
             hand.join().unwrap()
         });
-        let (count, flashed, after_tap, appeared, left, after_hold) = screen.join().unwrap();
-        assert_eq!(count, 3);
+        let (mut names, flashed, after_tap, appeared, left, after_hold) = screen.join().unwrap();
+        names.sort_unstable();
+        assert_eq!(names, ["one", "three", "two"]);
         assert!(!flashed, "a quick tap must not show the panel");
         assert_eq!(after_tap, [true, false, false], "a quick tap goes to the last used window");
         assert!(appeared && left, "the panel appeared: {appeared}, and left again: {left}");

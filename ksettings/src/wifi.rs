@@ -65,6 +65,63 @@ fn way(is_secured: bool, algorithm: DOT11_AUTH_ALGORITHM) -> Way {
     }
 }
 
+/// How the wireless network in use is received.
+pub struct Reception {
+    /// Of 100.
+    pub signal: u32,
+    /// Such as 5 GHz, in thousandths of a gigahertz.
+    pub frequency: u32,
+    /// What card and router have agreed on, in kilobits per second.
+    pub speed: u32,
+}
+
+impl Reception {
+    pub fn read() -> Option<Self> {
+        let client = Client::open()?;
+        client.cards().into_iter().find_map(|card| {
+            let link: WLAN_CONNECTION_ATTRIBUTES = client.ask(&card.InterfaceGuid, wlan_intf_opcode_current_connection)?;
+            let link = link.wlanAssociationAttributes;
+            Some(Self { signal: link.wlanSignalQuality, frequency: client.frequency(&card.InterfaceGuid, link.dot11Bssid)?, speed: link.ulRxRate })
+        })
+    }
+
+    pub fn band(&self) -> &'static str {
+        match self.frequency {
+            ..3000 => "2.4 GHz",
+            3000..5925 => "5 GHz",
+            _ => "6 GHz",
+        }
+    }
+}
+
+impl Client {
+    fn ask<T: Copy>(&self, card: &GUID, what: WLAN_INTF_OPCODE) -> Option<T> {
+        let (mut size, mut found) = (0, std::ptr::null_mut());
+        unsafe {
+            if WlanQueryInterface(self.0, card, what, None, &mut size, &mut found, None) != 0 {
+                return None;
+            }
+            let value = (size as usize >= size_of::<T>()).then(|| found.cast::<T>().read_unaligned());
+            WlanFreeMemory(found);
+            value
+        }
+    }
+
+    /// Where the sender with this address is heard, in megahertz.
+    fn frequency(&self, card: &GUID, sender: [u8; 6]) -> Option<u32> {
+        let mut list = std::ptr::null_mut();
+        unsafe {
+            if WlanGetNetworkBssList(self.0, card, None, dot11_BSS_type_any, false, None, &mut list) != 0 {
+                return None;
+            }
+            let all = std::slice::from_raw_parts((*list).wlanBssEntries.as_ptr(), (*list).dwNumberOfItems as usize);
+            let found = all.iter().find(|entry| entry.dot11Bssid == sender).map(|entry| entry.ulChCenterFrequency / 1000);
+            WlanFreeMemory(list.cast());
+            found
+        }
+    }
+}
+
 /// Every network in reach, the joined one first and then the strongest.
 pub fn rows() -> Vec<Row> {
     let Some(client) = Client::open() else { return Vec::new() };
@@ -214,5 +271,11 @@ mod tests {
                 println!("a network with a name of {} letters, {}%, {:?}, known: {}", network.name.chars().count(), network.signal, network.way, !network.profile.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn a_band_is_told_by_its_frequency() {
+        let band = |frequency| Reception { signal: 0, frequency, speed: 0 }.band();
+        assert_eq!([2412, 2484, 5180, 5885, 5955, 7115].map(band), ["2.4 GHz", "2.4 GHz", "5 GHz", "5 GHz", "6 GHz", "6 GHz"]);
     }
 }

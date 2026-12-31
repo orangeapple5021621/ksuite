@@ -1,14 +1,16 @@
 //! Tangerine's own pages: the one in new tabs, and the one that stands where a harmful page would be.
 
-use crate::bring;
 use crate::guard::{self, Piece};
 use crate::text::*;
+use crate::{bring, webgl};
 use cef::*;
 use std::hash::BuildHasher;
 use std::sync::{OnceLock, RwLock};
 
 const SCHEME: &str = "tangerine";
 pub const ADDRESS: &str = "tangerine://home/";
+/// How the pages look that ask for something.
+pub const STYLE: &str = include_str!("own.css");
 const ENGINE: &str = "default_search_provider_data.template_url_data";
 const GOOGLE: &str = "https://www.google.com/search?q={searchTerms}";
 
@@ -75,7 +77,7 @@ wrap_scheme_handler_factory! {
             }
             let address = plain(&request.url());
             let harmful = address.strip_prefix(ADDRESS)?.strip_prefix("anyway?").and_then(|asked| asked.strip_prefix(pass())).and_then(|asked| asked.strip_prefix('&'));
-            let own = address.strip_prefix(ADDRESS).and_then(|own| bring::page(own, pass()));
+            let own = address.strip_prefix(ADDRESS).and_then(|own| bring::page(own, pass()).or_else(|| webgl::page(own, pass())));
             let page = match (harmful, own) {
                 (_, Some(own)) => own,
                 (Some(harmful), _) => {

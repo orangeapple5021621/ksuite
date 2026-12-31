@@ -67,11 +67,7 @@ fn run() {
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     unsafe {
         if let Ok(open) = FindWindowW(w!("ksuite"), &HSTRING::from(TITLE)) {
-            if IsIconic(open).as_bool() {
-                let _ = ShowWindow(open, SW_RESTORE);
-            }
-            let _ = SetForegroundWindow(open);
-            return;
+            return kit::window::switch_to(open);
         }
     }
     kit::settings::Settings::load();

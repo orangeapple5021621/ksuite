@@ -13,6 +13,9 @@ use windows::Win32::UI::Controls::TBBUTTON;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// Thousandths of a second between two looks at the list.
+const LOOK: u32 = 20_000;
+
 /// Has a thread of its own, because starting a program can take seconds.
 pub struct Reception {
     thread: Option<(u32, JoinHandle<()>)>,
@@ -45,17 +48,40 @@ impl Drop for Reception {
 unsafe fn serve(window: HWND) -> Result<()> {
     let view: IShellView = SHGetDesktopFolder()?.CreateViewObject(window)?;
     let desk: IDispatch = Desk { window, view }.into();
-    let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
-    let place = VARIANT::from(CSIDL_DESKTOP as i32);
-    let _ = windows.RegisterPending(GetCurrentThreadId() as i32, &place, &VARIANT::default(), SWC_DESKTOP);
-    let cookie = windows.Register(&desk, window.0 as i32, SWC_DESKTOP)?;
-    let _ = windows.OnNavigate(cookie, &place);
+    let mut entry = Entry::new(&desk, window)?;
+    SetTimer(None, 0, LOOK, None);
     let mut message = MSG::default();
     while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+        if message.message == WM_TIMER && !entry.is_there() {
+            if let Ok(again) = Entry::new(&desk, window) {
+                entry = again;
+            }
+        }
         let _ = TranslateMessage(&message);
         DispatchMessageW(&message);
     }
-    windows.Revoke(cookie)
+    entry.list.Revoke(entry.cookie)
+}
+
+/// The desktop's line in Windows' list. The list is a program like any other, and once that ends, it begins empty.
+struct Entry {
+    list: IShellWindows,
+    cookie: i32,
+}
+
+impl Entry {
+    unsafe fn new(desk: &IDispatch, window: HWND) -> Result<Self> {
+        let list: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
+        let place = VARIANT::from(CSIDL_DESKTOP as i32);
+        let _ = list.RegisterPending(GetCurrentThreadId() as i32, &place, &VARIANT::default(), SWC_DESKTOP);
+        let cookie = list.Register(desk, window.0 as i32, SWC_DESKTOP)?;
+        let _ = list.OnNavigate(cookie, &place);
+        Ok(Self { list, cookie })
+    }
+
+    unsafe fn is_there(&self) -> bool {
+        self.list.Count().is_ok()
+    }
 }
 
 /// What programs go through to get to the view, which is Windows' own and does the starting.

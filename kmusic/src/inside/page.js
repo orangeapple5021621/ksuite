@@ -123,11 +123,30 @@
     setTimeout(follow, Date.now() - changed < 60_000 ? 1200 : 5000);
   };
 
+  // Spotify cannot open Kify's window by itself, so it asks the bar of the suite to.
+  const BRUSH = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.6 2.4c-.7-.7-1.7-.5-2.4.2L6.6 7.7l1.7 1.7 5.1-4.6c.7-.7.9-1.7.2-2.4zM5.6 8.9c-1.3 0-2.2.9-2.3 2.1-.1 1-.6 1.6-1.4 1.9.8.7 1.9 1 2.9 1 1.7 0 3-1.1 3-2.7L5.6 8.9z"/></svg>';
+  const brush = Object.assign(document.createElement("button"), { id: "ksuite-brush", type: "button", title: "Customize Kify", innerHTML: BRUSH });
+  brush.setAttribute("aria-label", brush.title);
+  brush.onclick = async () => {
+    try {
+      await fetch(look.door, { method: "POST", mode: "no-cors" });
+    } catch {
+      brush.title = "Kify's looks open from the brush in the music card of the bar";
+      brush.classList.add("is-stuck");
+      setTimeout(() => brush.classList.remove("is-stuck"), 600);
+    }
+  };
+  const offer = () => {
+    const place = document.querySelector('[data-testid="user-widget-link"]')?.parentElement;
+    if (look.door && place && brush.nextElementSibling !== place) place.before(brush);
+  };
+
   const begin = () => {
     follow();
     // Songs change rarely, and the bar changes often, so one glance per second is less work than listening to it.
     setInterval(() => {
       if (document.hidden) return;
+      offer();
       if (look.behind === "the cover" || look.cover) cover();
       if (look.turns) root.classList.toggle("ksuite-plays", /paus/i.test(document.querySelector('[data-testid="control-button-playpause"]')?.getAttribute("aria-label") ?? ""));
     }, 1000);

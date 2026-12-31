@@ -68,12 +68,19 @@ pub struct Library {
     icons: Option<(File, u64)>,
 }
 
+/// The items of the Control Panel that no page of Settings has the name of.
+fn items() -> impl Iterator<Item = &'static kit::panel::Item> {
+    let is_a_page = |name: &str| kit::pages::PAGES.iter().any(|page| page.name.eq_ignore_ascii_case(name));
+    kit::panel::items().filter(move |item| matches!(item.to, kit::panel::To::Page(..)) && !is_a_page(item.name))
+}
+
 impl Library {
     pub fn load() -> Self {
         let mut library = Self::read().unwrap_or_default();
         library.installed = library.apps.len();
         let entry = |name: &str, path: String| App { name: name.into(), path, runs: 0 };
         library.apps.extend(kit::pages::PAGES.iter().map(|page| entry(page.name, format!("ms-settings:{}", page.windows))));
+        library.apps.extend(items().map(|item| entry(item.name, format!("{ITEM}{}", item.name))));
         library.apps.extend(POWER.iter().map(|(name, path, _)| entry(name, path.to_string())));
         library
     }
@@ -110,7 +117,7 @@ impl Library {
 
     /// Settings pages and what turns the PC off have a sign instead of an icon.
     pub fn sign(&self, app: usize) -> Option<&'static str> {
-        let mut signs = kit::pages::PAGES.iter().map(|page| page.glyph).chain(POWER.iter().map(|power| power.2));
+        let mut signs = kit::pages::PAGES.iter().map(|page| page.glyph).chain(items().map(|item| item.glyph)).chain(POWER.iter().map(|power| power.2));
         signs.nth(app.checked_sub(self.installed)?)
     }
 
@@ -168,7 +175,7 @@ fn score(query: &str, app: &App) -> Option<i32> {
         return (query.len() >= 4 || name == query).then_some(quality - 150);
     }
     let habit = (app.runs.min(200) as f32).sqrt() as i32 * 12;
-    let page = if app.path.starts_with("ms-settings:") { 120 } else { 0 };
+    let page = if app.path.starts_with("ms-settings:") || app.path.starts_with(ITEM) { 120 } else { 0 };
     Some(quality + habit - page - name.len() as i32)
 }
 
@@ -180,7 +187,7 @@ fn program(path: &str) -> String {
 
 /// What the shell needs to show or open an entry.
 pub fn shell_path(path: &str) -> String {
-    let direct = path.starts_with("ms-") || path.starts_with("shell:") || path.get(1..3) == Some(":\\") || path.starts_with("\\\\");
+    let direct = path.starts_with("ms-") || path.starts_with(ITEM) || path.starts_with("shell:") || path.get(1..3) == Some(":\\") || path.starts_with("\\\\");
     if direct { path.into() } else { format!("shell:AppsFolder\\{path}") }
 }
 
@@ -188,6 +195,11 @@ pub fn shell_path(path: &str) -> String {
 const WINDOWS_SETTINGS: &str = "windows.immersivecontrolpanel";
 const WINDOWS_SECURITY: &str = "Microsoft.SecHealthUI_";
 const SETTINGS: &str = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+const CONTROL: &str = "kcontrol.exe";
+const CONTROL_PANEL: &str = "Microsoft.Windows.ControlPanel";
+const WINDOWS_TOOLS: &str = "Microsoft.Windows.AdministrativeTools";
+/// Stands before the name of an item of the Control Panel.
+const ITEM: &str = "item:";
 const EXPLORER: &str = "Microsoft.Windows.Explorer";
 pub const TASK_MANAGER: &str = "{F38BF404-1D43-42F2-9305-67DE0B28FC23}\\Taskmgr.exe";
 
@@ -200,7 +212,7 @@ const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
 
 /// The suite's own programs in the order they are first pinned: name, file, and the id of the program they replace.
 /// Those keep that id, so whatever was pinned before opens the new one.
-const SUITE: [(&str, &str, &str); 14] = [
+const SUITE: [(&str, &str, &str); 15] = [
     ("Files", "kfiles.exe", EXPLORER),
     ("Tangerine", "Tangerine\\Tangerine.exe", ""),
     ("Kcord", "kcord.exe", ""),
@@ -212,6 +224,7 @@ const SUITE: [(&str, &str, &str); 14] = [
     ("Terminal", "kterm.exe", TERMINAL),
     ("Task Manager", "ktask.exe", TASK_MANAGER),
     ("Settings", "ksettings.exe", SETTINGS),
+    ("Control Panel", CONTROL, CONTROL_PANEL),
     ("Soundboard", "ksound.exe", ""),
     ("Cursor Blur", "kblur.exe", ""),
     ("Live Wallpaper", "kwall.exe", ""),
@@ -312,6 +325,10 @@ pub fn open(path: &str, verb: &str) {
     if let Some(action) = path.strip_prefix("power:") {
         return crate::system::power(action);
     }
+    let part = path.strip_prefix(ITEM).or((path == WINDOWS_TOOLS).then_some("paneltools"));
+    if let Some((part, own)) = part.zip(kit::sibling(CONTROL)) {
+        return execute_with(&own, &format!("\"{part}\""), "open");
+    }
     let address = if path.starts_with(WINDOWS_SETTINGS) { "ms-settings:" } else { path };
     if page(address).is_some() {
         return follow(address);
@@ -402,6 +419,16 @@ mod tests {
         assert_eq!(best(&l, "restart").unwrap(), "Restart");
         assert_eq!(best(&l, "zzz"), None);
         assert_eq!(best(&l, " "), None);
+    }
+
+    #[test]
+    fn items_of_the_control_panel_are_found_with_their_sign() {
+        let library = Library::load();
+        let at = library.apps.iter().position(|app| app.name == "Device Manager" && app.path.starts_with(ITEM)).unwrap();
+        assert_eq!(library.sign(at), kit::panel::items().find(|item| item.name == "Device Manager").map(|item| item.glyph));
+        let last = library.apps.len() - 1;
+        assert_eq!((library.sign(last), library.sign(last + 1)), (POWER.last().map(|power| power.2), None));
+        assert!(!items().any(|item| ["Fonts", "Task Manager"].contains(&item.name)));
     }
 
     #[test]

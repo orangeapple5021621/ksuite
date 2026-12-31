@@ -546,6 +546,7 @@ impl View for Bar {
                     crate::host::revive();
                 } else if self.look.hides_taskbar {
                     crate::taskbar::hide();
+                    crate::taskbar::keep_its_space_free();
                 }
                 hub.refresh();
                 // About every half minute; ticks are further apart during a game.
@@ -557,6 +558,8 @@ impl View for Bar {
                     }
                     hub.bars.iter().filter(|bar| !is_behind_a_game(**bar)).for_each(|bar| bar.post(WM_SETTINGCHANGE, 0, 0));
                     crate::thrift::see_to_spotify();
+                    crate::brush::see_to_it();
+                    crate::hush::keep(hub.settings.text("quiet wifi") == "yes" && hub.bars.iter().any(|bar| is_behind_a_game(*bar)));
                     if !self.in_game && self.renewed.elapsed() > RENEWAL {
                         self.renewed = Instant::now();
                         crate::renew(&hub.settings, "later");

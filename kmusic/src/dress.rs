@@ -64,6 +64,7 @@ pub fn css(look: &Look) -> String {
         out.push_str(include_str!("inside/suite.css"));
     }
     out.push_str(include_str!("inside/plugins.css"));
+    out.push_str(include_str!("inside/brush.css"));
     let mut say = |line: std::fmt::Arguments| _ = writeln!(out, "{line}");
     let p = palette(look);
     for (names, colour) in [("text selected-row", p.ink), ("subtext misc", p.quiet), ("main player", p.card), ("main-elevated highlight card", mix(p.card, p.ink, 0.05)), ("highlight-elevated tab-active button-disabled", mix(p.card, p.ink, 0.11)), ("sidebar", p.page), ("shadow", 0), ("button button-active notification", p.accent)] {
@@ -203,6 +204,7 @@ pub fn put(look: &Look, ours: &Path) -> Result<()> {
         "cover": look.is("accent from the cover"),
         "turns": look.is("turning cover"),
         "dark": look.is_dark(),
+        "door": kit::door::Door::made().map(|door| door.address()),
     });
     let mut sum = DefaultHasher::new();
     (css, list.to_string()).hash(&mut sum);

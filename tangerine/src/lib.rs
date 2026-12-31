@@ -21,6 +21,7 @@ mod tabs;
 mod text;
 mod turn;
 mod web;
+mod webgl;
 
 use cef::*;
 use std::path::PathBuf;
@@ -181,7 +182,7 @@ fn disarm(line: &CommandLine) {
 
 /// Leaves out what nobody asked for.
 fn tidy(line: &mut CommandLine) {
-    for switch in SWITCHES {
+    for switch in SWITCHES.iter().chain(webgl::switches()) {
         line.append_switch(Some(&string(switch)));
     }
     let with = if lock::is_ready() { format!("{WITH},{LOCK}") } else { WITH.into() };

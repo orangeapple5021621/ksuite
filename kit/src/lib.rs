@@ -6,6 +6,7 @@ pub mod app;
 pub mod canvas;
 pub mod cpu;
 pub mod crash;
+pub mod door;
 #[cfg(feature = "fetch")]
 pub mod fetch;
 pub mod ghost;
@@ -19,6 +20,7 @@ pub mod mullvad;
 pub mod notices;
 pub mod pace;
 pub mod pages;
+pub mod panel;
 pub mod popup;
 pub mod program;
 pub mod registry;

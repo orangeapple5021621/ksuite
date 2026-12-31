@@ -41,7 +41,7 @@ struct Host;
 /// Returns false if only Explorer can show this place.
 unsafe fn take(place: *const ITEMIDLIST, flags: u32) -> bool {
     let place = SHCreateItemFromIDList::<IShellItem>(place).map_or(Place::Start, |item| Place::of(&item));
-    let ours = place != Place::Other;
+    let ours = !matches!(place, Place::Panel(_) | Place::Other);
     WANTED.set(Some((place, flags & POINT_OUT != 0)));
     ours
 }

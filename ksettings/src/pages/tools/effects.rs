@@ -19,6 +19,8 @@ const MOVES: [Effect; 6] = [
     ("Buttons and fields change softly", SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION),
 ];
 const LOOKS: [Effect; 2] = [("Shadow under menus and windows", SPI_GETDROPSHADOW, SPI_SETDROPSHADOW), ("Shadow under the pointer", SPI_GETCURSORSHADOW, SPI_SETCURSORSHADOW)];
+/// What Windows takes, from the lightest to the darkest.
+const CONTRAST: std::ops::RangeInclusive<u32> = 1000..=2200;
 const ADVANCED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
 const GLASS: &str = r"Software\Microsoft\Windows\DWM";
 
@@ -32,7 +34,6 @@ pub fn read() -> Vec<Group> {
     let mut looks: Vec<Row> = LOOKS.map(effect).into();
     looks.extend([
         Row::switch("", "Show what is in a window while you move it", get::<BOOL>(SPI_GETDRAGFULLWINDOWS).as_bool(), |on| give(SPI_SETDRAGFULLWINDOWS, on as u32, 0)),
-        Row::switch("", "Smooth edges of letters", get::<BOOL>(SPI_GETFONTSMOOTHING).as_bool(), |on| give(SPI_SETFONTSMOOTHING, on as u32, 0)),
         own("Shadow under names on the desktop", ADVANCED, "ListviewShadow"),
         own("See-through box around chosen icons", ADVANCED, "ListviewAlphaSelect"),
         own("Keep small pictures of windows for Alt+Tab", GLASS, "AlwaysHibernateThumbnails"),
@@ -42,7 +43,32 @@ pub fn read() -> Vec<Group> {
         Group::new("", vec![all().note("Turns off everything that moves"), Row::button("", "As Windows had them", "Nicest", || all_at_once(true))]),
         Group::new("Movement", moves),
         Group::new("Looks", looks),
+        Group::new("Letters", letters()),
     ]
+}
+
+/// What `cttune` finds out with pictures to compare.
+fn letters() -> Vec<Row> {
+    let is_smooth = get::<BOOL>(SPI_GETFONTSMOOTHING).as_bool();
+    let mut rows = vec![Row::switch("", "Smooth edges of letters", is_smooth, |on| give(SPI_SETFONTSMOOTHING, on as u32, 0))];
+    if is_smooth {
+        let is_flat = get::<u32>(SPI_GETFONTSMOOTHINGTYPE) == FE_FONTSMOOTHINGCLEARTYPE;
+        rows.push(Row::switch("", "Letters on a flat screen", is_flat, |on| {
+            give(SPI_SETFONTSMOOTHINGTYPE, 0, if on { FE_FONTSMOOTHINGCLEARTYPE } else { FE_FONTSMOOTHINGSTANDARD } as usize);
+        }).note("Sharper, because it uses the red, green and blue strips of every point (ClearType)"));
+        if is_flat {
+            let order = get::<u32>(SPI_GETFONTSMOOTHINGORIENTATION);
+            rows.push(Row::pick("", "Order of the strips", vec!["Red, green, blue".into(), "Blue, green, red".into()], (order == FE_FONTSMOOTHINGORIENTATIONBGR) as usize, |at| {
+                give(SPI_SETFONTSMOOTHINGORIENTATION, 0, if at == 1 { FE_FONTSMOOTHINGORIENTATIONBGR } else { FE_FONTSMOOTHINGORIENTATIONRGB } as usize);
+            }).note("If letters have coloured edges, take the other one"));
+            let (light, dark) = (*CONTRAST.start(), *CONTRAST.end());
+            let at = get::<u32>(SPI_GETFONTSMOOTHINGCONTRAST).clamp(light, dark) - light;
+            rows.push(Row::level("", "How dark letters are", at as f32 / (dark - light) as f32, crate::rows::percent, move |at| {
+                give(SPI_SETFONTSMOOTHINGCONTRAST, 0, (light + (at * (dark - light) as f32) as u32) as usize);
+            }).note("Programs show it once they draw their letters again"));
+        }
+    }
+    rows
 }
 
 fn effect((name, ask, set): Effect) -> Row {
@@ -63,9 +89,9 @@ fn animation() -> ANIMATIONINFO {
 }
 
 fn all_at_once(on: bool) {
-    for group in read().into_iter().skip(1) {
-        // Letters stay smooth, and a window can be seen while it moves.
-        let keeps = |row: &Row| !on && (row.title.starts_with("Smooth") || row.title.starts_with("Show what"));
+    for group in read().into_iter().filter(|group| ["Movement", "Looks"].contains(&group.title.as_str())) {
+        // A window can be seen while it moves.
+        let keeps = |row: &Row| !on && row.title.starts_with("Show what");
         group.rows.iter().filter(|row| !keeps(row)).filter_map(|row| row.act.clone()).for_each(|act| act(crate::rows::Change::On(on)));
     }
 }

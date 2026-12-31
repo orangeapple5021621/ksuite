@@ -13,8 +13,10 @@ const CREDITS: [&str; 3] = ["The Chromium Authors", "open source", "chromium.org
 /// Google's own things keep their names. These follow the word Chrome.
 const PRODUCTS: [&str; 7] = [" Web Store", " OS", " Remote Desktop", " Enterprise", " Root", " Browser Cloud", " Education"];
 /// Pages of the settings that are about Google's assistants only, and names.
-const PAGES: [(&str, &str); 6] = [
+const PAGES: [(&str, &str); 7] = [
     ("loadTimeData.getBoolean(\"showAiPage\")", "!1"),
+    // A way to our own page, below the switch for the graphics card.
+    ("    `:\"\"}\n  </settings-toggle-button>\n\n  ${this.showProcessIsolationSetting_?", "    `:\"\"}\n  </settings-toggle-button>\n  <div class=\"hr\"></div>\n  <cr-link-row label=\"WebGL\" sub-label=\"Games, maps and 3D models in pages\" external @click=\"${()=>window.open('tangerine://home/webgl')}\"></cr-link-row>\n\n  ${this.showProcessIsolationSetting_?"),
     // The list of all of the engine's pages, under the name that they have here.
     ("List of Chrome URLs", "Tangerine's pages"),
     ("<title>Chrome URLs</title>", "<title>Tangerine's pages</title>"),

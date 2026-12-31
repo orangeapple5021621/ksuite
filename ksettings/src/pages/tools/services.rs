@@ -26,7 +26,7 @@ struct Service {
 }
 
 pub fn read() -> Vec<Group> {
-    let mut all = services().unwrap_or_default();
+    let mut all = listed(SERVICE_WIN32, SERVICE_STATE_ALL).unwrap_or_default();
     all.sort_by_key(|service| service.title.to_lowercase());
     all.retain(|service| LIST.fits(&format!("{} {}", service.title, service.name)));
     let (on, off): (Vec<Service>, Vec<Service>) = all.into_iter().partition(|service| service.state != SERVICE_STOPPED);
@@ -86,15 +86,20 @@ fn start_of(name: &str) -> usize {
     }
 }
 
-fn services() -> Result<Vec<Service>> {
+/// The short and the full name of every driver that runs.
+pub fn running_drivers() -> Vec<(String, String)> {
+    listed(SERVICE_DRIVER, SERVICE_ACTIVE).unwrap_or_default().into_iter().map(|driver| (driver.name, driver.title)).collect()
+}
+
+fn listed(kind: ENUM_SERVICE_TYPE, state: ENUM_SERVICE_STATE) -> Result<Vec<Service>> {
     unsafe {
         let manager = Owned::new(OpenSCManagerW(None, None, SC_MANAGER_ENUMERATE_SERVICE)?);
         let (mut size, mut count) = (0, 0);
-        let _ = EnumServicesStatusExW(*manager, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_STATE_ALL, None, &mut size, &mut count, None, None);
+        let _ = EnumServicesStatusExW(*manager, SC_ENUM_PROCESS_INFO, kind, state, None, &mut size, &mut count, None, None);
         // The names lie behind the entries, which need their alignment.
         let mut buffer = vec![0u64; size as usize / 8 + 512];
         let bytes = std::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast(), buffer.len() * 8);
-        EnumServicesStatusExW(*manager, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_STATE_ALL, Some(bytes), &mut size, &mut count, None, None)?;
+        EnumServicesStatusExW(*manager, SC_ENUM_PROCESS_INFO, kind, state, Some(bytes), &mut size, &mut count, None, None)?;
         let all = std::slice::from_raw_parts(buffer.as_ptr().cast::<ENUM_SERVICE_STATUS_PROCESSW>(), count as usize);
         // Every user has their own copy of some, called like the first one with a number at its end.
         Ok(all.iter().map(|entry| {
@@ -216,7 +221,7 @@ mod tests {
 
     #[test]
     fn services_are_found_and_the_needed_ones_are_safe() {
-        let all = services().unwrap();
+        let all = listed(SERVICE_WIN32, SERVICE_STATE_ALL).unwrap();
         let system = all.iter().find(|service| service.name == "RpcSs").unwrap();
         assert!(all.len() > 80 && system.state == SERVICE_RUNNING && system.start == 0 && !about("RpcSs").unwrap().is_empty());
         assert!(!set("RpcSs", "stop") && !set("rpcss", "never"));

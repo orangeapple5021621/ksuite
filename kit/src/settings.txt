@@ -74,3 +74,6 @@ files start = Downloads
 
 ; Pictures per second of the moving wallpaper: 1 to 60. More is smoother and takes more power
 wallpaper frames = 15
+
+; Keep Wi-Fi from looking for other networks while a game fills the screen: yes or no
+quiet wifi = no

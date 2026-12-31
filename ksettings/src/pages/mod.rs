@@ -12,6 +12,7 @@ mod hotspot;
 mod look;
 mod mouse;
 pub mod network;
+pub mod panel;
 pub mod notifications;
 mod pointers;
 mod power;
@@ -27,6 +28,8 @@ pub mod updates;
 mod wallpaper;
 
 use crate::rows::Group;
+use crate::Program;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
@@ -80,6 +83,47 @@ pub enum Page {
     Policies,
     Lean,
     Leftovers,
+    Care,
+    Internet,
+    Remote,
+    Sync,
+    Phone,
+    Checks,
+    Parts,
+    Sources,
+    Distant,
+    Speech,
+    Touch,
+    Speed,
+    Delay,
+    Panel,
+    PanelSafety,
+    PanelNetwork,
+    PanelHardware,
+    PanelPrograms,
+    PanelPeople,
+    PanelLook,
+    PanelClock,
+    PanelEase,
+    PanelTools,
+    PanelOthers,
+    PanelAll,
+}
+
+/// Whether the pages stand in the Control Panel instead of in Settings.
+static IS_PANEL: AtomicBool = AtomicBool::new(false);
+
+pub fn belong_to(program: Program) {
+    IS_PANEL.store(program == Program::Panel, Relaxed);
+}
+
+pub fn is_panel() -> bool {
+    IS_PANEL.load(Relaxed)
+}
+
+/// What the sidebar has: the page, its name and its sign.
+pub fn sidebar() -> &'static [(Page, &'static str, &'static str)] {
+    if is_panel() { &panel::PAGES } else { &PAGES }
 }
 
 pub const PAGES: [(Page, &str, &str); 19] = [
@@ -105,18 +149,27 @@ pub const PAGES: [(Page, &str, &str); 19] = [
 ];
 
 /// The pages behind "Tools": what they are called and for, and with which others they stand.
-pub const TOOLS: [(Page, &str, &str, &str, &str); 31] = [
+pub const TOOLS: [(Page, &str, &str, &str, &str); 44] = [
     (Page::Drivers, "Devices and drivers", "\u{E950}", "Every part of this PC, and what makes it work", "The PC"),
     (Page::Disks, "Disks", "\u{EDA2}", "Drives, their letters and sizes, checking and formatting", "The PC"),
     (Page::Pools, "Storage pools", "\u{EDA2}", "Several drives as one, or everything kept twice", "The PC"),
+    (Page::Distant, "Drives in the network", "\u{E839}", "Drives of another machine that count as drives of this PC", "The PC"),
     (Page::Adapters, "Network adapters and VPN", "\u{E839}", "Cables, Wi-Fi, fixed addresses and VPN connections", "The PC"),
+    (Page::Speed, "Network speed", "\u{E774}", "Measure the way to a game, and what slows it down", "The PC"),
+    (Page::Delay, "Input delay", "\u{E962}", "What lies between your hand and the picture", "The PC"),
     (Page::Sounds, "Sound devices", "\u{E7F5}", "Quality, effects and names of speakers and microphones", "The PC"),
     (Page::Controllers, "Game controllers", "\u{E7FC}", "What sticks and buttons say, and whether they shake", "The PC"),
     (Page::Pointers, "Mouse pointers", "\u{E8B0}", "Sets of pointers, single ones, and their size", "The PC"),
     (Page::Plan, "Power plan in detail", "\u{E945}", "Every setting of the plan, also those that Windows hides", "The PC"),
     (Page::Plugged, "When something is plugged in", "\u{E88E}", "What happens with sticks, cards, discs and phones", "The PC"),
     (Page::Shares, "Shared folders", "\u{E8F7}", "What other PCs in the network can open", "The PC"),
+    (Page::Remote, "Other PCs and their programs", "\u{E8AF}", "Work on another PC from here, or run what is on it", "The PC"),
+    (Page::Sync, "Files from the network", "\u{E895}", "Folders of other PCs that you also have without them", "The PC"),
+    (Page::Phone, "Phone and modem", "\u{E717}", "Where you dial from, and what dials", "The PC"),
+    (Page::Touch, "Pen and touch", "\u{EDC6}", "For screens that can be touched", "The PC"),
     (Page::People, "People", "\u{E716}", "Who may use this PC, and what they may do", "The PC"),
+    (Page::Care, "Security and maintenance", "\u{EA18}", "Whether everything is all right with this PC", "Safety"),
+    (Page::Internet, "Internet options", "\u{E909}", "Encryption, zones and saved files of older programs", "Safety"),
     (Page::Protection, "Virus protection", "\u{EA18}", "What Windows watches, has found, and where to look again", "Safety"),
     (Page::Backups, "Backups", "\u{E777}", "Copies of your files on another drive, again and again", "Safety"),
     (Page::Encryption, "Encryption", "\u{E72E}", "Whether a stolen drive can be read", "Safety"),
@@ -128,7 +181,11 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 31] = [
     (Page::Leftovers, "Leftovers", "\u{E74D}", "What programs have left behind that are not there anymore", "Windows"),
     (Page::Repairs, "Repairs", "\u{E90F}", "No internet, no sound, failing updates or a damaged Windows", "Windows"),
     (Page::System, "System", "\u{E770}", "Page file, crashes, permission, remote desktop and points to go back to", "Windows"),
+    (Page::Speech, "Speech", "\u{E720}", "Talk to the PC, and let it read to you", "Windows"),
     (Page::Services, "Services", "\u{E912}", "Programs that Windows runs in the background", "Windows"),
+    (Page::Checks, "Driver check", "\u{E9D9}", "Whether drivers are genuine, and which one makes the PC crash", "Windows"),
+    (Page::Parts, "Program components", "\u{E7B8}", "Parts of programs that other programs use", "Windows"),
+    (Page::Sources, "Data sources", "\u{E968}", "Databases that programs reach by a name", "Windows"),
     (Page::Tasks, "Scheduled tasks", "\u{E823}", "What starts by itself, and when", "Windows"),
     (Page::Features, "Windows features", "\u{E9F5}", "Parts of Windows to switch on and off", "Windows"),
     (Page::Folders, "Files and folders", "\u{E8B7}", "Hidden files, endings of names, and what is remembered", "Windows"),
@@ -252,6 +309,19 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Links to phones and other PCs", "phone link cross device resume shared experiences", Page::Lean),
     ("Reports to other makers", "nvidia intel office visual studio telemetry", Page::Lean),
     ("Old parts of Windows", "capabilities optional steps recorder wordpad vbscript media player ise wmic", Page::Lean),
+    ("What crashed in the last seven days", "security maintenance action center reliability problems", Page::Care),
+    ("Windows looks after itself", "automatic maintenance upkeep schedule", Page::Care),
+    ("TLS 1.3", "internet options encryption ssl tls secure protocols", Page::Internet),
+    ("TLS 1.2", "internet options encryption ssl tls secure protocols", Page::Internet),
+    ("Trusted sites", "internet options zones intranet blocked", Page::Internet),
+    ("Saved files, cookies and visited pages", "internet options cache temporary history", Page::Internet),
+    ("Work on another PC", "rdp mstsc remote desktop connection remoteapp", Page::Remote),
+    ("Add those of a company or school", "remoteapp workspace feed", Page::Remote),
+    ("Have files of other PCs also without them", "sync center offline files network", Page::Sync),
+    ("You are in", "phone modem dialing area code country", Page::Phone),
+    ("Voice", "text to speech read aloud tts", Page::Speech),
+    ("Use the PC with your voice", "speech recognition voice access dictation", Page::Speech),
+    ("Holding is a right click", "touch pen tablet stylus", Page::Touch),
     ("Leftovers", "leftovers registry cleaner orphaned broken entries startup uninstall", Page::Leftovers),
     ("K Suite", "version new update suite", Page::Updates),
     ("Keep K Suite up to date", "automatic updates suite version", Page::Updates),
@@ -262,6 +332,14 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Look for new devices", "device manager drivers hardware devmgmt", Page::Drivers),
     ("Take drivers from a folder", "install driver inf device manager", Page::Drivers),
     ("Services", "services.msc background", Page::Services),
+    ("Look for drivers that nobody has signed", "sigverif signature verification unsigned driver", Page::Checks),
+    ("Test drivers that are not from Microsoft", "verifier driver blue screen bsod crash", Page::Checks),
+    ("Packages", "component services com+ dcom dcomcnfg comexp", Page::Parts),
+    ("Kind of database", "odbc odbcad32 data source dsn sql access", Page::Sources),
+    ("Use drives of other machines", "iscsi initiator iscsicpl san nas target", Page::Distant),
+    ("A stick for the day when nothing starts", "recovery drive usb repair stick recoverydrive rescue boot", Page::Repairs),
+    ("Programs cannot read what is in this PC", "wmi winmgmt repository wmimgmt", Page::Repairs),
+    ("Letters on a flat screen", "cleartype cttune font smoothing blurry text", Page::Effects),
     ("Scheduled tasks", "task scheduler taskschd", Page::Tasks),
     ("Disks", "disk management diskmgmt format partition letter size volume drive usb stick", Page::Disks),
     ("Network adapters and VPN", "ncpa.cpl network connections adapter ethernet fixed ip address", Page::Adapters),
@@ -286,6 +364,22 @@ pub const INDEX: &[(&str, &str, Page)] = &[
     ("Variables", "environment variables path system properties", Page::Variables),
     ("Game controllers", "joy.cpl joystick gamepad xbox wheel test rumble", Page::Controllers),
     ("Mouse pointers", "cursor main.cpl scheme trail size", Page::Pointers),
+    ("Network speed", "tcp optimizer ping lag latency bufferbloat jitter internet faster", Page::Speed),
+    ("Measure the way to the internet", "speed test ping bufferbloat packet loss jitter", Page::Speed),
+    ("Send small packets at once", "nagle tcpnodelay tcpackfrequency delayed ack", Page::Speed),
+    ("Hand on packets one by one", "rsc receive segment coalescing", Page::Speed),
+    ("No brake while sound plays", "networkthrottlingindex mmcss", Page::Speed),
+    ("Downloads speed up", "autotuning receive window tcp", Page::Speed),
+    ("Do not look for other networks during a game", "wifi background scan streaming mode roaming ping spikes", Page::Speed),
+    ("Wi-Fi at full power", "wireless power saving", Page::Speed),
+    ("Input delay", "input lag latency mouse response reflex", Page::Delay),
+    ("How often the mouse reports", "polling rate hz 1000 8000", Page::Delay),
+    ("Fewer mouse reports for programs behind the game", "raw mouse throttle polling", Page::Delay),
+    ("USB never sleeps", "selective suspend", Page::Delay),
+    ("Graphics card and drives never sleep", "pci express aspm link state", Page::Delay),
+    ("Every core stays awake", "core parking processor", Page::Delay),
+    ("One exact timer for every program", "timer resolution globaltimerresolutionrequests", Page::Delay),
+    ("Look for hiccups", "latencymon dpc isr latency stutter", Page::Delay),
     ("Power plan in detail", "powercfg.cpl advanced processor usb pci sleep core parking", Page::Plan),
     ("Saved passwords", "credential manager credentials network server sign in", Page::Secrets),
     ("Certificates", "certmgr.msc root trusted authority pfx cer", Page::Certificates),
@@ -327,15 +421,24 @@ impl Page {
     /// A page by its name or by the address of Windows' own, as on the command line.
     pub fn named(name: &str) -> Option<Self> {
         let name = kit::pages::own(name).unwrap_or(name);
-        Self::all().find(|page| format!("{page:?}").eq_ignore_ascii_case(name))
+        Self::all().find(|page| page.is(name))
     }
 
+    pub fn is(self, name: &str) -> bool {
+        format!("{self:?}").eq_ignore_ascii_case(name)
+    }
+
+    /// Every page that this program can show.
     pub fn all() -> impl Iterator<Item = Self> {
-        PAGES.iter().map(|(page, ..)| *page).chain(TOOLS.iter().map(|(page, ..)| *page))
+        let own = is_panel().then_some(&panel::PAGES).into_iter().flatten().map(|(page, ..)| *page);
+        own.chain(PAGES.iter().map(|(page, ..)| *page)).chain(TOOLS.iter().map(|(page, ..)| *page))
     }
 
     /// The page that this one is behind.
     pub fn above(self) -> Option<Self> {
+        if is_panel() {
+            return panel::above(self).or(Some(Self::Panel)).filter(|_| !panel::PAGES.iter().any(|(page, ..)| *page == self));
+        }
         TOOLS.iter().any(|(page, ..)| *page == self).then_some(Self::Tools)
     }
 
@@ -345,6 +448,7 @@ impl Page {
             Self::Controllers => Some(50),
             Self::Encryption | Self::Indexing => Some(1500),
             Self::Pools => Some(3000),
+            Self::Speed | Self::Delay => tools::is_measuring().then_some(400),
             _ => None,
         }
     }
@@ -353,7 +457,7 @@ impl Page {
     pub fn looks(self) -> (&'static str, &'static str) {
         let own = PAGES.iter().map(|(page, name, glyph)| (*page, *name, *glyph));
         let tools = TOOLS.iter().map(|(page, name, glyph, ..)| (*page, *name, *glyph));
-        own.chain(tools).find(|(page, ..)| *page == self).map_or(("", ""), |(_, name, glyph)| (name, glyph))
+        own.chain(tools).chain(panel::PAGES).find(|(page, ..)| *page == self).map_or(("", ""), |(_, name, glyph)| (name, glyph))
     }
 
     /// Asks Windows how everything on the page is set. Can take a while.
@@ -378,6 +482,7 @@ impl Page {
             Page::Updates => updates::read(),
             Page::Tools => tools::read(),
             Page::About => about::read(),
+            panel if panel::PAGES.iter().any(|(page, ..)| *page == panel) => panel::read(panel),
             tool => tools::read_one(tool),
         };
         groups.retain(|group| !group.rows.is_empty());
@@ -424,6 +529,7 @@ mod tests {
                         Control::Colours { chosen, .. } => format!("colour {chosen}"),
                         Control::Button(label) | Control::Careful(label) => format!("[{label}]"),
                         Control::Field { text, hint, .. } => format!("({text}) {hint}"),
+                        Control::Ways(ways) => ways.join(", "),
                         Control::Link | Control::Fold(_) => ">".into(),
                     };
                     println!("    {} | {} | {control}", row.title, row.note);

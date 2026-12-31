@@ -118,6 +118,12 @@ fn glyph(class: &str) -> &'static str {
     }
 }
 
+/// The names of those that do not work, without those that somebody has turned off.
+pub fn troubled() -> Vec<String> {
+    let all = devices().unwrap_or_default();
+    all.into_iter().filter(|device| ![0, SWITCHED_OFF].contains(&device.problem)).map(|device| device.name).collect()
+}
+
 /// Whether somebody has turned off a device whose address begins like this.
 pub fn is_off(address: &str) -> bool {
     devices().is_ok_and(|all| all.iter().any(|device| device.problem == CM_PROB_DISABLED.0 && device.id.to_ascii_uppercase().starts_with(address)))

@@ -35,6 +35,15 @@ pub fn own_user() -> Result<String> {
 
 /// The "File description" from a program's properties.
 pub fn description(path: &str) -> Option<String> {
+    entry(path, "FileDescription")
+}
+
+/// The company that a program says it is from.
+pub fn maker(path: &str) -> Option<String> {
+    entry(path, "CompanyName")
+}
+
+fn entry(path: &str, name: &str) -> Option<String> {
     unsafe {
         let path = HSTRING::from(path);
         let size = GetFileVersionInfoSizeW(&path, None);
@@ -49,11 +58,25 @@ pub fn description(path: &str) -> Option<String> {
             return None;
         }
         let language = *(value as *const [u16; 2]);
-        let key = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\FileDescription", language[0], language[1]));
+        let key = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\{name}", language[0], language[1]));
         VerQueryValueW(data.as_ptr() as *const _, &key, &mut value, &mut length).ok().ok()?;
         let text = std::slice::from_raw_parts(value as *const u16, length as usize);
         // Some programs give a length that runs into the next entry.
         let text = String::from_utf16_lossy(text.split(|c| *c == 0).next()?).trim().to_string();
         (!text.is_empty()).then_some(text)
+    }
+}
+
+/// Ends a process. False if this needs more rights. Exit code 1 tells Windows and the bar that Explorer did not
+/// mean to end, so one of them starts it again.
+pub fn end(id: u32) -> bool {
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, id) else {
+            // Gone already, for example because its parent closed it.
+            return OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).map(|process| CloseHandle(process)).is_err();
+        };
+        let has_ended = TerminateProcess(process, 1).is_ok();
+        let _ = CloseHandle(process);
+        has_ended
     }
 }

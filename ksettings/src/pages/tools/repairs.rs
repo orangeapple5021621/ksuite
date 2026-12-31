@@ -1,6 +1,6 @@
 //! Puts right what most often goes wrong, instead of the "Troubleshooting" of the Control Panel.
 
-use super::{ask, services};
+use super::{ask, rescue, services};
 use crate::admin::quietly;
 use crate::pages::{time, Page};
 use crate::rows::{Control, Group, Row};
@@ -33,10 +33,11 @@ const DEVICES: [Repair; 4] = [
     Repair { name: "bluetooth", glyph: "\u{E702}", title: "Bluetooth finds nothing", note: "Starts it again. Devices connect once more", label: "Repair", is_careful: false, needs: "bthserv" },
     Repair { name: "printing", glyph: "\u{E749}", title: "A printer is stuck", note: "Throws away everything that waits to be printed", label: "Empty", is_careful: true, needs: "Spooler" },
 ];
-const WINDOWS: [Repair; 4] = [
+const WINDOWS: [Repair; 5] = [
     Repair { name: "clock", glyph: "\u{E823}", title: "The clock is wrong", note: "Asks the internet for the time", label: "Repair", is_careful: false, needs: "" },
     Repair { name: "updates", glyph: "\u{E895}", title: "Updates fail again and again", note: "Throws away what Windows has downloaded of them. Its list of earlier updates begins anew", label: "Repair", is_careful: true, needs: "wuauserv" },
     Repair { name: "windows", glyph: "\u{E7BA}", title: "Windows itself is damaged", note: "Checks all its files and gets whole ones for the broken ones. Takes 10 to 30 minutes, meanwhile the PC can be used", label: "Check", is_careful: false, needs: "" },
+    Repair { name: "directory", glyph: "\u{E8F1}", title: "Programs cannot read what is in this PC", note: "Checks the directory in which Windows keeps its parts and settings (WMI), and mends it", label: "Check", is_careful: false, needs: "" },
     Repair { name: "memory", glyph: "\u{E950}", title: "The PC crashes for no reason", note: "Tests the memory at the next start, before Windows. Takes about 20 minutes, and says here what came out", label: "Plan it", is_careful: false, needs: "" },
 ];
 
@@ -62,6 +63,7 @@ pub fn read() -> Vec<Group> {
     vec![
         Group::new("Devices and internet", DEVICES.iter().map(row).collect()),
         Group::new("Windows", WINDOWS.iter().map(row).collect()),
+        rescue::read(),
         Group::new("Elsewhere", vec![
             Row::inside("\u{EDA2}", "Check a drive", Page::Disks),
             Row::inside("\u{E950}", "Find out which device causes trouble", Page::Drivers),
@@ -78,7 +80,7 @@ fn start(name: &'static str) {
         note(name, match (done, name) {
             (true, "memory") => PLANNED,
             (true, "no memory") => return forget(&["memory", "no memory"], Page::Repairs),
-            (true, "windows") => "Everything is whole now",
+            (true, "windows" | "directory") => "Everything is whole now",
             (true, _) => "Done. See whether it works now",
             (false, "windows") => "Not everything could be repaired. A restart and a second try often help",
             (false, _) => "That did not work, or it was not allowed",
@@ -125,6 +127,10 @@ pub fn run(name: &str) -> bool {
             // The second takes whole files from where the first has put them.
             quietly("dism.exe", &["/Online", "/Cleanup-Image", "/RestoreHealth", "/Quiet"]);
             quietly("sfc.exe", &["/scannow"])
+        }
+        "directory" => {
+            let is_whole = || quietly("winmgmt.exe", &["/verifyrepository"]);
+            is_whole() || quietly("winmgmt.exe", &["/salvagerepository"]) && is_whole()
         }
         "memory" => quietly("bcdedit.exe", &["/bootsequence", "{memdiag}"]),
         "no memory" => quietly("bcdedit.exe", &["/bootsequence", "{memdiag}", "/remove"]),

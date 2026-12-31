@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>WebGL</title>
+<link rel="icon" href="{fruit}">
+<style>
+{style}</style>
+<main>
+    <header><img src="{fruit}" alt=""><h1>WebGL</h1><p>Games, maps and 3D models in pages are drawn with it.</p></header>
+    <h2>Right now</h2>
+    <section><div><div id="state"></div></div></section>
+    <h2>From the next start on</h2>
+    <section>
+        <label><div>WebGL<small>Off, pages learn less about this PC, and most games in them do not run</small></div><input type="checkbox" id="on"></label>
+        <label><div>On every graphics card<small>Also with drivers that are known for trouble, for pages that made the card crash before, and drawn by the processor if there is no other way. Turn it on if a page says that WebGL is missing</small></div><input type="checkbox" id="always"></label>
+    </section>
+    <button id="again" hidden>Start Tangerine again</button>
+    <footer>Your tabs come back.</footer>
+</main>
+<script>
+    const { chosen, begun, pass } = JSON.parse("{state}");
+    const [state, on, always, again] = ['state', 'on', 'always', 'again'].map(id => document.getElementById(id));
+
+    const drawnBy = kind => {
+        const card = document.createElement('canvas').getContext(kind);
+        const about = card?.getExtension('WEBGL_debug_renderer_info');
+        // Such as "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 (0x00002783) Direct3D11 vs_5_0 ps_5_0, D3D11)".
+        const name = about && card.getParameter(about.UNMASKED_RENDERER_WEBGL).replace(/^ANGLE \([^,]*, /, '').replace(/ ?\(0x.*| Direct3D.*|, .*\)$/, '');
+        return card && (/SwiftShader|Basic Render/.test(name) ? 'the processor, which is slow' : name || 'the graphics card');
+    };
+    const [second, first] = ['webgl2', 'webgl'].map(drawnBy);
+    state.append(second ? 'It works' : first ? 'Only the old version works' : 'It does not work', Object.assign(document.createElement('small'), {
+        textContent: second || first ? `Drawn by ${second || first}` : begun === 'off' ? 'It is turned off below' : 'Turn on "On every graphics card" and start Tangerine again',
+    }));
+
+    const choice = () => !on.checked ? 'off' : always.checked ? 'always' : 'on';
+    const check = () => {
+        always.disabled = !on.checked;
+        again.hidden = choice() === begun;
+    };
+    on.checked = chosen !== 'off';
+    always.checked = chosen === 'always';
+    check();
+    document.querySelector('main').onchange = () => location.replace(`tangerine://home/webgl?${pass}&${choice()}`);
+    again.onclick = () => location.replace(`tangerine://home/webgl?${pass}&again`);
+</script>

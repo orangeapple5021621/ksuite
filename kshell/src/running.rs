@@ -83,6 +83,34 @@ fn owner(window: HWND) -> HWND {
     unsafe { GetAncestor(window, GA_ROOTOWNER) }
 }
 
+/// Ends the program of a window, saved or not. Where the desktop hangs on the same process, only the window goes.
+pub fn end(window: HWND) {
+    let id = unsafe { process(window) };
+    let is_shell = id == 0 || program_of(id).to_lowercase().ends_with(r"\explorer.exe") || kit::sight::is_desktop_part(window);
+    if is_shell {
+        let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    } else if !kit::program::end(id) {
+        // Windows asks for permission, and nothing here may wait for the answer.
+        std::thread::spawn(move || {
+            let task_manager = kit::sibling("ktask.exe").unwrap_or_default();
+            crate::apps::execute_with(&task_manager, &format!("--end {id}"), "runas");
+        });
+    }
+}
+
+/// The process behind a window. Store apps have their own inside of a frame that they all share.
+unsafe fn process(window: HWND) -> u32 {
+    let id_of = |window: HWND| {
+        let mut id = 0;
+        GetWindowThreadProcessId(window, Some(&mut id));
+        id
+    };
+    if !is_frame(window) {
+        return id_of(window);
+    }
+    FindWindowExW(Some(window), None, w!("Windows.UI.Core.CoreWindow"), None).map_or(0, id_of)
+}
+
 /// Everything Alt+Tab offers, the window in front first and then by when each was last used.
 pub fn list() -> Vec<Task> {
     unsafe extern "system" fn collect(window: HWND, list: LPARAM) -> BOOL {
@@ -144,10 +172,14 @@ unsafe fn is_offered(window: HWND) -> bool {
     }
 }
 
-unsafe fn program(window: HWND) -> String {
+unsafe fn is_frame(window: HWND) -> bool {
     let mut class = [0u16; 32];
     let length = GetClassNameW(window, &mut class) as usize;
-    if class[..length] == *w!("ApplicationFrameWindow").as_wide() {
+    class[..length] == *w!("ApplicationFrameWindow").as_wide()
+}
+
+unsafe fn program(window: HWND) -> String {
+    if is_frame(window) {
         return store_app(window);
     }
     let mut id = 0;

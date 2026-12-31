@@ -96,6 +96,11 @@ impl Thing {
         }).collect()
     }
 
+    /// A thing that belongs to this one.
+    pub fn inside(&self, name: &str) -> Option<Thing> {
+        IUnknown::try_from(&self.value(name)).ok()?.cast().ok().map(Thing)
+    }
+
     pub fn number(&self, name: &str) -> u64 {
         whole(&self.value(name)).unwrap_or(0)
     }
@@ -128,6 +133,26 @@ pub fn several(things: &[&Thing]) -> Result<VARIANT> {
     Ok(value)
 }
 
+/// Several texts for a method that takes a list of them.
+pub fn words(all: &[&str]) -> Result<VARIANT> {
+    let list = unsafe { SafeArrayCreateVector(VT_BSTR, 0, all.len() as u32) };
+    if list.is_null() {
+        return Err(Error::from_thread());
+    }
+    let mut value = VARIANT::default();
+    unsafe {
+        let inside = &mut value.Anonymous.Anonymous;
+        inside.vt = VARENUM(VT_ARRAY.0 | VT_BSTR.0);
+        inside.Anonymous.parray = list;
+        for (i, words) in all.iter().enumerate() {
+            // Windows takes a copy.
+            let words = BSTR::from(*words);
+            SafeArrayPutElement(list, &(i as i32), words.as_ptr().cast())?;
+        }
+    }
+    Ok(value)
+}
+
 /// Large numbers go there as text, too.
 pub fn large(number: u64) -> VARIANT {
     VARIANT::from(number.to_string().as_str())
@@ -150,6 +175,15 @@ mod tests {
         let system = Directory::open(r"root\cimv2").unwrap().find("SELECT * FROM Win32_OperatingSystem").unwrap();
         assert!(system[0].text("Caption").contains("Windows") && system[0].number("TotalVisibleMemorySize") > 1_000_000 && system[0].is("Primary"));
         assert!(system[0].text("no such thing").is_empty() && system[0].number("no such thing") == 0);
+    }
+
+    #[test]
+    fn a_list_of_texts_arrives_whole() {
+        let list = words(&["one", "two words"]).unwrap();
+        assert_eq!(unsafe { VariantGetElementCount(&list) }, 2);
+        let second = unsafe { VariantGetStringElem(&list, 1).unwrap() };
+        assert_eq!(unsafe { second.to_string() }.unwrap(), "two words");
+        unsafe { CoTaskMemFree(Some(second.0.cast())) };
     }
 
     #[test]

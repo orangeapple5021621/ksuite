@@ -35,6 +35,20 @@ pub enum Control {
     Link,
     /// Shows more below itself, or does so already.
     Fold(bool),
+    /// Several ways on, for a card.
+    Ways(Vec<&'static str>),
+}
+
+/// How the rows of a group lie.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub enum Shape {
+    /// One below the other.
+    #[default]
+    Rows,
+    /// Side by side, each with a large sign.
+    Tiles,
+    /// Large ones with several ways on.
+    Cards,
 }
 
 #[derive(Clone)]
@@ -42,6 +56,8 @@ pub struct Row {
     pub glyph: &'static str,
     /// The program or file whose icon is shown instead of the glyph.
     pub icon: Option<String>,
+    /// What a tile's sign stands on.
+    pub colour: u32,
     pub title: String,
     pub note: String,
     pub control: Control,
@@ -50,7 +66,7 @@ pub struct Row {
 
 impl Row {
     fn new(glyph: &'static str, title: impl Into<String>, control: Control, act: Option<Act>) -> Self {
-        Self { glyph, icon: None, title: title.into(), note: String::new(), control, act }
+        Self { glyph, icon: None, colour: 0x5B6472, title: title.into(), note: String::new(), control, act }
     }
 
     pub fn value(glyph: &'static str, title: impl Into<String>, value: impl Into<String>) -> Self {
@@ -110,10 +126,29 @@ impl Row {
         Self::new(glyph, title, Control::Link, Some(Arc::new(move |_| crate::worker::go(page))))
     }
 
+    /// Leads to another page, where the row with this title lights up.
+    pub fn lead(glyph: &'static str, title: impl Into<String>, page: Page, row: &'static str) -> Self {
+        Self::new(glyph, title, Control::Link, Some(Arc::new(move |_| crate::pages::panel::go(page, row))))
+    }
+
+    /// Leads to a page itself, and to others or to single rows by its `ways`.
+    pub fn card(glyph: &'static str, title: impl Into<String>, page: Page, ways: Vec<(&'static str, Page, &'static str)>) -> Self {
+        let names = ways.iter().map(|(name, ..)| *name).collect();
+        Self::new(glyph, title, Control::Ways(names), Some(Arc::new(move |change| match change {
+            Change::Pick(i) => crate::pages::panel::go(ways[i].1, ways[i].2),
+            _ => crate::worker::go(page),
+        })))
+    }
+
     /// Opens something that is not part of this program.
     pub fn link(glyph: &'static str, title: impl Into<String>, target: impl Into<String>) -> Self {
-        let target = target.into();
-        Self::new(glyph, title, Control::Link, Some(Arc::new(move |_| crate::open(&target, ""))))
+        Self::program(glyph, title, target, "")
+    }
+
+    /// Starts a program and tells it something.
+    pub fn program(glyph: &'static str, title: impl Into<String>, target: impl Into<String>, told: impl Into<String>) -> Self {
+        let (target, told) = (target.into(), told.into());
+        Self::new(glyph, title, Control::Link, Some(Arc::new(move |_| crate::open(&target, &told))))
     }
 
     pub fn note(self, note: impl Into<String>) -> Self {
@@ -123,17 +158,30 @@ impl Row {
     pub fn icon(self, path: impl Into<String>) -> Self {
         Self { icon: Some(path.into()), ..self }
     }
+
+    pub fn colour(self, colour: u32) -> Self {
+        Self { colour, ..self }
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Group {
     pub title: String,
     pub rows: Vec<Row>,
+    pub shape: Shape,
 }
 
 impl Group {
     pub fn new(title: impl Into<String>, rows: Vec<Row>) -> Self {
-        Self { title: title.into(), rows }
+        Self { title: title.into(), rows, shape: Shape::Rows }
+    }
+
+    pub fn tiles(title: impl Into<String>, rows: Vec<Row>) -> Self {
+        Self { shape: Shape::Tiles, ..Self::new(title, rows) }
+    }
+
+    pub fn cards(rows: Vec<Row>) -> Self {
+        Self { shape: Shape::Cards, ..Self::new("", rows) }
     }
 }
 

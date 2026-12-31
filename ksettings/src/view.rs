@@ -1,7 +1,7 @@
 //! The window: a sidebar with search, and the page as cards of rows.
 
-use crate::pages::{display, Page, INDEX, PAGES};
-use crate::rows::{Act, Change, Control, Group, Row};
+use crate::pages::{display, is_panel, panel, sidebar, Page, INDEX};
+use crate::rows::{Act, Change, Control, Group, Row, Shape};
 use crate::worker;
 use kit::canvas::Cut;
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Hit, Icon, Input, Rect, Scroll, Shelf, Spring, Stretch, Style, Text, Win};
@@ -17,6 +17,8 @@ const LIVE: usize = 2;
 
 pub const WIDTH: i32 = 900;
 pub const HEIGHT: i32 = 690;
+/// The size of the Control Panel.
+pub const PANEL: (i32, i32) = (1000, 720);
 
 const SIDE: f32 = 208.0;
 const HEADER: f32 = 58.0;
@@ -33,6 +35,11 @@ const ITEMS_TOP: f32 = 66.0;
 const CHOICE: f32 = 32.0;
 const SLIDER: f32 = 190.0;
 const FIELD: f32 = 250.0;
+/// The least width of a tile, its height, and what lies between two; then the same for a card.
+const TILE: (f32, f32, f32) = (225.0, 70.0, 10.0);
+const CARD: (f32, f32, f32) = (330.0, 116.0, 12.0);
+/// How many lines of words a tile has room for.
+const TILE_LINES: usize = 3;
 /// Where the words of a row begin.
 const LEFT: f32 = 50.0;
 const SURE: &str = "Sure?";
@@ -114,9 +121,13 @@ fn mixed(from: f32, to: f32, part: f32) -> f32 {
 
 pub struct View {
     page: Page,
+    /// The pages that led here, in the Control Panel.
+    trail: Vec<Page>,
     groups: Vec<Group>,
     /// Where each search result leads; empty while a page is shown.
     leads: Vec<(Page, &'static str)>,
+    /// The group with those results.
+    results: usize,
     /// The installed programs, once their page was open, for the search.
     apps: Vec<Row>,
     /// The page has not arrived yet.
@@ -171,8 +182,10 @@ impl View {
     pub fn new(page: Page) -> Self {
         let mut view = Self {
             page,
+            trail: Vec::new(),
             groups: Vec::new(),
             leads: Vec::new(),
+            results: 0,
             apps: Vec::new(),
             waiting: true,
             waited: 0.0,
@@ -199,27 +212,53 @@ impl View {
             drag: None,
             asking: None,
             asked: None,
-            sought: None,
+            sought: worker::sought(),
             lit: None,
             light: Spring::default(),
             icons: Shelf::new(32),
             trial_left: display::seconds_left,
             size: (WIDTH as f32, HEIGHT as f32),
         };
-        let place = index(page) as f32;
+        let place = view.seat() as f32;
         view.marker.jump(place, place + 1.0);
         view
     }
 
+    /// The entry of the sidebar that the page belongs to.
+    fn seat(&self) -> usize {
+        let place = |page: Page| sidebar().iter().position(|entry| entry.0 == page);
+        std::iter::once(self.page).chain(self.trail.iter().rev().copied()).chain(self.page.above()).find_map(place).unwrap_or(0)
+    }
+
+    /// The page that is one step back.
+    fn above(&self) -> Option<Page> {
+        self.trail.last().copied().or(self.page.above())
+    }
+
     fn go(&mut self, page: Page) {
-        let place = index(page) as f32;
-        if page != self.page || !self.find.is_empty() {
-            let is_back = self.page.above() == Some(page);
-            self.from = if is_back || place < index(self.page) as f32 { -1.0 } else { 1.0 };
-            self.turning = Some((-self.from, self.title().to_string()));
+        self.trail.clear();
+        self.turn_to(page);
+    }
+
+    /// Goes where something on this page leads, so that there is a way back to it.
+    fn go_on(&mut self, page: Page) {
+        if is_panel() && page != self.page {
+            self.trail.push(self.page);
+        }
+        self.turn_to(page);
+    }
+
+    fn turn_to(&mut self, page: Page) {
+        let title = self.title().to_string();
+        let (is_back, is_new) = (self.page.above() == Some(page), page != self.page || !self.find.is_empty());
+        let before = self.marker.low.to;
+        self.page = page;
+        let place = self.seat() as f32;
+        if is_new {
+            self.from = if is_back || place < before { -1.0 } else { 1.0 };
+            self.turning = Some((-self.from, title));
             self.hop.v = 9.0;
         }
-        self.page = page;
         self.marker.go(place, place + 1.0);
         self.find.clear();
         self.leads.clear();
@@ -283,7 +322,7 @@ impl View {
         let mut next = 0;
         for group in &self.groups {
             let notes = notes_of(&mut self.text, group, self.size.0);
-            let height = Spring::at(height_of(group, &notes));
+            let height = Spring::at(height_of(group, &notes, room_in(self.size.0)));
             let found = old[next.min(old.len())..].iter().position(|was| was.title == group.title).map(|at| at + next);
             self.rooms.push(match found {
                 Some(at) => {
@@ -316,7 +355,15 @@ impl View {
             return self.go(self.page);
         }
         let was_page = self.leads.is_empty() || self.waiting;
-        let (leads, groups) = found(self.find.text(), &self.apps);
+        let (leads, mut groups) = found(self.find.text(), &self.apps);
+        self.results = 0;
+        let items = if is_panel() { panel::found(seeking(self.find.text())) } else { Vec::new() };
+        if !items.is_empty() {
+            groups.insert(0, Group::tiles("", items));
+            groups[1].title = "Settings".into();
+            self.results = 1;
+        }
+        groups.retain(|group| !group.rows.is_empty());
         self.leads = leads;
         let old = std::mem::replace(&mut self.groups, groups);
         self.hot.clear();
@@ -361,7 +408,7 @@ impl View {
             Hot::Close => self.quit(),
             Hot::Minimise => win.command(SC_MINIMIZE),
             Hot::Up => self.go_up(),
-            Hot::Page(i) => self.go(PAGES[i].0),
+            Hot::Page(i) => self.go(sidebar()[i].0),
             Hot::Find | Hot::Slider(_) | Hot::Field(_) => {}
             Hot::Keep => self.decide(display::keep),
             Hot::GoBack => self.decide(display::go_back),
@@ -379,9 +426,9 @@ impl View {
                 _ => self.change(at, Change::Pick(i)),
             },
             Hot::Row(at) => match self.row(at).control {
-                _ if at.0 == 0 && at.1 < self.leads.len() => {
+                _ if at.0 == self.results && at.1 < self.leads.len() => {
                     let (page, title) = self.leads[at.1];
-                    self.go(page);
+                    self.go_on(page);
                     self.sought = Some(title);
                 }
                 Control::Switch(on) => self.change(at, Change::On(!on)),
@@ -389,7 +436,7 @@ impl View {
                     let start = (chosen as f32 - 3.0).max(0.0) * CHOICE;
                     self.menu = Some(Menu::new(at, start));
                 }
-                Control::Button(_) | Control::Link | Control::Fold(_) => self.change(at, Change::Press),
+                Control::Button(_) | Control::Link | Control::Fold(_) | Control::Ways(_) => self.change(at, Change::Press),
                 Control::Field { ref text, .. } => self.typing = Some((at, Input::new(text, text.len()))),
                 _ => {}
             },
@@ -418,10 +465,16 @@ impl View {
         worker::load(self.page);
     }
 
-    /// From a tool back to all of them.
+    /// From a tool back to all of them, or to where one came from.
     fn go_up(&mut self) {
-        if let Some(above) = self.page.above().filter(|_| self.find.is_empty()) {
-            self.go(above);
+        if let Some(above) = self.above().filter(|_| self.find.is_empty()) {
+            self.turning = Some((1.0, self.title().to_string()));
+            let mut trail = std::mem::take(&mut self.trail);
+            trail.pop();
+            self.page = above;
+            self.trail = trail;
+            self.turn_to(above);
+            self.from = -1.0;
         }
     }
 
@@ -460,7 +513,8 @@ impl View {
                 self.find.clear();
                 self.search();
             }
-            VK_ESCAPE if self.page.above().is_some() => self.go_up(),
+            VK_ESCAPE if self.above().is_some() => self.go_up(),
+            VK_BACK if self.find.is_empty() && self.above().is_some() => self.go_up(),
             VK_ESCAPE => self.quit(),
             VK_RETURN if !self.find.is_empty() => {
                 let first = places(&self.groups).next();
@@ -469,8 +523,9 @@ impl View {
                 }
             }
             VK_TAB => {
-                let step = if kit::window::key_down(VK_SHIFT) { PAGES.len() - 1 } else { 1 };
-                self.go(PAGES[(index(self.page) + step) % PAGES.len()].0);
+                let entries = sidebar();
+                let step = if kit::window::key_down(VK_SHIFT) { entries.len() - 1 } else { 1 };
+                self.go(entries[(self.seat() + step) % entries.len()].0);
             }
             VK_DOWN => self.scroll.go(self.scroll.goal() + ROW),
             VK_UP => self.scroll.go(self.scroll.goal() - ROW),
@@ -488,17 +543,12 @@ impl View {
 
     /// The groups, the rows and the full height of the page, before scrolling.
     fn layout(&self) -> (Vec<Rect>, Vec<(At, Rect)>, f32) {
-        let (x, w) = (SIDE + EDGE, self.size.0 - SIDE - EDGE * 2.0);
+        let (x, w) = (SIDE + EDGE, room_in(self.size.0));
         let (mut blocks, mut rows, mut y) = (Vec::new(), Vec::new(), HEADER + 2.0);
         for ((g, group), room) in self.groups.iter().enumerate().zip(&self.rooms) {
             y += room.lead.x.max(0.0);
             let block = Rect::new(x, y, w, room.height.x.max(0.0));
-            let mut top = y + title_of(group);
-            rows.extend(room.notes.iter().enumerate().map(|(r, note)| {
-                let row = Rect::new(x, top, w, row_height(note));
-                top = row.bottom();
-                ((g, r), row)
-            }));
+            rows.extend(cells(group, &room.notes, w).into_iter().enumerate().map(|(r, cell)| ((g, r), Rect { x: x + cell.x, y: y + cell.y, ..cell })));
             blocks.push(block);
             y = block.bottom();
         }
@@ -520,8 +570,32 @@ fn title_of(group: &Group) -> f32 {
     if group.title.is_empty() { 0.0 } else { TITLE }
 }
 
-fn height_of(group: &Group, notes: &[Vec<String>]) -> f32 {
-    title_of(group) + notes.iter().map(|note| row_height(note)).sum::<f32>() + GAP
+/// How wide the rows of a page are in a window.
+fn room_in(window: f32) -> f32 {
+    window - SIDE - EDGE * 2.0
+}
+
+/// Where the rows of a group lie, counted from its corner.
+fn cells(group: &Group, notes: &[Vec<String>], w: f32) -> Vec<Rect> {
+    let mut top = title_of(group);
+    let (least, tall, gap) = match group.shape {
+        Shape::Rows => {
+            return notes.iter().map(|note| {
+                let row = Rect::new(0.0, top, w, row_height(note));
+                top = row.bottom();
+                row
+            }).collect();
+        }
+        Shape::Tiles => TILE,
+        Shape::Cards => CARD,
+    };
+    let across = (((w + gap) / (least + gap)) as usize).max(1);
+    let wide = (w - gap * (across - 1) as f32) / across as f32;
+    (0..group.rows.len()).map(|i| Rect::new((i % across) as f32 * (wide + gap), top + (i / across) as f32 * (tall + gap), wide, tall)).collect()
+}
+
+fn height_of(group: &Group, notes: &[Vec<String>], w: f32) -> f32 {
+    cells(group, notes, w).last().map_or(title_of(group), Rect::bottom) + GAP
 }
 
 fn row_height(note: &[String]) -> f32 {
@@ -529,7 +603,32 @@ fn row_height(note: &[String]) -> f32 {
 }
 
 fn notes_of(text: &mut Text, group: &Group, window: f32) -> Vec<Vec<String>> {
-    group.rows.iter().map(|row| lines_of(text, row, window - SIDE - EDGE * 2.0)).collect()
+    let w = room_in(window);
+    if group.shape == Shape::Rows {
+        return group.rows.iter().map(|row| lines_of(text, row, w)).collect();
+    }
+    let wide = cells(group, &[], w).first().map_or(w, |cell| cell.w);
+    group.rows.iter().map(|row| broken(text, &row.note, SMALL, beside_sign(wide), TILE_LINES - 1)).collect()
+}
+
+/// The room for words next to the sign of a tile that is `wide`.
+fn beside_sign(wide: f32) -> f32 {
+    (wide - 77.0).max(40.0)
+}
+
+/// Words in lines of that width, `most` of them at the most.
+fn broken(text: &mut Text, words: &str, style: Style, room: f32, most: usize) -> Vec<String> {
+    if words.is_empty() || text.width(words, style) <= room {
+        return vec![words.into()];
+    }
+    let starts: Vec<usize> = text.rows(words, style, room).into_iter().map(|start| start as usize).collect();
+    let ends = starts.iter().skip(1).copied().chain([words.len()]);
+    let mut lines: Vec<String> = starts.iter().zip(ends).map(|(from, to)| words[*from..to].trim_end().to_string()).collect();
+    if lines.len() > most {
+        lines.truncate(most - 1);
+        lines.push(text.fit(&words[starts[most - 1]..], style, room));
+    }
+    lines
 }
 
 /// The note of a row of width `w` in as many lines as it needs next to the control.
@@ -538,18 +637,8 @@ fn lines_of(text: &mut Text, row: &Row, w: f32) -> Vec<String> {
         return Vec::new();
     }
     let room = (w - LEFT - beside(text, &row.control, w) - 16.0).max(40.0);
-    if text.width(&row.note, SMALL) <= room {
-        return vec![row.note.clone()];
-    }
-    let starts: Vec<usize> = text.rows(&row.note, SMALL, room).into_iter().map(|start| start as usize).collect();
-    let ends = starts.iter().skip(1).copied().chain([row.note.len()]);
-    let mut lines: Vec<String> = starts.iter().zip(ends).map(|(from, to)| row.note[*from..to].trim_end().to_string()).collect();
     let has_room = matches!(&row.control, Control::Value(value) if value.is_empty());
-    if lines.len() > LINES && !has_room {
-        lines.truncate(LINES - 1);
-        lines.push(text.fit(&row.note[starts[LINES - 1]..], SMALL, room));
-    }
-    lines
+    broken(text, &row.note, SMALL, room, if has_room { usize::MAX } else { LINES })
 }
 
 /// How much of the right end of a row its control takes at rest.
@@ -568,18 +657,13 @@ fn beside(text: &mut Text, control: &Control, w: f32) -> f32 {
         Control::Field { .. } => FIELD,
         Control::Meter(_, value) => 164.0 + wide(value, 1.0),
         Control::Button(label) | Control::Careful(label) => text.width(label, LABEL) + 28.0,
-        Control::Link | Control::Fold(_) => 12.0,
+        Control::Link | Control::Fold(_) | Control::Ways(_) => 12.0,
     }
-}
-
-fn index(page: Page) -> usize {
-    let shown = page.above().unwrap_or(page);
-    PAGES.iter().position(|entry| entry.0 == shown).unwrap_or(0)
 }
 
 /// Low windows still have room for all pages.
 fn item_height(window: f32) -> f32 {
-    ((window - ITEMS_TOP - 10.0) / PAGES.len() as f32).clamp(22.0, ITEM)
+    ((window - ITEMS_TOP - 10.0) / sidebar().len() as f32).clamp(22.0, ITEM)
 }
 
 fn places(groups: &[Group]) -> impl Iterator<Item = At> + '_ {
@@ -601,14 +685,20 @@ fn is_short(options: &[String]) -> bool {
     options.len() <= 3 && options.iter().all(|option| option.chars().count() <= 9)
 }
 
-/// Settings where every word of the search begins one of theirs, and then `apps`.
-fn found(query: &str, apps: &[Row]) -> (Vec<(Page, &'static str)>, Vec<Group>) {
+/// Whether every word of the search begins one of a text.
+fn seeking(query: &str) -> impl Fn(&str) -> bool {
     let query = query.to_lowercase();
-    let fits = |text: &str| {
+    move |text| {
         let text = text.to_lowercase();
         let begins = |at: usize| !text[..at].ends_with(char::is_alphanumeric);
         query.split_whitespace().all(|part| text.match_indices(part).any(|(at, _)| begins(at)))
-    };
+    }
+}
+
+/// Settings that fit the search, and then `apps`.
+fn found(query: &str, apps: &[Row]) -> (Vec<(Page, &'static str)>, Vec<Group>) {
+    let fits = seeking(query);
+    let query = query.to_lowercase();
     let mut own: Vec<_> = INDEX.iter().filter(|(title, others, page)| fits(&format!("{title} {others} {}", page.looks().0))).collect();
     own.sort_by_key(|(title, ..)| !title.to_lowercase().starts_with(query.trim()));
     let leads = own.iter().map(|(title, _, page)| (*page, *title)).collect();
@@ -631,25 +721,28 @@ impl kit::View for View {
                 let Some((page, groups)) = worker::take() else { return };
                 if page == self.page && self.leads.is_empty() && self.find.is_empty() && self.drag.is_none() {
                     self.show(groups);
-                    if let Some(pause) = self.page.rests() {
-                        win.timer(LIVE, pause, pause / 5);
+                    match self.page.rests() {
+                        Some(pause) => win.timer(LIVE, pause, pause / 5),
+                        None => win.stop_timer(LIVE),
                     }
                 }
                 if (self.trial_left)().is_some() {
                     win.timer(TICK, 250, 0);
                 }
             }
-            Event::User(worker::GO, page, _) => {
+            Event::User(worker::GO, page, item) => {
                 if let Some(page) = Page::all().find(|known| *known as usize == page) {
-                    self.go(page);
+                    self.go_on(page);
+                    // An item comes as its place among all of them, one higher, if another program sent it.
+                    let row = (item as usize).checked_sub(1).and_then(panel::row_of).filter(|row| !row.is_empty());
+                    self.sought = worker::sought().or(row);
                 }
             }
             Event::Up(Button::Back, ..) => self.go_up(),
             Event::Timer(LIVE) => {
-                match self.page.rests() {
-                    Some(_) if !self.waiting => worker::load(self.page),
-                    Some(_) => {}
-                    None => win.stop_timer(LIVE),
+                // Once more after the last change, too: only that page knows that it was the last.
+                if !self.waiting {
+                    worker::load(self.page);
                 }
                 return;
             }
@@ -737,7 +830,7 @@ impl View {
         if w != self.size.0 {
             for (group, room) in self.groups.iter().zip(&mut self.rooms) {
                 room.notes = notes_of(&mut self.text, group, w);
-                room.height = Spring::at(height_of(group, &room.notes));
+                room.height = Spring::at(height_of(group, &room.notes, room_in(w)));
             }
         }
         self.size = (w, h);
@@ -853,7 +946,15 @@ impl View {
             self.text.draw(c, &self.groups[g].title, STRONG, (block.x + 4.0, block.y + head / 2.0 - 2.0), Align::Left, theme::ink());
         }
         let card = Rect { y: block.y + head, h: block.h - head - GAP, ..block };
-        if card.h > 1.0 {
+        if self.groups[g].shape != Shape::Rows {
+            let top = rows.first().map_or(0.0, |(_, r)| r.y);
+            for (at, r) in rows {
+                let r = Rect { y: card.y + r.y - top, ..r };
+                if r.bottom() > HEADER && r.y < self.size.1 {
+                    self.draw_tile(c, at, r);
+                }
+            }
+        } else if card.h > 1.0 {
             card_behind(c, card);
             let top = rows.first().map_or(0.0, |(_, r)| r.y);
             c.clipped(card.inset(1.0), |c| {
@@ -879,7 +980,7 @@ impl View {
             self.text.draw(c, &old.title, style, place, Align::Left, theme::ink().fade(1.0 - gone));
         }
         let mut place = place;
-        if self.page.above().is_some() && self.find.is_empty() {
+        if self.above().is_some() && self.find.is_empty() {
             let area = Rect::around(place.0 + 9.0, y, 30.0, 30.0);
             c.fill(area.inset(self.pressed(Hot::Up) * 2.0), 10.0, theme::hover().fade(self.glow(Hot::Up)));
             self.text.draw(c, "\u{E76B}", Style::icon(13.0), area.centre(), Align::Centre, theme::ink().fade(gone));
@@ -919,10 +1020,11 @@ impl View {
         if !seeking {
             c.fill(marker, 10.0, theme::accent());
         }
-        for (i, (_, title, glyph)) in PAGES.iter().enumerate() {
+        let seat = self.seat();
+        for (i, (_, title, glyph)) in sidebar().iter().enumerate() {
             let area = Rect::new(12.0, ITEMS_TOP + i as f32 * item + 1.0, SIDE - 24.0, item - 2.0);
             let y = area.centre().1;
-            let is_chosen = !seeking && i == index(self.page);
+            let is_chosen = !seeking && i == seat;
             if !is_chosen {
                 c.fill(area.inset(self.pressed(Hot::Page(i)) * 1.5), 10.0, theme::hover().fade(self.glow(Hot::Page(i))));
             }
@@ -937,6 +1039,51 @@ impl View {
             }
             self.text.draw(c, title, PLAIN, (area.x + 38.0, y - 0.5), Align::Left, ink);
             self.hot.push((area, Hot::Page(i)));
+        }
+    }
+
+    /// Draws one of several that lie side by side: a sign with words beside it, or a card with several ways on.
+    fn draw_tile(&mut self, c: &mut Canvas, at: At, r: Rect) {
+        const RADIUS: f32 = 14.0;
+        let row = self.groups[at.0].rows[at.1].clone();
+        let (glow, frame) = (self.glow(Hot::Row(at)), r.inset(self.pressed(Hot::Row(at)) * 1.5));
+        c.fill(frame, RADIUS, theme::card());
+        c.fill(frame, RADIUS, theme::hover().fade(glow));
+        c.stroke(frame, RADIUS, 1.0, theme::line());
+        if row.act.is_some() {
+            self.hot.push((r, Hot::Row(at)));
+        }
+        let (side, middle) = if matches!(row.control, Control::Ways(_)) { (44.0, r.y + 37.0) } else { (38.0, r.centre().1) };
+        let spot = Rect::around(r.x + 14.0 + side / 2.0, middle, side, side);
+        match row.icon.as_ref().map_or(Icon::Missing, |path| self.icons.get(path)) {
+            Icon::Ready(icon) => c.sprite(icon, spot.inset(2.0), 1.0),
+            Icon::Coming => {}
+            Icon::Missing => {
+                c.fill(spot, side * 0.27, rgb(row.colour));
+                c.stroke(spot, side * 0.27, 1.0, rgba(0xFFFFFF, 34));
+                self.text.draw(c, row.glyph, Style::icon(side * 0.47), spot.centre(), Align::Centre, theme::WHITE);
+            }
+        }
+        let (left, room) = (spot.right() + 13.0, beside_sign(r.w));
+        if let Control::Ways(ways) = &row.control {
+            self.text.draw_fit(c, &row.title, Style::ui(15.0, 600), (left, r.y + 24.0), room, theme::ink());
+            for (i, way) in ways.iter().enumerate() {
+                let (y, hot) = (r.y + 47.0 + i as f32 * 20.0, Hot::Part(at, i));
+                let wide = self.text.width(way, PLAIN).min(room);
+                let ink = theme::muted().towards(theme::accent(), self.glow(hot));
+                self.text.draw_fit(c, way, PLAIN, (left, y), room, ink);
+                c.fill(Rect::new(left, y + 9.0, wide, 1.0), 0.0, ink.fade(self.glow(hot)));
+                self.hot.push((Rect::new(left - 4.0, y - 10.0, wide + 8.0, 20.0), hot));
+            }
+            return;
+        }
+        let title = broken(&mut self.text, &row.title, PLAIN, room, TILE_LINES - 1);
+        let notes: Vec<String> = self.rooms[at.0].notes[at.1].iter().filter(|line| !line.is_empty()).take(TILE_LINES - title.len()).cloned().collect();
+        let mut y = r.centre().1 - (title.len() + notes.len() - 1) as f32 * LINE / 2.0 - 0.5;
+        let lines = title.iter().map(|line| (line, PLAIN, theme::ink())).chain(notes.iter().map(|line| (line, SMALL, theme::muted())));
+        for (line, style, ink) in lines {
+            self.text.draw_fit(c, line, style, (left, y), room, ink);
+            y += LINE;
         }
     }
 
@@ -1095,7 +1242,7 @@ impl View {
                 }
                 pill.x
             }
-            Control::Link | Control::Fold(_) => {
+            Control::Link | Control::Fold(_) | Control::Ways(_) => {
                 let glyph = if matches!(control, Control::Fold(true)) { "\u{E70D}" } else { "\u{E76C}" };
                 self.text.draw(c, glyph, Style::icon(10.0), (right - 4.0, y), Align::Centre, theme::faint());
                 right - 12.0
@@ -1222,7 +1369,8 @@ pub fn shot(what: &str, path: &str) {
             _ => view.scroll.go(number as f32),
         }
     }
-    let mut canvas = Canvas::new(WIDTH, HEIGHT);
+    let (w, h) = if is_panel() { PANEL } else { (WIDTH, HEIGHT) };
+    let mut canvas = Canvas::new(w, h);
     while view.draw(&mut canvas, 1.0 / 60.0) {}
     let _ = canvas.save(path);
 }
@@ -1475,7 +1623,8 @@ mod tests {
         assert_eq!(groups[0].rows.len(), 2);
         assert_eq!(found("mic vol", &[]).0, [(Page::Sound, "Microphone volume")]);
         assert!(found("mic", &[]).0.iter().all(|(_, title)| *title != "HDR"), "dynamic only ends in mic");
-        assert_eq!((found("wi-fi", &[]).0.len(), found("alt+tab", &[]).0.len()), (1, 1));
+        assert_eq!(found("wi-fi", &[]).0, [(Page::Network, "Wi-Fi"), (Page::Speed, "Wi-Fi at full power")]);
+        assert_eq!(found("alt+tab", &[]).0.len(), 1);
         assert_eq!(found("printers", &[]).0, [(Page::Devices, "Add a printer")]);
         assert!(found("zzz", &[]).0.is_empty() && found("zzz", &[]).1.len() == 1);
         let apps = ["Blender", "Brave"].map(|name| Row::value("", name, ""));

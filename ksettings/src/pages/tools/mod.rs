@@ -2,34 +2,50 @@
 
 mod adapters;
 mod backups;
+mod care;
 mod certificates;
+mod checks;
 mod controllers;
+mod delay;
 pub mod devices;
 pub mod disks;
+mod distant;
 mod effects;
 mod encryption;
 pub mod events;
 pub mod features;
 mod folders;
 mod indexing;
+mod internet;
 mod lean;
 mod leftovers;
 mod oldparts;
+mod parts;
 pub mod people;
+mod phone;
 mod plan;
 mod plugged;
 mod policies;
 mod pools;
+mod probe;
 mod protection;
+mod reflex;
 pub mod registry;
+mod remote;
+mod rescue;
 mod repairs;
 mod rules;
 mod secrets;
 pub mod services;
 mod shares;
 pub mod sounds;
+mod sources;
+mod speech;
+mod speed;
+mod sync;
 pub mod system;
 pub mod tasks;
+pub mod touch;
 pub mod variables;
 mod vpn;
 
@@ -164,6 +180,24 @@ pub fn run(arguments: &[&str]) -> bool {
         ["repair", what] => repairs::run(what),
         ["pool", what, which, drives] => pools::set(what, which, drives).is_ok(),
         ["rule", what, to] => rules::set(what, to),
+        ["upkeep", what] => care::set(what),
+        ["dial from", country, area, line, far, how] => phone::set(country, area, line, far, how),
+        ["files from the network", what] => sync::set(*what == "on").is_ok(),
+        ["card", id, how @ ("quick" | "usual")] => speed::set_card(id, how, "").is_ok(),
+        ["card", id, word, to] => speed::set_card(id, word, to).is_ok(),
+        ["packets at once", what] => speed::set_packets_at_once(*what == "on"),
+        ["packets one by one", what] => speed::set_one_by_one(*what == "on"),
+        ["network brake", what] => speed::set_brake(*what == "on"),
+        ["download growth", level] => speed::set_growth(level),
+        ["line sharing"] => speed::share_as_windows_does(),
+        ["test drivers", what] => checks::set(what),
+        ["parts for others", what] => parts::set_for_others(*what == "on"),
+        ["package", id, what] => parts::set(id, what),
+        ["forget database", shelf, name] => sources::forget_for_all(shelf, name),
+        ["distant drives", what] => distant::switch(*what == "on"),
+        ["distant machine", name, port, what] => distant::set_machine(name, port, what).is_ok(),
+        ["distant drive", name, what] => distant::set_drive(name, what).is_ok(),
+        ["repair stick", number] => rescue::make(number),
         ["registry", file, sum] => registry::run(file, sum),
         ["look for devices"] => admin::quietly("pnputil.exe", &["/scan-devices"]),
         _ => false,
@@ -203,8 +237,26 @@ pub fn read_one(page: Page) -> Vec<Group> {
         Page::Policies => policies::read(),
         Page::Lean => lean::read(),
         Page::Leftovers => leftovers::read(),
+        Page::Care => care::read(),
+        Page::Internet => internet::read(),
+        Page::Remote => remote::read(),
+        Page::Sync => sync::read(),
+        Page::Phone => phone::read(),
+        Page::Speech => speech::read(),
+        Page::Touch => touch::read(),
+        Page::Speed => speed::read(),
+        Page::Delay => delay::read(),
+        Page::Checks => checks::read(),
+        Page::Parts => parts::read(),
+        Page::Sources => sources::read(),
+        Page::Distant => distant::read(),
         _ => Vec::new(),
     })
+}
+
+/// Whether something is being measured whose result a page waits for.
+pub fn is_measuring() -> bool {
+    probe::is_busy() || reflex::state().busy.is_some()
 }
 
 /// The part of the page about adapters that a VPN takes.

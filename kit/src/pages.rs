@@ -59,7 +59,7 @@ pub const PAGES: [Page; 40] = [
 
 /// How the less known addresses of Windows' pages begin, and our page for them. The longest that fits counts.
 pub const OTHERS: &[(&str, &[&str])] = &[
-    ("access", &["easeofaccess", "speech"]),
+    ("access", &["easeofaccess"]),
     ("account", &["signinoptions", "yourinfo", "emailandaccounts", "sync", "workplace", "family-group"]),
     ("about", &["activation", "developers", "recovery", "findmydevice"]),
     ("adapters", &["network-dialup", "network-advancedsettings", "network-vpn"]),
@@ -85,6 +85,7 @@ pub const OTHERS: &[(&str, &[&str])] = &[
     ("privacy", &["privacy", "search", "cortana", "crossdevice"]),
     ("protection", &["windowsdefender", "security"]),
     ("sound", &["sound", "apps-volume"]),
+    ("speech", &["speech", "easeofaccess-speechrecognition", "privacy-speech"]),
     ("storage", &["storage", "savelocations"]),
     ("system", &["remotedesktop"]),
     ("time", &["dateandtime", "region", "keyboard", "language"]),

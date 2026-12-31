@@ -3,8 +3,16 @@ name = "ksettings"
 version.workspace = true
 edition = "2021"
 
+[[bin]]
+name = "ksettings"
+test = false
+
+[[bin]]
+name = "kcontrol"
+test = false
+
 [dependencies]
-kit = { workspace = true, features = ["sound"] }
+kit = { workspace = true, features = ["fetch", "sound"] }
 roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 windows-core = "0.62.2"
 windows-collections = "0.3.2"
@@ -27,6 +35,7 @@ features = [
   "Win32_Devices_Display",
   "Win32_Devices_FunctionDiscovery",
   "Win32_Devices_Properties",
+  "Win32_Devices_Tapi",
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Gdi",
@@ -35,6 +44,7 @@ features = [
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
   "Win32_Media_Multimedia",
+  "Win32_Media_Speech",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_NetworkManagement_NetManagement",
@@ -49,6 +59,8 @@ features = [
   "Win32_Storage_FileHistory",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
+  "Win32_System_Com_Urlmon",
+  "Win32_System_ComponentServices",
   "Win32_System_Environment",
   "Win32_System_EventLog",
   "Win32_System_Com_StructuredStorage",
@@ -59,6 +71,7 @@ features = [
   "Win32_System_Rpc",
   "Win32_System_Search",
   "Win32_System_Search_Common",
+  "Win32_System_SecurityCenter",
   "Win32_System_Services",
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",

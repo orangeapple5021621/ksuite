@@ -66,6 +66,14 @@ pub fn value(group: GUID, setting: GUID) -> Option<u32> {
     (read == ERROR_SUCCESS).then_some(value)
 }
 
+/// What the setting is where nobody has changed it.
+pub fn usual(group: GUID, setting: GUID) -> Option<u32> {
+    let plan = active().filter(|plan| [GUID_MAX_POWER_SAVINGS, GUID_MIN_POWER_SAVINGS].contains(plan)).unwrap_or(GUID_TYPICAL_POWER_SAVINGS);
+    let mut value = 0;
+    let read = unsafe { PowerReadACDefaultIndex(None, &plan, Some(&group), &setting, &mut value) };
+    (WIN32_ERROR(read) == ERROR_SUCCESS).then_some(value)
+}
+
 /// Sets it for mains power and battery alike.
 pub fn set_value(group: GUID, setting: GUID, value: u32) {
     let Some(plan) = active() else { return };
