@@ -1,7 +1,7 @@
 //! Documents from files and into files, and drafts of what is not saved yet.
 
 use crate::model::{Block, Document, Line, Look, Sheet};
-use crate::{docx, odt, rtf};
+use crate::{doc, docx, odt, rtf};
 use std::fs::OpenOptions;
 use std::io::{Error, Result, Seek, Write};
 use std::os::windows::fs::OpenOptionsExt;
@@ -20,7 +20,7 @@ pub enum Kind {
 
 /// The kinds that can be written, what they are called, and their files.
 pub const KINDS: [(Kind, &str, &str); 3] = [(Kind::Word, "Word document", "*.docx"), (Kind::Rich, "Rich text", "*.rtf"), (Kind::Plain, "Only the text", "*.txt")];
-pub const READABLE: &str = "*.docx;*.rtf;*.odt;*.docm;*.dotx;*.dotm;*.ott;*.txt";
+pub const READABLE: &str = "*.docx;*.doc;*.rtf;*.odt;*.docm;*.dotx;*.dotm;*.ott;*.txt";
 /// Windows' editor would take minutes for more.
 const BIGGEST: u64 = 256 << 20;
 
@@ -60,8 +60,7 @@ pub fn read(path: &Path) -> Result<Paper> {
 /// Goes by what a file is and not by what it is called, because people rename them.
 fn understand(bytes: Vec<u8>, ending: &str) -> std::result::Result<Paper, &'static str> {
     let paper = match &bytes[..] {
-        // Word up to 2003 kept everything in files like these, and later ones keep what has a password in them.
-        [0xD0, 0xCF, 0x11, 0xE0, ..] => return Err("it has a password or was made by a Word from before 2007"),
+        [0xD0, 0xCF, 0x11, 0xE0, ..] => return doc::read(&bytes).map(Paper::Document),
         [b'P', b'K', 3, 4, ..] if ending.starts_with('o') => odt::read(&bytes).or_else(|| docx::read(&bytes)).map(Paper::Document),
         [b'P', b'K', 3, 4, ..] => docx::read(&bytes).or_else(|| odt::read(&bytes)).map(Paper::Document),
         [b'{', b'\\', b'r', b't', b'f', ..] => {
@@ -203,7 +202,7 @@ mod tests {
         }
         assert_eq!(text(understand(br"{\rtf1 Hello}".to_vec(), "docx")), "rich");
         assert_eq!(text(understand(b"Gr\xFC\r\n\r\nend".to_vec(), "txt")).matches('/').count(), 2);
-        assert_eq!(text(understand(vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1], "docx")), "it has a password or was made by a Word from before 2007");
+        assert_eq!(text(understand(vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1], "docx")), "it is damaged, or not from Word");
         assert_eq!(text(understand(b"PK\x03\x04 broken".to_vec(), "docx")), "it is damaged, or not what its name says");
     }
 

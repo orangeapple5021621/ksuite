@@ -8,9 +8,9 @@ files="$root/dist/files"
 rm -rf "$files"
 mkdir -p "$files"
 
-sh "$root/release.sh" kshell ktask ksettings kapp kfiles kfont kget knote kwrite kcam kcalc kclock kterm kmusic kpage kpaint kprint krec kremote kview kplay kway ksnip ksound kwall kdesk kpick kmic
+sh "$root/release.sh" kshell ktask ksettings kapp kfiles kfont kget khelp knote kwrite kcam kcalc kclock kterm kmusic kpage kpaint kprint kread krec kremote ksend kview kplay kway ksnip ksound kwall kdesk kpick kmic
 built="$root/target/ship/release"
-for name in kshell ktask ksettings kcontrol kapp kfiles kfont kget knote kwrite kstick kcam kcalc kclock kterm kmusic kpage kpaint kprint krec kremote kview kplay kway ksnip ksound kwall; do cp "$built/$name.exe" "$files/"; done
+for name in kshell ktask ksettings kcontrol kapp kfiles kfont kget khelp knote kwrite kstick kcam kcalc kclock kterm kmusic kpage kpaint kprint kread krec kremote ksend kview kplay kway ksnip ksound kwall; do cp "$built/$name.exe" "$files/"; done
 for name in kdesk kpick kmic kpanel; do cp "$built/$name.dll" "$files/"; done
 cp "$root/kway/kway.msc" "$files/"
 # Windows 10 gets Kcord, and runs on processors that Windows 11 does not take. The installer has to start on

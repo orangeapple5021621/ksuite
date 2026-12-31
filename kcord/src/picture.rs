@@ -13,7 +13,6 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
 
 /// Bytes of pictures that stay in memory.
 const KEPT: usize = 20 << 20;
@@ -247,16 +246,7 @@ fn round(px: &mut [u32], w: i32, h: i32, radius: f32) {
 
 /// Saves what is behind `address` with the other downloads and never over something else.
 pub fn save(address: &str, name: &str) -> Option<PathBuf> {
-    let folder = unsafe {
-        let path = SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None).ok()?;
-        let folder = PathBuf::from(path.to_string().ok()?);
-        CoTaskMemFree(Some(path.0.cast()));
-        folder
-    };
-    let name = tame(name);
-    let (stem, end) = name.rsplit_once('.').map_or((name.as_str(), String::new()), |(stem, end)| (stem, format!(".{end}")));
-    let mut names = std::iter::once(name.clone()).chain((2..1000).map(|i| format!("{stem} ({i}){end}"))).map(|name| folder.join(name));
-    let (path, mut file) = names.find_map(|path| std::fs::File::create_new(&path).ok().map(|file| (path, file)))?;
+    let (path, mut file) = kit::gift::create(&kit::gift::downloads()?, name).ok()?;
     let mut is_written = true;
     let status = ask_into("GET", address, "", Vec::new(), &|_| (), &mut |part| {
         is_written = file.write_all(part).is_ok();
@@ -267,18 +257,8 @@ pub fn save(address: &str, name: &str) -> Option<PathBuf> {
         let _ = std::fs::remove_file(&path);
         return None;
     }
-    // Windows warns before it starts something that came from the internet.
-    let _ = std::fs::write(format!("{}:Zone.Identifier", path.display()), "[ZoneTransfer]\r\nZoneId=3\r\n");
+    kit::gift::mark(&path);
     Some(path)
-}
-
-/// A name that somebody else chose, without anything that leads elsewhere.
-fn tame(name: &str) -> String {
-    let safe: String = name.chars().filter(|c| !c.is_control() && !"\\/:*?\"<>|\u{202A}\u{202B}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}".contains(*c)).take(120).collect();
-    let safe = safe.trim_matches(['.', ' ']);
-    let base = safe.split('.').next().unwrap_or_default().to_uppercase();
-    let is_device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL") || base.len() == 4 && (base.starts_with("COM") || base.starts_with("LPT"));
-    if safe.is_empty() || is_device { format!("File {safe}").trim_end().into() } else { safe.into() }
 }
 
 #[cfg(test)]
@@ -310,14 +290,6 @@ mod tests {
         }
         assert!(pictures.weight() <= KEPT);
         assert!(pictures.known.contains_key(&want("39", 512)) && !pictures.known.contains_key(&want("0", 512)));
-    }
-
-    #[test]
-    fn names_stay_where_they_belong() {
-        assert_eq!(tame("..\\..\\a.txt"), "a.txt");
-        assert_eq!(tame("photo\u{202E}gpj.exe"), "photogpj.exe");
-        assert_eq!(tame("nul.txt"), "File nul.txt");
-        assert_eq!(tame("  ..  "), "File");
     }
 
     #[test]

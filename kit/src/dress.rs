@@ -6,7 +6,7 @@ use crate::canvas::Sprite;
 use crate::{settings, theme};
 use std::path::Path;
 
-const PICTURES: [(&str, Art); 25] = [
+const PICTURES: [(&str, Art); 28] = [
     ("kapp", ("imageres.dll", 87)),
     ("kcalc", art::CALCULATOR),
     ("kcam", ("imageres.dll", 57)),
@@ -15,13 +15,16 @@ const PICTURES: [(&str, Art); 25] = [
     ("kfiles", ("imageres.dll", 5325)),
     ("kfont", ("fontview.exe", 150)),
     ("kget", ("shell32.dll", 231)),
+    ("khelp", ("imageres.dll", 79)),
     ("knote", ("notepad.exe", 2)),
     ("kpage", ("imageres.dll", 95)),
     ("kpaint", ("eudcedit.exe", 2)),
     ("kplay", ("imageres.dll", 23)),
     ("kprint", ("imageres.dll", 51)),
+    ("kread", ("imageres.dll", 99)),
     ("krec", ("ddores.dll", 2014)),
     ("kremote", ("mstscax.dll", 13400)),
+    ("ksend", ("ddores.dll", 2035)),
     ("ksettings", ("shell32.dll", 16826)),
     ("kshell", ("shell32.dll", 16759)),
     ("ksnip", ("shell32.dll", 16762)),
@@ -35,10 +38,12 @@ const PICTURES: [(&str, Art); 25] = [
 ];
 
 /// Programs of Windows, and which of ours does their work where the suite stands in for them.
-const STANDS_FOR: [(&str, &str); 9] = [
+const STANDS_FOR: [(&str, &str); 11] = [
     ("calc", "kcalc"),
     ("control", "kcontrol"),
     ("fontview", "kfont"),
+    ("hh", "kread"),
+    ("msra", "khelp"),
     ("mstsc", "kremote"),
     ("notepad", "knote"),
     ("taskmgr", "ktask"),

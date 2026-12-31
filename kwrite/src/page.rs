@@ -30,6 +30,8 @@ pub const MENU: u32 = WM_APP + 25;
 pub const LINK: u32 = WM_APP + 26;
 /// How high all of it is has changed.
 pub const HEIGHT: u32 = WM_APP + 27;
+/// The mouse is over a link: where its words begin and end.
+pub const OVER_LINK: u32 = WM_APP + 28;
 
 const NO_LIMIT: isize = 0x7FFF_FFFE;
 /// Emoji are drawn as they are meant.
@@ -87,6 +89,8 @@ pub enum Set {
 thread_local! {
     static USUAL: Cell<WNDPROC> = const { Cell::new(None) };
     static TALL: Cell<i32> = const { Cell::new(0) };
+    /// Nothing can be written: links are followed at once, and the keys that move through a text move the paper.
+    static IS_READ: Cell<bool> = const { Cell::new(false) };
     /// What the lines are measured with, which the editor needs as long as it lives.
     static RULER: Cell<Option<HDC>> = const { Cell::new(None) };
 }
@@ -119,6 +123,15 @@ impl Page {
             page.ask(EM_SETTYPOGRAPHYOPTIONS, letters as usize, letters as isize);
             page.ask(EM_SETEVENTMASK, 0, (ENM_CHANGE | ENM_SELCHANGE | ENM_LINK | ENM_REQUESTRESIZE) as isize);
             Ok(page)
+        }
+    }
+
+    /// Whether it is only for reading.
+    pub fn is_for_reading(self, on: bool) {
+        IS_READ.set(on);
+        self.ask(EM_SETREADONLY, on as usize, 0);
+        if on {
+            self.ask(EM_SETEDITSTYLE, SES_NOFOCUSLINKNOTIFY as usize, SES_NOFOCUSLINKNOTIFY as isize);
         }
     }
 
@@ -322,6 +335,13 @@ impl Page {
         };
         let link = link.ok()?.to_string();
         Some(link.trim_matches(|letter: char| letter == '"' || letter.is_whitespace()).to_string()).filter(|link| !link.is_empty())
+    }
+
+    /// How far down a letter is, in real pixels.
+    pub fn height_of(self, letter: i32) -> i32 {
+        let mut at = POINTL::default();
+        self.ask(EM_POSFROMCHAR, (&raw mut at) as usize, letter as isize);
+        at.y + self.scrolled()
     }
 
     /// Where the caret is on the screen.
@@ -562,8 +582,11 @@ unsafe extern "system" fn on_host(host: HWND, message: u32, w: WPARAM, l: LPARAM
             }
             EN_LINK => {
                 let link = &*(l.0 as *const ENLINK);
-                if link.msg == WM_LBUTTONUP && GetKeyState(VK_CONTROL.0 as i32) < 0 {
-                    tell(LINK, link.chrg.cpMin as usize, link.chrg.cpMax as isize);
+                let is_meant = if IS_READ.get() { is_nothing_chosen(link.nmhdr.hwndFrom) } else { GetKeyState(VK_CONTROL.0 as i32) < 0 };
+                match link.msg {
+                    WM_LBUTTONUP if is_meant => tell(LINK, link.chrg.cpMin as usize, link.chrg.cpMax as isize),
+                    WM_MOUSEMOVE if IS_READ.get() => tell(OVER_LINK, link.chrg.cpMin as usize, link.chrg.cpMax as isize),
+                    _ => {}
                 }
             }
             _ => {}
@@ -587,9 +610,18 @@ unsafe extern "system" fn on_host(host: HWND, message: u32, w: WPARAM, l: LPARAM
     LRESULT(0)
 }
 
+/// Whoever drags over a link wants its words.
+unsafe fn is_nothing_chosen(edit: HWND) -> bool {
+    let mut range = CHARRANGE::default();
+    SendMessageW(edit, EM_EXGETSEL, None, Some(LPARAM((&raw mut range) as isize)));
+    range.cpMin == range.cpMax
+}
+
 /// Keys that mean something to the window: with Ctrl, and alone.
 const WITH_CTRL: [VIRTUAL_KEY; 17] = [VK_S, VK_O, VK_N, VK_P, VK_F, VK_H, VK_W, VK_B, VK_I, VK_U, VK_K, VK_V, VK_0, VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT];
 const ALONE: [VIRTUAL_KEY; 2] = [VK_F3, VK_ESCAPE];
+/// Those that move the paper where nothing is written.
+const MOVES: [VIRTUAL_KEY; 8] = [VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT, VK_HOME, VK_END, VK_SPACE, VK_BACK];
 
 unsafe extern "system" fn on_edit(edit: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let owner = GetParent(edit).and_then(|host| GetParent(host)).ok();
@@ -598,11 +630,18 @@ unsafe extern "system" fn on_edit(edit: HWND, message: u32, w: WPARAM, l: LPARAM
         WM_KEYDOWN => {
             let key = VIRTUAL_KEY(w.0 as u16);
             let is_ctrl = is_down(VK_CONTROL) && !is_down(VK_MENU);
-            if (is_ctrl && WITH_CTRL.contains(&key)) || ALONE.contains(&key) {
+            let moves = IS_READ.get() && MOVES.contains(&key) && !is_down(VK_SHIFT);
+            if (is_ctrl && WITH_CTRL.contains(&key)) || ALONE.contains(&key) || moves {
                 let _ = PostMessageW(owner, KEY, w, l);
                 return LRESULT(0);
             }
         }
+        // Back and forward, as in a browser.
+        WM_SYSKEYDOWN if IS_READ.get() && [VK_LEFT, VK_RIGHT].contains(&VIRTUAL_KEY(w.0 as u16)) => {
+            let _ = PostMessageW(owner, KEY, w, l);
+            return LRESULT(0);
+        }
+        WM_CHAR if IS_READ.get() => return LRESULT(0),
         // Ctrl+I would also write a tab, and Ctrl+H take a letter away.
         WM_CHAR if w.0 < 32 && is_down(VK_CONTROL) && !matches!(w.0, 10 | 13) => return LRESULT(0),
         WM_CHAR if w.0 == 27 => return LRESULT(0),
@@ -627,7 +666,12 @@ unsafe extern "system" fn on_edit(edit: HWND, message: u32, w: WPARAM, l: LPARAM
         }
         _ => {}
     }
-    CallWindowProcW(USUAL.get(), edit, message, w, l)
+    let result = CallWindowProcW(USUAL.get(), edit, message, w, l);
+    // Nothing is written here, and the editor brings its caret back at every turn.
+    if IS_READ.get() && message != WM_NCDESTROY {
+        let _ = HideCaret(Some(edit));
+    }
+    result
 }
 
 /// Lets words and pictures in, and no programs: a document could bring one along that starts by itself.

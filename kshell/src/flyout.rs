@@ -422,7 +422,7 @@ impl Flyout {
 
     fn power(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
         for (i, entry) in POWER_ORDER.iter().enumerate() {
-            let (name, _, glyph) = apps::POWER[*entry];
+            let (name, _, glyph, _) = apps::POWER[*entry];
             let sure = self.confirming == Some(i);
             self.row(c, text, card, i, (glyph, if sure { "Click again" } else { name }), sure.then(theme::danger), Hot::Power(i), seen);
         }

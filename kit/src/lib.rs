@@ -4,12 +4,14 @@
 pub mod act;
 pub mod app;
 pub mod art;
+pub mod base64;
 pub mod canvas;
 pub mod clock;
 pub mod cpu;
 pub mod crash;
 pub mod dialog;
 pub mod door;
+pub mod dots;
 pub mod dress;
 #[cfg(feature = "fetch")]
 pub mod fetch;
@@ -17,7 +19,9 @@ pub mod far;
 pub mod folder;
 pub mod fonts;
 pub mod ghost;
+pub mod gift;
 pub mod gpu;
+pub mod guest;
 pub mod hue;
 pub mod icon;
 pub mod input;
@@ -58,6 +62,8 @@ pub mod theme;
 #[cfg(feature = "trust")]
 pub mod trust;
 pub mod veil;
+#[cfg(feature = "wall")]
+pub mod wall;
 pub mod window;
 
 pub use canvas::{rgb, rgba, Canvas, Color, Rect, Sprite};

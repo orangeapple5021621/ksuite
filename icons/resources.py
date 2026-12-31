@@ -242,6 +242,23 @@ def dial(size):
     return picture.resize((size, size), Image.LANCZOS)
 
 
+def book(size):
+    """An open book with an orange page, on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    dark, white, orange, pale = (29, 29, 31, 255), (255, 255, 255, 255), (255, 148, 61, 255), (186, 186, 192, 255)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=dark)
+    for side, fill in ((-1, white), (1, orange)):
+        at = lambda x, y: (s * (0.5 + side * x), s * y)
+        draw.polygon([at(0.02, 0.34), at(0.14, 0.26), at(0.31, 0.26), at(0.31, 0.68), at(0.14, 0.68), at(0.02, 0.76)], fill=fill)
+        if size >= 24 and side < 0:
+            for y in (0.36, 0.46, 0.56):
+                draw.line([at(0.25, y), at(0.1, y + 0.03)], fill=pale, width=int(s * 0.04))
+    return picture.resize((size, size), Image.LANCZOS)
+
+
 def stick(size):
     """A note on the suite's dark square, with a corner that comes off."""
     zoom = 16
@@ -329,6 +346,43 @@ def far(size):
     draw.rounded_rectangle((s * 0.32, s * 0.70, s * 0.50, s * 0.70 + thick), thick / 2, fill=white)
     draw.rounded_rectangle((s * 0.44, s * 0.41, s * 0.86, s * 0.76), s * 0.07, fill=dark)
     draw.rounded_rectangle((s * 0.48, s * 0.45, s * 0.82, s * 0.72), s * 0.05, fill=orange)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def handed(size):
+    """A phone with an arrow into it, on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    white, orange, dark = (255, 255, 255, 255), (255, 148, 61, 255), (29, 29, 31, 255)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=dark)
+    thick = s * 0.06
+    draw.rounded_rectangle((s * 0.42, s * 0.19, s * 0.78, s * 0.81), s * 0.08, fill=white)
+    draw.rounded_rectangle((s * 0.42 + thick, s * 0.19 + thick, s * 0.78 - thick, s * 0.81 - thick), s * 0.03, fill=dark)
+    draw.rectangle((s * 0.40, s * 0.29, s * 0.50, s * 0.71), fill=dark)
+    for more, color in ((s * 0.04, dark), (0, orange)):
+        y, half = s * 0.5, s * 0.045
+        draw.rounded_rectangle((s * 0.18 - more, y - half - more, s * 0.52, y + half + more), half + more, fill=color)
+        draw.polygon([(s * 0.47 - more, y - s * 0.14 - more * 1.6), (s * 0.64 + more * 1.5, y), (s * 0.47 - more, y + s * 0.14 + more * 1.6)], fill=color)
+    return picture.resize((size, size), Image.LANCZOS)
+
+
+def crew(size):
+    """Three people, one of them lit, on the suite's dark square."""
+    zoom = 16
+    s = size * zoom
+    picture = Image.new('RGBA', (s, s))
+    draw = ImageDraw.Draw(picture)
+    dark = (29, 29, 31, 255)
+    draw.rounded_rectangle((s * 0.06, s * 0.06, s * 0.94, s * 0.94), s * 0.22, fill=dark)
+    gap = s * 0.035
+    for x, y, zoomed, color in ((0.32, 0.50, 0.85, (255, 255, 255, 255)), (0.68, 0.50, 0.85, (255, 255, 255, 255)), (0.50, 0.44, 1.1, (255, 148, 61, 255))):
+        head, wide, tall = s * 0.095 * zoomed, s * 0.165 * zoomed, s * 0.17 * zoomed
+        x, y = s * x, s * y
+        for more, paint in ((gap, dark), (0, color)):
+            draw.ellipse((x - head - more, y - head * 2 - more, x + head + more, y + more), fill=paint)
+            draw.rounded_rectangle((x - wide - more, y + s * 0.045 - more, x + wide + more, y + s * 0.045 + tall + more), tall * 0.62 + more, fill=paint)
     return picture.resize((size, size), Image.LANCZOS)
 
 
@@ -445,11 +499,14 @@ def save(name, resources):
 write('kshell', 'Bar and Start menu', [glyph(0xE8A9, n) for n in SIZES])
 write('ktask', 'Task Manager', [glyph(0xEEA1, n) for n in SIZES])
 write('kwrite', 'Write', [pen(n) for n in SIZES])
+write('kread', 'Reader', [book(n) for n in SIZES])
 write('knote', 'Notepad', [note(n) for n in SIZES])
 write('kcalc', 'Calculator', [glyph(0xE8EF, n) for n in SIZES])
 write('kclock', 'Clock', [dial(n) for n in SIZES])
 write('kfont', 'Font', [letter(n) for n in SIZES])
 write('kremote', 'Remote Desktop', [far(n) for n in SIZES])
+write('khelp', 'Quick Help', [crew(n) for n in SIZES])
+write('ksend', 'Quick Send', [handed(n) for n in SIZES])
 write('kapp', 'App Installer', [parcel(n) for n in SIZES])
 write('kget', 'Get', [bag(n) for n in SIZES])
 write('kpage', 'Scan', [sweep(n) for n in SIZES])

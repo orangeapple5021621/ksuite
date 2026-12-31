@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 const FILMS: [&str; 28] = [
     "mp4", "m4v", "mp4v", "mov", "mkv", "mk3d", "webm", "avi", "divx", "xvid", "wmv", "wm", "asf", "mpg", "mpeg", "mpe", "m1v", "m2v", "m2t", "m2ts", "mts", "vob", "3gp", "3gpp", "3g2", "3gp2", "ogv", "ogm",
 ];
-const SONGS: [&str; 22] =
-    ["mp3", "mp2", "mpa", "m4a", "m4b", "m4r", "aac", "adt", "adts", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "aifc", "mka", "amr", "ac3", "ec3"];
+const SONGS: [&str; 27] =
+    ["mp3", "mp2", "mpa", "m4a", "m4b", "m4r", "aac", "adt", "adts", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "aifc", "mka", "amr", "ac3", "ec3", "mid", "midi", "rmi", "kar", "cda"];
+/// What Windows' player cannot play, so that ours does it.
+const WRITTEN: [&str; 4] = ["mid", "midi", "rmi", "kar"];
 const LISTS: [&str; 5] = ["m3u", "m3u8", "pls", "wpl", "zpl"];
 /// How other programs ask for Windows' player.
 const LINKS: [&str; 3] = ["ms-media-player:", "mswindowsmusic:", "mswindowsvideo:"];
@@ -21,6 +23,16 @@ pub fn is_film(path: &Path) -> bool {
 
 pub fn is_song(path: &Path) -> bool {
     is_of(path, &SONGS)
+}
+
+/// Whether it only says which notes there are.
+pub fn is_written(path: &Path) -> bool {
+    is_of(path, &WRITTEN)
+}
+
+/// Whether it is a song on a CD.
+pub fn is_on_disc(path: &Path) -> bool {
+    is_of(path, &["cda"])
 }
 
 pub fn is_ours(path: &Path) -> bool {
@@ -39,9 +51,15 @@ pub fn readable() -> String {
     all.join(";")
 }
 
+/// Before the letter of a drive with a CD in it, as `kshell` offers it when one is put in.
+const DISC: &str = "ms-media-player:?disc=";
+
 /// The file that a word on the command line means. A link to Windows' player means none.
 pub fn linked(word: &str) -> Option<PathBuf> {
     let small = word.to_lowercase();
+    if let Some([letter @ b'a'..=b'z']) = small.strip_prefix(DISC).map(str::as_bytes) {
+        return Some(format!(r"{}:\", letter.to_ascii_uppercase() as char).into());
+    }
     match () {
         _ if LINKS.iter().any(|link| small.starts_with(link)) => None,
         _ if is_far(Path::new(word)) => Some(word.into()),
@@ -86,6 +104,8 @@ mod tests {
     #[test]
     fn words_name_their_file() {
         assert_eq!((linked("mswindowsmusic:"), linked("ms-media-player:?x")), (None, None));
+        assert_eq!((linked("ms-media-player:?disc=D"), linked(r"ms-media-player:?disc=D:\x")), (Some(r"D:\".into()), None));
+        assert_eq!((crate::tags::name_of(Path::new(r"D:\Track02.cda")), crate::tags::name_of(Path::new(r"D:\Track02.mp3"))), ("Track 2".into(), "Track02".into()));
         assert_eq!(linked(r"C:\a b.mp3"), Some(r"C:\a b.mp3".into()));
         assert_eq!(linked("http://a/b.mp3"), Some("http://a/b.mp3".into()));
     }

@@ -113,7 +113,7 @@ pub fn show() {
 fn entries() -> Vec<Item> {
     let entry = |id, name: &str, glyph| Item::new(id, name).glyph(glyph);
     let mut all: Vec<Item> = (1..).zip(PAGES).map(|(id, (name, glyph, _))| entry(id, name, glyph)).collect();
-    let power = (POWER..).zip(apps::POWER).map(|(id, (name, _, glyph))| entry(id, name, glyph)).collect();
+    let power = (POWER..).zip(apps::POWER).map(|(id, (name, _, glyph, _))| entry(id, name, glyph)).collect();
     all.extend([
         entry(TERMINAL, "Terminal", "\u{E756}"),
         entry(TERMINAL_AS_ADMIN, "Terminal as administrator", "\u{E7EF}"),

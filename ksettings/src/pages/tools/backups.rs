@@ -107,6 +107,11 @@ fn target(manager: &IFhConfigMgr) -> Option<(String, String)> {
     }
 }
 
+/// Where all copies are, if that drive is there.
+pub fn all_copies() -> Option<PathBuf> {
+    manager().ok().and_then(|manager| target(&manager)).and_then(|(_, url)| copies(&url)).filter(|folder| folder.is_dir())
+}
+
 /// Windows keeps them apart by person and PC, and writes down which folder it took for this one.
 fn copies(url: &str) -> Option<PathBuf> {
     let file = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\Windows\FileHistory\Configuration\Config1.xml");

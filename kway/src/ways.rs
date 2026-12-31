@@ -61,7 +61,7 @@ const PAGES: &[(&str, &[&str])] = &[
 ];
 
 /// Those that need more than a page.
-const OTHERS: [&str; 13] = ["mstsc.exe", "calc.exe", "charmap.exe", "control.exe", "fontview.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe", "wfs.exe", "wiaacmgr.exe", "write.exe"];
+const OTHERS: [&str; 15] = ["mstsc.exe", "msra.exe", "calc.exe", "charmap.exe", "control.exe", "fontview.exe", "taskmgr.exe", "resmon.exe", "perfmon.exe", "perfmon.msc", "notepad.exe", "hh.exe", "wfs.exe", "wiaacmgr.exe", "write.exe"];
 
 /// Every file of Windows whose work is done by ours.
 pub fn files() -> impl Iterator<Item = &'static str> {
@@ -124,10 +124,14 @@ pub fn lead(program: &str, words: &[String]) -> Way {
         "notepad.exe" => Way::Program("knote.exe", words.into()),
         "write.exe" => Way::Program("kwrite.exe", words.into()),
         "calc.exe" => Way::Program("kcalc.exe", Vec::new()),
+        // Taking a help file apart is for those who write some.
+        "hh.exe" if !first.starts_with("-decompile") => Way::Program("kread.exe", words.into()),
         // The second one comes when somebody presses the button of a scanner.
         "wfs.exe" | "wiaacmgr.exe" => Way::Program("kpage.exe", Vec::new()),
         // Watching somebody else's desktop, and moving old settings, are for whoever looks after a company's PCs.
         "mstsc.exe" if !["/shadow", "/migrate", "/edit", "/l", "/?"].iter().any(|word| first.starts_with(word)) => Way::Program("kremote.exe", words.into()),
+        // The rest is for companies, and for invitations of the old kind.
+        "msra.exe" if ["", "/novice", "/expert"].contains(&first.as_str()) => Way::Program("khelp.exe", words.into()),
         // With `/p` it prints.
         "fontview.exe" if words.len() == 1 && !first.starts_with('/') => Way::Program("kfont.exe", words.into()),
         "charmap.exe" => Way::Program("kshell.exe", vec!["--insert".into(), "symbols".into()]),
@@ -196,8 +200,11 @@ mod tests {
         assert_eq!(go("fontview.exe", &[r"C:\a b.ttf"]), Way::Program("kfont.exe", vec![r"C:\a b.ttf".into()]));
         assert_eq!(go("mstsc", &["/v:office"]), Way::Program("kremote.exe", vec!["/v:office".into()]));
         assert_eq!(go("mstsc.exe", &["/shadow:2"]), Way::Original);
+        assert_eq!(go("msra", &["/novice"]), Way::Program("khelp.exe", vec!["/novice".into()]));
+        assert_eq!(go("msra.exe", &["/offerra", "office"]), Way::Original);
         assert_eq!(go("fontview.exe", &["/p", r"C:\a b.ttf"]), Way::Original);
         assert_eq!(go("wiaacmgr.exe", &["-Embedding"]), Way::Program("kpage.exe", Vec::new()));
+        assert_eq!((go("hh", &["a.chm"]), go("hh", &["-decompile", "b", "a.chm"])), (Way::Program("kread.exe", vec!["a.chm".into()]), Way::Original));
         assert_eq!(go("write", &["/p", "a.rtf"]), Way::Program("kwrite.exe", vec!["/p".into(), "a.rtf".into()]));
         assert_eq!(go("notepad.exe", &[r"C:\a b.txt"]), Way::Program("knote.exe", vec![r"C:\a b.txt".into()]));
     }

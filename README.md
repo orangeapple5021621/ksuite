@@ -24,21 +24,24 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `ksettings` | Settings, and in `kcontrol` the Control Panel                  | about 8 MB     |
 | `ktask`  | Task Manager                                                      | about 8 MB     |
 | `knote`  | Notepad                                                           | about 7 MB     |
-| `kwrite` | Write: letters and other documents, in the files of Word and LibreOffice and in rich text. The editing itself is Windows' own library (`msftedit.dll`) | about 25 MB |
+| `kwrite` | Write: letters and other documents, in the files of Word and LibreOffice and in rich text. It reads the old `.doc` files, too. The editing itself is Windows' own library (`msftedit.dll`) | about 25 MB |
+| `kread`  | Reader: help files, saved mails, contacts, dates and XPS sheets. Nothing in them ever runs, and pictures from the web only come when they are asked for | about 25 MB |
 | `kcalc`  | Calculator: standard, scientific, programmer, graphs, units and currencies, dates | about 7 MB |
 | `kpaint` | Paint: layers, 19 tools, 75 effects and adjustments               | about 16 MB    |
 | `kprint` | Print: a preview and everything there is to choose, for pictures and text, on paper or as a PDF | nothing, unless it is in use |
 | `kway` | Stands where screens of Windows stood and opens ours for them: the Control Panel in `kcontrol`, everything else in Settings | nothing |
 | `ksnip`  | Snipping Tool: areas, windows, free shapes, text and colours off the screen, films, and drawing on all of it | nothing, unless it is in use |
 | `kview`  | Photos: a folder at a glance, slide shows, turning, printing      | about 20 MB, and the picture |
-| `kplay`  | Player: films and music, subtitles, languages, speed              | about 20 MB, and the film |
+| `kplay`  | Player: films, music, MIDI and audio CDs, subtitles, languages, speed              | about 20 MB, and the film |
 | `kclock` | Clock: alarms, timers, stopwatch, the time elsewhere. The bar rings the alarms | nothing, unless it is in use |
 | `kstick` | Sticky Notes, from the same code as Notepad                       | about 5 MB, while one is on the desktop |
 | `krec`   | Recorder: microphone, the sound of the PC, or both                | nothing, unless it is in use |
 | `kpage`  | Scan: pages from a scanner into a PDF or pictures                 | nothing, unless it is in use |
 | `kcam`   | Camera: photos, films, QR codes                                   | nothing, unless it is in use |
 | `kremote` | Remote Desktop. The connection itself is Windows' own library (`mstscax.dll`) | nothing, unless it is in use |
-| `kfont`  | shows a font file and installs it                                 | nothing, unless it is in use |
+| `khelp`  | Quick Help: somebody else sees this screen and helps, straight from PC to PC. The picture is Windows' own library (`rdpencom.dll`) | nothing, unless it is in use |
+| `ksend`  | Quick Send: files to a phone or another PC and back, by a QR code, straight through the own network | nothing, unless it is in use |
+| `kfont`  | shows a font file and installs it, the old `.fon` ones as well                                 | nothing, unless it is in use |
 | `kapp`   | App Installer: shows an app package and has Windows install it    | nothing, unless it is in use |
 | `kget`   | Get: finds programs, installs them and keeps them new, from the list that `winget` uses | nothing, unless it is in use |
 | `kterm`  | Terminal: tabs, splits, looks, pictures and GIFs behind the text  | about 13 MB    |
@@ -179,6 +182,10 @@ follows straight away. The file is `%LOCALAPPDATA%\ksuite\settings.txt`; every l
 | Win+E, Win+I                  | Files, Settings                       |
 | Win+B, Win+Home               | programs in the background, puts away every window but this one |
 | Win+N, Win+P                  | notifications, screens                |
+| Win+H                         | writes what you say: recognized on this PC, by the engine that Windows brings along |
+| Win+G                         | for games: a picture, a film, how busy the PC is, and how loud every program is |
+| Win+Alt+R, Win+Alt+Print Screen | films the window in front, or takes a picture of it |
+| Win+Ctrl+Q                    | Quick Help                            |
 | Win+R                         | opens a program, folder or address by its name; Ctrl+Shift+Enter as administrator |
 | Win+Shift+S, Print Screen     | takes a part of the screen: drag, or click a window |
 | Win+Print Screen              | takes everything, straight into the folder for screenshots |

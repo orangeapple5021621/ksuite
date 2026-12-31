@@ -17,7 +17,20 @@ const ADDRESS: &str = "System.Devices.IpAddress";
 const PORT: &str = "System.Devices.Dnssd.PortNumber";
 const ABOUT: &str = "System.Devices.Dnssd.TextAttributes";
 
+const CIM: &str = r"ROOT\StandardCimv2";
+const DRIVER: &str = "driver";
+const PORT_KIND: &str = "port";
+
 static LIST: List = List::new();
+
+/// How a printer is set up.
+#[derive(Default)]
+struct About {
+    driver: String,
+    port: String,
+    is_shared: bool,
+    is_paused: bool,
+}
 
 /// What each is called, and where it is.
 static FINDER: Finder<(String, String)> = Finder::new();
@@ -30,8 +43,37 @@ pub fn read() -> Vec<Group> {
         }).note("Windows' service for it does not run")])];
     };
     let usual = usual().unwrap_or_default();
-    let own = names.into_iter().flat_map(|name| one(name, &usual)).collect();
+    let abouts: Vec<About> = names.iter().filter_map(|name| about(name)).collect();
+    let mut own: Vec<Row> = names.into_iter().flat_map(|name| one(name, &usual)).collect();
+    own.extend(behind(&abouts));
     vec![Group::new("Printers", own), Group::new("Add a printer", add())]
+}
+
+/// The drivers and ways to a printer that Windows has, also those that are left from printers of before.
+fn behind(printers: &[About]) -> Vec<Row> {
+    let list = |what: &'static str, used: fn(&About) -> &String, title: &str| {
+        LIST.entry(what, "\u{E950}", title, "", || {
+            // New printers need those of Windows itself.
+            let row = |(name, is_windows): (String, bool)| match (is_windows, printers.iter().any(|printer| *used(printer) == name)) {
+                (_, true) => Row::value("", name, "In use"),
+                (true, _) => Row::value("", name, "Part of Windows"),
+                _ => Row::careful("", name.clone(), "Remove", move || ask(&["printer needs no", what, &name])),
+            };
+            let names = parts(what);
+            if names.is_empty() { vec![Row::value("", "There are none", "")] } else { names.into_iter().map(row).collect() }
+        })
+    };
+    [list(DRIVER, |printer| &printer.driver, "Drivers of printers"), list(PORT_KIND, |printer| &printer.port, "Ways to printers in the network")].concat()
+}
+
+/// Their names, and whether they come with Windows. The ports that every PC has are not among them.
+fn parts(what: &str) -> Vec<(String, bool)> {
+    let kind = if what == DRIVER { "MSFT_PrinterDriver" } else { "MSFT_PrinterPort" };
+    let all = Directory::open(CIM).and_then(|directory| directory.find(&format!("SELECT * FROM {kind}"))).unwrap_or_default();
+    let mut names: Vec<_> = all.iter().filter(|one| one.text("PortMonitor") != "Local Monitor").map(|one| (one.text("Name"), one.text("Manufacturer") == "Microsoft")).collect();
+    names.sort_by_key(|(name, _)| name.to_lowercase());
+    names.dedup();
+    names
 }
 
 fn one(name: String, usual: &str) -> Vec<Row> {
@@ -53,7 +95,22 @@ fn one(name: String, usual: &str) -> Vec<Row> {
         }
         let (test, gone) = (name.clone(), name.clone());
         rows.push(Row::button("", "Does it print?", "Try a page", move || try_out(&test)));
-        rows.push(Row::careful("", "Remove it from this PC", "Remove", move || with(&gone, Some(0x000F_000C), |printer| _ = unsafe { DeletePrinter(printer) })));
+        if let Some(about) = about(&name) {
+            let set = |what: &'static str| {
+                let name = name.clone();
+                move |on: bool| ask(&["printer is", &name, what, if on { "on" } else { "off" }])
+            };
+            rows.push(Row::switch("", "Let it pause", about.is_paused, set("paused")).note("What you print waits until it goes on"));
+            rows.push(Row::switch("", "Others in this network may use it", about.is_shared, set("shared")).note("Only while this PC is on, and if they may reach it"));
+            let old = name.clone();
+            rows.push(Row::field("", "Name", name.clone(), "A name", move |new| if !new.trim().is_empty() && new.trim() != old {
+                ask(&["printer is", &old, "called", new.trim()]);
+                LIST.open(new.trim());
+            }));
+            rows.push(Row::value("", "Driver", "").note(about.driver));
+            rows.push(Row::value("", "Way to it", "").note(about.port));
+        }
+        rows.push(Row::careful("", "Remove it from this PC", "Remove", move || with(&gone, Some(PRINTER_ALL_ACCESS.0), |printer| _ = unsafe { DeletePrinter(printer) })));
         rows
     })
 }
@@ -136,7 +193,7 @@ fn begin(name: String, place: String) {
 }
 
 fn connect(place: &str) -> Result<()> {
-    let directory = Directory::open(r"ROOT\StandardCimv2")?;
+    let directory = Directory::open(CIM)?;
     directory.have(&directory.kind("MSFT_Printer")?, "AddConnection", &[("ConnectionName", BSTR::from(place).into())]).map(|_| ())
 }
 
@@ -145,10 +202,71 @@ pub fn install(name: &str, place: &str) -> Result<()> {
     if !place.starts_with("ipp://") && !place.starts_with("ipps://") && !place.starts_with("http") {
         return Err(Error::empty());
     }
-    let directory = Directory::open(r"ROOT\StandardCimv2")?;
+    let directory = Directory::open(CIM)?;
     // Without a name of its own it gets the one that the printer tells.
     let named = [("IppURL", BSTR::from(place).into()), ("Name", BSTR::from(name).into())];
     directory.have(&directory.kind("MSFT_Printer")?, "AddByAdaptivePort", &named[..if name.contains(['.', ':', '/']) { 1 } else { 2 }]).map(|_| ())
+}
+
+fn text(text: PWSTR) -> String {
+    if text.is_null() { String::new() } else { unsafe { text.to_string() }.unwrap_or_default() }
+}
+
+fn about(name: &str) -> Option<About> {
+    let mut found = None;
+    with(name, None, |printer| {
+        let answer = unsafe { list(|into, size, count| GetPrinterW(printer, 2, into, size).inspect(|()| *count = 1)) };
+        found = answer.and_then(|answer| answer.each::<PRINTER_INFO_2W>().first().map(|about| About {
+            driver: text(about.pDriverName),
+            port: text(about.pPortName),
+            is_shared: about.Attributes & PRINTER_ATTRIBUTE_SHARED != 0,
+            is_paused: about.Status & PRINTER_STATUS_PAUSED != 0,
+        }));
+    });
+    found
+}
+
+/// Runs with administrator rights.
+pub fn set(name: &str, what: &str, to: &str) -> Result<()> {
+    let mut worked = Err(Error::empty());
+    with(name, Some(PRINTER_ALL_ACCESS.0), |printer| worked = unsafe {
+        match what {
+            "paused" => SetPrinterW(printer, 0, None, if to == "on" { PRINTER_CONTROL_PAUSE } else { PRINTER_CONTROL_RESUME }),
+            _ => change(printer, what, to),
+        }
+    });
+    worked
+}
+
+unsafe fn change(printer: PRINTER_HANDLE, what: &str, to: &str) -> Result<()> {
+    let answer = list(|into, size, count| GetPrinterW(printer, 2, into, size).inspect(|()| *count = 1)).ok_or_else(Error::empty)?;
+    let mut about = *answer.each::<PRINTER_INFO_2W>().first().ok_or_else(Error::empty)?;
+    // Who may use it stays as it is.
+    (about.pSecurityDescriptor, about.pDevMode) = (Default::default(), std::ptr::null_mut());
+    let mut new: Vec<u16> = to.encode_utf16().chain([0]).collect();
+    match (what, to) {
+        ("called", _) => about.pPrinterName = PWSTR(new.as_mut_ptr()),
+        ("shared", "on") => {
+            about.Attributes |= PRINTER_ATTRIBUTE_SHARED;
+            if text(about.pShareName).is_empty() {
+                about.pShareName = about.pPrinterName;
+            }
+        }
+        ("shared", _) => about.Attributes &= !PRINTER_ATTRIBUTE_SHARED,
+        _ => return Err(Error::empty()),
+    }
+    SetPrinterW(printer, 2, Some((&raw const about).cast()), 0)
+}
+
+/// Takes away a driver, or a way to a printer that is gone. Runs with administrator rights.
+pub fn let_go(what: &str, name: &str) -> Result<()> {
+    if what == DRIVER {
+        const WITH_UNUSED_FILES: u32 = 1;
+        return unsafe { DeletePrinterDriverExW(None, None, &HSTRING::from(name), WITH_UNUSED_FILES, 0) }.ok();
+    }
+    let directory = Directory::open(CIM)?;
+    let all = directory.find("SELECT * FROM MSFT_PrinterPort")?;
+    directory.remove(all.iter().find(|port| port.text("Name") == name).ok_or_else(Error::empty)?)
 }
 
 fn try_out(printer: &str) {
@@ -182,8 +300,7 @@ fn jobs(printer: &str) -> Vec<(u32, String, String)> {
     let mut all = Vec::new();
     with(printer, None, |printer| {
         let Some(list) = (unsafe { list(|into, size, count| EnumJobsW(printer, 0, 200, 1, into, size, count)) }) else { return };
-        let words = |text: PWSTR| if text.is_null() { String::new() } else { unsafe { text.to_string() }.unwrap_or_default() };
-        all.extend(list.each::<JOB_INFO_1W>().iter().map(|job| (job.JobId, words(job.pDocument), state(job.Status, job.PagesPrinted, job.TotalPages))));
+        all.extend(list.each::<JOB_INFO_1W>().iter().map(|job| (job.JobId, text(job.pDocument), state(job.Status, job.PagesPrinted, job.TotalPages))));
     });
     all
 }

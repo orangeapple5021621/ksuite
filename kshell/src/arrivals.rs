@@ -1,4 +1,4 @@
-//! What happens when a stick or a card is put in while the suite's own desktop runs. Otherwise Explorer sees to it.
+//! What happens when a stick, a card or a disc is put in while the suite's own desktop runs. Otherwise Explorer sees to it.
 
 use kit::notices::SUITE;
 use kit::registry::{number, set_text, text, MACHINE, USER};
@@ -57,6 +57,7 @@ pub fn arrived(letter: char) {
         _ => match choice {
             Choice::Open => open(&root),
             Choice::Program(id) if start(&id, &root).is_ok() => {}
+            _ if std::path::Path::new(&root).join("Track01.cda").exists() => _ = say(letter, "A CD with music", &format!("It is in drive {letter}."), &format!("ms-media-player:?disc={letter}"), "Play"),
             _ => _ = say(letter, &name, "It is ready to use.", &format!("file:///{letter}:/"), "Open"),
         },
     }

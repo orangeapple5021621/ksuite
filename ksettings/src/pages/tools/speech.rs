@@ -79,6 +79,9 @@ fn windows(path: &str) -> Option<String> {
 
 fn talking() -> Vec<Row> {
     let mut rows = Vec::new();
+    if let Some(shell) = kit::sibling("kshell.exe") {
+        rows.push(Row::program("\u{E720}", "Write with your voice", shell, "--dictate").note("Also with Win + H. It writes what you say where the text goes on, and works on this PC alone"));
+    }
     if let Some(access) = windows(r"System32\VoiceAccess.exe") {
         rows.push(Row::program("\u{E720}", "Use the PC with your voice", access, "").note("Voice access: open, click and write by talking. It hears you without the internet"));
     }
@@ -90,7 +93,7 @@ fn talking() -> Vec<Row> {
         }));
     }
     rows.push(Row::switch("\u{E774}", "Send what you say to Microsoft", number(USER, ONLINE, "HasAccepted") == Some(1), |on| set_number(ONLINE, "HasAccepted", on as u32))
-        .note("Writing by voice with Win+H needs it. Voice access does not"));
+        .note("Some apps ask for it. Writing by voice, voice access and the older one work without"));
     rows.push(Row::lead("\u{E720}", "Which microphone hears you", Page::Sound, "Microphone"));
     rows
 }

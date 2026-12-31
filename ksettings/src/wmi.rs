@@ -47,6 +47,10 @@ impl Directory {
         kind.map(Thing).ok_or_else(Error::empty)
     }
 
+    pub fn remove(&self, thing: &Thing) -> Result<()> {
+        unsafe { self.0.DeleteInstance(&BSTR::from(thing.text("__PATH")), WBEM_GENERIC_FLAG_TYPE(0), None, None) }
+    }
+
     /// Has a thing do something. Fails if Windows says that it did not work.
     pub fn have(&self, thing: &Thing, does: &str, with: &[(&str, VARIANT)]) -> Result<Thing> {
         unsafe {

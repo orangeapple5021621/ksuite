@@ -360,7 +360,7 @@ impl Reader<'_> {
         match ended.into {
             Into::Link => {
                 let link = std::mem::take(&mut self.link);
-                self.state.look.link = link.trim().strip_prefix("HYPERLINK").and_then(|rest| rest.split('"').nth(1)).map(String::from);
+                self.state.look.link = crate::lists::link_of(&link);
             }
             Into::Picture => {
                 let hex = std::mem::take(&mut self.hex);

@@ -127,7 +127,7 @@ fn place(area: Rect, (x, y): (f32, f32), (w, h): (f32, f32)) -> Rect {
 }
 
 /// Where the text goes on in the window in front, if it uses the text cursor of Windows.
-fn caret(window: HWND) -> Option<POINT> {
+pub(crate) fn caret(window: HWND) -> Option<POINT> {
     let mut about = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
     unsafe {
         GetGUIThreadInfo(GetWindowThreadProcessId(window, None), &mut about).ok()?;
@@ -459,19 +459,19 @@ impl Insert {
 }
 
 /// Nobody can write on the desktop.
-fn takes_text(window: HWND) -> bool {
+pub(crate) fn takes_text(window: HWND) -> bool {
     !window.is_invalid() && !kit::sight::is_desktop_part(window)
 }
 
-fn press(inputs: &[INPUT]) {
+pub(crate) fn press(inputs: &[INPUT]) {
     unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
 }
 
-fn stroke(key: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+pub(crate) fn stroke(key: VIRTUAL_KEY, unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, wScan: unit, dwFlags: flags, ..Default::default() } } }
 }
 
-fn type_text(text: &str) {
+pub(crate) fn type_text(text: &str) {
     let both = |unit| [stroke(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE), stroke(VIRTUAL_KEY(0), unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)];
     press(&text.encode_utf16().flat_map(both).collect::<Vec<_>>());
 }

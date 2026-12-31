@@ -1,7 +1,7 @@
 //! What lies under the hood of Windows. Each of these has a page of its own, reached from the page "Tools".
 
 mod adapters;
-mod backups;
+pub mod backups;
 mod care;
 pub mod certificates;
 mod checks;
@@ -178,10 +178,12 @@ pub fn run(arguments: &[&str]) -> bool {
         ["remove certificate", from, print] => certificates::remove_for_all(from, print),
         ["add certificate", to, file] => certificates::add_for_all(to, file),
         ["printer", name, place] => super::printers::install(name, place).is_ok(),
+        ["printer is", name, what, to] => super::printers::set(name, what, to).is_ok(),
+        ["printer needs no", what, name] => super::printers::let_go(what, name).is_ok(),
         ["share", how, name, folder] => shares::set(how, name, folder).is_ok(),
         ["index again"] => indexing::start_again().is_ok(),
         ["encryption", letter, what, folder, secret] => encryption::set(letter, what, folder, secret).is_ok(),
-        ["protection", what] => protection::run(what),
+        ["protection", ref words @ ..] => protection::run(words),
         ["repair", what] => repairs::run(what),
         ["pool", what, which, drives] => pools::set(what, which, drives).is_ok(),
         ["rule", what, to] => rules::set(what, to),

@@ -8,7 +8,7 @@ const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 
 /// The time here of a moment given in milliseconds since 1970.
 pub fn local(ms: u64) -> SYSTEMTIME {
-    let ticks = (ms + 11_644_473_600_000) * 10_000;
+    let ticks = ms.saturating_add(11_644_473_600_000).saturating_mul(10_000);
     let file = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     let (mut world, mut here) = (SYSTEMTIME::default(), SYSTEMTIME::default());
     unsafe {

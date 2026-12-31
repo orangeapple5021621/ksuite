@@ -132,7 +132,10 @@ fn remote() -> Vec<Row> {
     if can_be_used {
         rows.push(Row::switch("\u{E8AF}", "Use this PC from another one", is_on, |on| ask(&["remote desktop", if on { "on" } else { "off" }])).note("Remote desktop. Only for people with a password on this PC"));
     }
-    rows.push(Row::switch("\u{E8F2}", "Let somebody help you", number("remote help") == Some(1), |on| set_number("remote help", on as u32)).note("They see your screen only after you have invited them"));
+    if let Some(help) = kit::sibling("khelp.exe") {
+        rows.push(Row::program("\u{E716}", "Let somebody help you", help, "--get").note("They see your screen, and use your mouse and keyboard if you allow it"));
+    }
+    rows.push(Row::switch("\u{E8F2}", "Allow Windows' own Remote Assistance", number("remote help") == Some(1), |on| set_number("remote help", on as u32)).note("They see your screen only after you have invited them"));
     rows
 }
 

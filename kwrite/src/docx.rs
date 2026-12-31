@@ -1,5 +1,6 @@
 //! Word's files.
 
+use crate::lists::{link_of, Counts, Level, Sign};
 use crate::model::*;
 use crate::pack::{pack, Pack};
 use roxmltree::Node;
@@ -23,7 +24,7 @@ pub fn read(bytes: &[u8]) -> Option<Document> {
         pack: &pack,
         document: Document::default(),
         fields: Vec::new(),
-        counts: HashMap::new(),
+        counts: Counts::default(),
         before: None,
         inner: Vec::new(),
     };
@@ -359,21 +360,14 @@ impl Styles {
     }
 }
 
-/// One level of a list.
-#[derive(Clone, Default)]
-struct Level {
-    kind: String,
-    /// Such as `%1.%2.`
-    text: String,
-    start: i32,
-    set: Option<String>,
-}
+/// The levels of an outline, and how each sets its lines.
+type Outline = (Vec<Level>, [Option<String>; 9]);
 
 #[derive(Default)]
 struct Lists {
     /// Which outline a list follows, and where it begins anew.
     lists: HashMap<String, (String, HashMap<usize, i32>)>,
-    outlines: HashMap<String, Vec<Level>>,
+    outlines: HashMap<String, Outline>,
 }
 
 impl Lists {
@@ -382,17 +376,17 @@ impl Lists {
         let Some(tree) = tree(text) else { return lists };
         for node in tree.root_element().children() {
             if node.is("abstractNum") {
-                let mut levels = vec![Level::default(); 9];
+                let (mut levels, mut sets) = (vec![Level::default(); 9], <[Option<String>; 9]>::default());
                 for level in node.children().filter(|node| node.is("lvl")) {
                     let Some(at) = level.number("ilvl").filter(|at| (0..9).contains(at)) else { continue };
                     levels[at as usize] = Level {
-                        kind: level.value("numFmt").unwrap_or("decimal").into(),
+                        sign: sign_of(level.value("numFmt").unwrap_or("decimal")),
                         text: level.value("lvlText").unwrap_or_default().into(),
                         start: level.value("start").and_then(whole).unwrap_or(1),
-                        set: kept(level.one("pPr")),
                     };
+                    sets[at as usize] = kept(level.one("pPr"));
                 }
-                lists.outlines.insert(node.told("abstractNumId").unwrap_or_default().into(), levels);
+                lists.outlines.insert(node.told("abstractNumId").unwrap_or_default().into(), (levels, sets));
             } else if node.is("num") {
                 let anew = node.children().filter(|node| node.is("lvlOverride")).filter_map(|over| Some((over.number("ilvl")? as usize, over.value("startOverride").and_then(whole)?)));
                 lists.lists.insert(node.told("numId").unwrap_or_default().into(), (node.value("abstractNumId").unwrap_or_default().into(), anew.collect()));
@@ -401,19 +395,33 @@ impl Lists {
         lists
     }
 
-    fn level(&self, id: &str, depth: usize) -> Option<&Level> {
-        self.outlines.get(&self.lists.get(id)?.0)?.get(depth)
+    /// How a level of a list sets its lines.
+    fn set(&self, id: &str, depth: usize) -> Option<&Option<String>> {
+        self.outlines.get(&self.lists.get(id)?.0)?.1.get(depth)
+    }
+
+    /// The levels of a list as it counts them, and under which name.
+    fn counted(&self, id: &str) -> Option<(String, Vec<Level>)> {
+        let (outline, anew) = self.lists.get(id)?;
+        let mut levels = self.outlines.get(outline)?.0.clone();
+        for (at, start) in anew {
+            levels.get_mut(*at).into_iter().for_each(|level| level.start = *start);
+        }
+        // A list that begins anew counts for itself.
+        Some((if anew.is_empty() { outline.clone() } else { format!("{outline} {id}") }, levels))
     }
 }
 
-fn count_of(kind: &str) -> Count {
-    match kind {
+fn sign_of(kind: &str) -> Sign {
+    Sign::Count(match kind {
+        "none" => return Sign::None,
+        "bullet" => return Sign::Dot,
         "lowerLetter" => Count::Small,
         "upperLetter" => Count::Large,
         "lowerRoman" => Count::SmallRoman,
         "upperRoman" => Count::LargeRoman,
         _ => Count::Digits,
-    }
+    })
 }
 
 /// A field, such as a link: what it is told to do, and whether its words have begun.
@@ -426,8 +434,7 @@ struct Reader<'a> {
     pack: &'a Pack<'a>,
     document: Document,
     fields: Vec<Field>,
-    /// How far each outline has counted, on each level.
-    counts: HashMap<String, [i32; 9]>,
+    counts: Counts,
     /// The style of the line before, and whether it wants to be close to its like.
     before: Option<(String, bool)>,
     /// Lines from boxes inside the line that is being read.
@@ -487,8 +494,8 @@ impl Reader<'_> {
             set(told, &mut own);
         }
         if let Some((id, depth)) = &own.list {
-            if let Some(level) = self.lists.level(id, *depth) {
-                again(&level.set, |told| set(told, &mut how));
+            if let Some(level) = self.lists.set(id, *depth) {
+                again(level, |told| set(told, &mut how));
             }
             if let Some(told) = told {
                 set(told, &mut how);
@@ -498,7 +505,9 @@ impl Reader<'_> {
         }
         let mut line = Line::default();
         if let Some((id, depth)) = how.list.clone() {
-            self.mark(&id, depth, &mut how.form, &mut line, &look);
+            if let Some((key, levels)) = self.lists.counted(&id) {
+                self.counts.mark(&key, &levels, depth, &mut how.form, &mut line, &look);
+            }
         }
         let is_same = self.before.take().is_some_and(|(before, is_close)| before == style && is_close && how.is_close);
         if let Some(Block::Line(before)) = blocks.last_mut().filter(|_| is_same) {
@@ -516,47 +525,6 @@ impl Reader<'_> {
             line.bare = Some((look.font, look.size));
         }
         line
-    }
-
-    /// Counts on, and writes the mark in front of the line.
-    fn mark(&mut self, id: &str, depth: usize, form: &mut Form, line: &mut Line, look: &Look) {
-        let Some((outline, anew)) = self.lists.lists.get(id) else { return };
-        let Some(levels) = self.lists.outlines.get(outline) else { return };
-        let level = &levels[depth];
-        if level.kind == "bullet" {
-            return form.mark = Mark::Dot;
-        }
-        if level.kind == "none" {
-            return;
-        }
-        // A list that begins anew counts for itself.
-        let key = if anew.is_empty() { outline.clone() } else { format!("{outline} {id}") };
-        let counts = self.counts.entry(key).or_insert([i32::MIN; 9]);
-        let start = |at: usize| anew.get(&at).copied().unwrap_or(levels[at].start);
-        for at in 0..depth {
-            if counts[at] == i32::MIN {
-                counts[at] = start(at);
-            }
-        }
-        counts[depth] = if counts[depth] == i32::MIN { start(depth) } else { counts[depth].saturating_add(1) };
-        counts[depth + 1..].fill(i32::MIN);
-        let (count, now) = (count_of(&level.kind), counts[depth]);
-        let own = format!("%{}", depth + 1);
-        let after = level.text.strip_prefix(&own).and_then(|after| Some((after.chars().next()?, after.chars().count())));
-        if let Some((after, 1)) = after {
-            return form.mark = Mark::Number(count, now, after);
-        }
-        // Such as `1.2.` or `Chapter 3`, which rich text cannot count by itself.
-        let mut text = level.text.clone();
-        for at in 0..=depth {
-            text = text.replace(&format!("%{}", at + 1), &count_of(&levels[at].kind).write(counts[at]));
-        }
-        if !text.is_empty() {
-            line.write(&(text + "\t"), look);
-            if form.first < 0 && !form.tabs.iter().any(|(_, at)| *at == form.left) {
-                form.tabs.insert(0, (Side::Left, form.left));
-            }
-        }
     }
 
     fn runs(&mut self, node: Node, look: &Look, line: &mut Line) {
@@ -603,7 +571,7 @@ impl Reader<'_> {
             self.styles.theme.look(told, &mut look);
         }
         if look.link.is_none() {
-            look.link = self.fields.iter().rev().filter(|(_, has_begun)| *has_begun).find_map(|(told, _)| told.trim().strip_prefix("HYPERLINK")?.split('"').nth(1).map(String::from));
+            look.link = self.fields.iter().rev().filter(|(_, has_begun)| *has_begun).find_map(|(told, _)| link_of(told));
         }
         self.parts(node, &look, line);
     }

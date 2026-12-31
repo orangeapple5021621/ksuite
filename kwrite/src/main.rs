@@ -1,24 +1,11 @@
 //! Write: letters and other documents, in Word's files, LibreOffice's and rich text. `kwrite [--new] [/p] [FILE]`
 #![windows_subsystem = "windows"]
 
-mod clip;
-mod docx;
-mod file;
-mod model;
-mod odt;
-mod pack;
-mod page;
-mod picture;
-mod print;
-mod rtf;
-mod spell;
-mod tools;
-mod view;
-
 use kit::{Event, Win};
+use kwrite::view::{self, Taste, Write};
+use kwrite::file;
 use std::ffi::OsStr;
 use std::path::PathBuf;
-use view::{Taste, Write};
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::DragAcceptFiles;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;

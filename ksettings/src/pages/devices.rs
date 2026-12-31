@@ -27,6 +27,8 @@ pub fn read() -> Vec<Group> {
             groups
         }
     };
+    let send = |sender| Row::program("\u{E8EA}", "Send files to a phone", sender, "").note("With a code to scan, straight through your own network. The phone can send some back");
+    groups.extend(kit::sibling("ksend.exe").map(|sender| Group::new("A phone nearby", vec![send(sender)])));
     groups.extend(super::printers::read());
     groups.extend(super::scanners::read());
     groups

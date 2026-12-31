@@ -80,7 +80,9 @@ fn begin(words: &[&str]) -> bool {
         ["--colour"] => Mode::Colour,
         _ => Mode::Area,
     };
-    if mode == Mode::Film {
+    let window_of = |what: &str| if let [word, window] = words { (*word == what).then(|| HWND(window.parse::<isize>().unwrap_or(0) as *mut _)) } else { None };
+    let (film_of, picture_of) = (window_of("--film-of"), window_of("--picture-of"));
+    if mode == Mode::Film || film_of.is_some() {
         // The same keys end a film.
         if let Some(film) = window(w!("ksnip film")) {
             let _ = unsafe { PostMessageW(Some(film), film::STOP, WPARAM(0), LPARAM(0)) };
@@ -97,8 +99,29 @@ fn begin(words: &[&str]) -> bool {
         let kept = Kept::new(Desk::take().shot, &Wishes { saves: true, ..wishes.clone() });
         return show(What::Picture(Rc::new(kept)), wishes).is_ok();
     }
+    if let Some(window) = film_of {
+        clear_screen();
+        film(grab::place_of(window), wishes);
+        return true;
+    }
+    if let Some(window) = picture_of {
+        clear_screen();
+        let (saves, shot) = (Wishes { saves: true, ..wishes.clone() }, picture_of_window(window));
+        return show(What::Picture(Rc::new(Kept::new(shot, &saves))), wishes).is_ok();
+    }
     choose(mode, wishes);
     true
+}
+
+fn picture_of_window(window: HWND) -> Shot {
+    let area = grab::place_of(window);
+    if kit::sight::stage() == kit::sight::Stage::Exclusive {
+        if let Ok(shot) = with_com(|| eye::still(kit::window::monitor_at(POINT { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 }))) {
+            return shot;
+        }
+    }
+    let desk = Desk::take();
+    desk.shot.cut(desk.inside(area))
 }
 
 fn window(title: PCWSTR) -> Option<HWND> {

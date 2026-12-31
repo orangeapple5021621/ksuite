@@ -1,11 +1,15 @@
 //! Player: plays films and music, one after the other as they lie in their folder, or all of the user's.
 #![windows_subsystem = "windows"]
 
+mod disc;
 mod engine;
+mod feed;
 mod files;
 mod look;
+mod midi;
 mod queue;
 mod stops;
+mod synth;
 mod tags;
 mod view;
 mod words;

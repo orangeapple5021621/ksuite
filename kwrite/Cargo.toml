@@ -3,6 +3,10 @@ name = "kwrite"
 version.workspace = true
 edition = "2021"
 
+[features]
+# Lets the tests of other programs make old files.
+tests = []
+
 [dependencies]
 kit.workspace = true
 kpick = { path = "../kpick" }

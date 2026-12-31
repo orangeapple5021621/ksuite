@@ -33,6 +33,8 @@ pub const SPACE: u32 = WM_APP + 47;
 pub const MOVE: u32 = WM_APP + 44;
 /// Win with one of `MORE`; carries that key.
 pub const WITH: u32 = WM_APP + 46;
+/// Win+Ctrl+Q comes the same way too, as the key for help that no keyboard has anymore.
+pub const HELP: usize = VK_HELP.0 as usize;
 /// Comes the same way from the desktop, where Alt+F4 turns the PC off.
 pub const LEAVE: usize = VK_F4.0 as usize;
 /// Tells the window switcher what to do; carries a `Turn`.
@@ -40,9 +42,9 @@ pub const SWITCH: u32 = WM_APP + 10;
 
 /// Keys that do something with Win and nothing else: search, the menu for the PC, accessibility, about this PC,
 /// programs in the background, the next language, everything but this window, layouts, and the pinned programs.
-const MORE: [VIRTUAL_KEY; 18] = [VK_S, VK_Q, VK_X, VK_U, VK_PAUSE, VK_B, VK_SPACE, VK_HOME, VK_Z, VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9];
+const MORE: [VIRTUAL_KEY; 20] = [VK_S, VK_Q, VK_H, VK_G, VK_X, VK_U, VK_PAUSE, VK_B, VK_SPACE, VK_HOME, VK_Z, VK_1, VK_2, VK_3, VK_4, VK_5, VK_6, VK_7, VK_8, VK_9];
 /// Those of them that Explorer answers well while it is there.
-const EXPLORERS: [VIRTUAL_KEY; 4] = [VK_B, VK_SPACE, VK_HOME, VK_Z];
+const EXPLORERS: [VIRTUAL_KEY; 6] = [VK_H, VK_G, VK_B, VK_SPACE, VK_HOME, VK_Z];
 
 /// Marks the key we send ourselves.
 const OURS: usize = 0x6B73;
@@ -72,6 +74,9 @@ pub enum Snip {
     Text,
     /// Everything on all screens, straight into the folder.
     Whole,
+    /// Of the window in front, without asking which part.
+    FrontPicture,
+    FrontFilm,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -255,6 +260,7 @@ fn spare_keys() -> Vec<Spare> {
         key(NONE, VK_OEM_PERIOD, INSERT, 0),
         key(MOD_CONTROL, VK_D, SPACE, Step::New as usize),
         key(MOD_CONTROL, VK_F4, SPACE, Step::Close as usize),
+        key(MOD_CONTROL, VK_Q, WITH, HELP),
     ];
     if OVERVIEWS.load(Relaxed) {
         keys.push(key(NONE, VK_TAB, OVERVIEW, 0));
@@ -264,6 +270,9 @@ fn spare_keys() -> Vec<Spare> {
     }
     if SNIPS.load(Relaxed) {
         keys.extend([(VK_S, Snip::Picture), (VK_R, Snip::Film), (VK_T, Snip::Text)].map(|(code, what)| key(MOD_SHIFT, code, SNIP, what as usize)));
+    }
+    if SNIPS.load(Relaxed) {
+        keys.extend([(VK_SNAPSHOT, Snip::FrontPicture), (VK_R, Snip::FrontFilm)].map(|(code, what)| key(MOD_ALT, code, SNIP, what as usize)));
     }
     keys.extend(MORE.map(|code| key(NONE, code, WITH, code.0 as usize)));
     for (code, way, step, take) in [(VK_LEFT, Way::Left, Step::Left, Step::TakeLeft), (VK_RIGHT, Way::Right, Step::Right, Step::TakeRight)] {
@@ -304,6 +313,13 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if down {
                 press_mask();
                 send(&TARGET, SNIP, Snip::Picture as usize);
+            }
+            return LRESULT(1);
+        }
+        if info.vkCode == VK_SNAPSHOT.0 as u32 && takes_the_front() {
+            if down {
+                press_mask();
+                send(&TARGET, SNIP, Snip::FrontPicture as usize);
             }
             return LRESULT(1);
         }
@@ -352,6 +368,11 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 post(if meaning == Meaning::Notices { NOTICES } else { SCREENS });
                 return LRESULT(1);
             }
+            Meaning::Film if takes_the_front() => {
+                press_mask();
+                send(&TARGET, SNIP, Snip::FrontFilm as usize);
+                return LRESULT(1);
+            }
             // With Shift it films, without it there is a line for a command.
             Meaning::Film if !held(VK_SHIFT) && !held(VK_CONTROL) && !held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN)) => {
                 press_mask();
@@ -378,6 +399,11 @@ unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 send(&TARGET, WITH, key.0 as usize);
                 return LRESULT(1);
             }
+            Meaning::With(VK_Q) if ALONE.load(Relaxed) && held(VK_CONTROL) && !held(VK_MENU) && !held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) => {
+                press_mask();
+                send(&TARGET, WITH, HELP);
+                return LRESULT(1);
+            }
             Meaning::Move(way) if ALONE.load(Relaxed) && !held(VK_CONTROL) && !held(VK_MENU) && (held(VK_LWIN) || held(VK_RWIN)) => {
                 press_mask();
                 let _ = PostMessageW(Some(target_window()), MOVE, WPARAM(way as usize), LPARAM(held(VK_SHIFT) as isize));
@@ -400,6 +426,11 @@ unsafe fn prints_to_us() -> bool {
 /// Win+Print Screen, which Explorer would answer.
 unsafe fn takes_everything() -> bool {
     ALONE.load(Relaxed) && SNIPS.load(Relaxed) && (held(VK_LWIN) || held(VK_RWIN)) && ![VK_MENU, VK_CONTROL, VK_SHIFT].into_iter().any(|key| held(key))
+}
+
+/// Win+Alt+Print Screen and Win+Alt+R, which the Game Bar would answer.
+unsafe fn takes_the_front() -> bool {
+    ALONE.load(Relaxed) && SNIPS.load(Relaxed) && (held(VK_LWIN) || held(VK_RWIN)) && held(VK_MENU) && !held(VK_CONTROL) && !held(VK_SHIFT)
 }
 
 /// Handles Alt+Tab. Returns true for keys that no other program should see.

@@ -23,6 +23,9 @@ sound = [
   "windows/Win32_System_Variant",
 ]
 
+# Asking the firewall whether others reach a program.
+wall = ["windows/Win32_NetworkManagement_WindowsFirewall", "windows/Win32_System_Ole", "windows/Win32_System_Variant"]
+
 # Sound in files.
 tape = ["sound", "windows/Win32_Media_MediaFoundation"]
 

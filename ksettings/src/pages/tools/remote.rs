@@ -22,6 +22,7 @@ pub fn read() -> Vec<Group> {
     vec![
         Group::new("Other PCs", rows),
         Group::new("Programs from other PCs", feeds()),
+        Group::new("Somebody who needs help", kit::sibling("khelp.exe").map(|help| Row::program("\u{E716}", "Help somebody on their PC", help, "--give").note("You need an invitation and a code from them")).into_iter().collect()),
         Group::new("This PC", vec![Row::lead("\u{E770}", "Use this PC from another one", Page::System, "Use this PC from another one")]),
     ]
 }

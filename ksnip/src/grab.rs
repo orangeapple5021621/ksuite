@@ -114,6 +114,15 @@ pub fn windows() -> Vec<(HWND, RECT)> {
     all
 }
 
+/// Where this window is, or its whole screen if there is only the desktop.
+pub fn place_of(window: HWND) -> RECT {
+    let area = if window.is_invalid() || kit::sight::is_desktop_part(window) { None } else { unsafe { seen(window) } };
+    let screen = area.map_or_else(kit::window::pointer, |area| POINT { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 });
+    let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let _ = unsafe { GetMonitorInfoW(kit::window::monitor_at(screen), &mut about) };
+    area.map(|area| both(area, about.rcMonitor)).filter(|area| !is_empty(*area)).unwrap_or(about.rcMonitor)
+}
+
 unsafe fn seen(window: HWND) -> Option<RECT> {
     if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
         return None;

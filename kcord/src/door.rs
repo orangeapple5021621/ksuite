@@ -2,6 +2,7 @@
 
 use crate::key::Key;
 use crate::net::{self, Heard, Line, Piece};
+use kit::base64;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -66,11 +67,11 @@ fn try_once(is_over: &Arc<AtomicBool>, told: &dyn Fn(Step)) -> Result<Step> {
         match word.op.as_str() {
             "hello" => {
                 beat(&line, is_over, word.heartbeat_interval.unwrap_or(30_000));
-                line.say(&format!(r#"{{"op":"init","encoded_public_key":"{}"}}"#, base64(&lock.public()?, false)))?;
+                line.say(&format!(r#"{{"op":"init","encoded_public_key":"{}"}}"#, base64::write(&lock.public()?, false)))?;
             }
             "nonce_proof" => {
                 let proof = word.encrypted_nonce.and_then(|nonce| lock.open(&nonce)).unwrap_or_default();
-                line.say(&format!(r#"{{"op":"nonce_proof","nonce":"{}"}}"#, base64(&proof, true)))?;
+                line.say(&format!(r#"{{"op":"nonce_proof","nonce":"{}"}}"#, base64::write(&proof, true)))?;
             }
             "pending_remote_init" => told(Step::Code(format!("https://discord.com/ra/{}", word.fingerprint.unwrap_or_default()))),
             "pending_ticket" => {
@@ -143,7 +144,7 @@ impl Lock {
     }
 
     fn open(&self, locked: &str) -> Option<Vec<u8>> {
-        let locked = from_base64(locked)?;
+        let locked = base64::read(locked)?;
         let padding = BCRYPT_OAEP_PADDING_INFO { pszAlgId: BCRYPT_SHA256_ALGORITHM, ..Default::default() };
         let (mut open, mut used) = (vec![0u8; 512], 0);
         unsafe { BCryptDecrypt(*self.0, Some(&locked), Some((&raw const padding).cast()), None, Some(&mut open), &mut used, BCRYPT_PAD_OAEP).ok().ok()? };
@@ -152,45 +153,9 @@ impl Lock {
     }
 }
 
-const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// `for_addresses` leaves out what has a meaning in an address, and the filling at the end.
-pub fn base64(bytes: &[u8], for_addresses: bool) -> String {
-    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for part in bytes.chunks(3) {
-        let whole = part.iter().fold(0u32, |whole, b| whole << 8 | *b as u32) << (8 * (3 - part.len()));
-        (0..=part.len()).for_each(|i| text.push(LETTERS[(whole >> (18 - 6 * i) & 63) as usize] as char));
-        (part.len()..3).filter(|_| !for_addresses).for_each(|_| text.push('='));
-    }
-    if for_addresses { text.replace('+', "-").replace('/', "_") } else { text }
-}
-
-fn from_base64(text: &str) -> Option<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
-    let (mut whole, mut bits) = (0u32, 0);
-    for letter in text.bytes().filter(|letter| *letter != b'=') {
-        whole = whole << 6 | LETTERS.iter().position(|known| *known == letter)? as u32;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            bytes.push((whole >> bits) as u8);
-        }
-    }
-    Some(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn letters_come_back() {
-        for text in ["", "a", "ab", "abc", "any carnal pleas\u{fc}re"] {
-            assert_eq!(from_base64(&base64(text.as_bytes(), false)).unwrap(), text.as_bytes());
-        }
-        assert_eq!(base64(b"any carnal pleas", false), "YW55IGNhcm5hbCBwbGVhcw==");
-        assert_eq!(base64(&[0xFB, 0xFF], true), "-_8");
-    }
 
     #[test]
     fn what_is_locked_opens() {
@@ -199,7 +164,7 @@ mod tests {
         let padding = BCRYPT_OAEP_PADDING_INFO { pszAlgId: BCRYPT_SHA256_ALGORITHM, ..Default::default() };
         let (mut locked, mut used) = ([0u8; 256], 0);
         unsafe { BCryptEncrypt(*lock.0, Some(b"hello"), Some((&raw const padding).cast()), None, Some(&mut locked), &mut used, BCRYPT_PAD_OAEP).ok().unwrap() };
-        assert_eq!(lock.open(&base64(&locked, false)).unwrap(), b"hello");
+        assert_eq!(lock.open(&base64::write(&locked, false)).unwrap(), b"hello");
     }
 
     /// Asks Discord for a code. Nobody reads it, so nothing comes of it.

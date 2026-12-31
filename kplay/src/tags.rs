@@ -28,7 +28,13 @@ pub struct Tags {
 
 pub fn name_of(path: &Path) -> String {
     let text = path.to_string_lossy();
-    if crate::files::is_far(path) { text.into_owned() } else { path.file_stem().unwrap_or_default().to_string_lossy().into_owned() }
+    if crate::files::is_far(path) {
+        return text.into_owned();
+    }
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    // Windows calls them `Track02.cda`.
+    let number = name.strip_prefix("Track").filter(|_| crate::files::is_on_disc(path)).and_then(|number| number.parse::<u32>().ok());
+    number.map_or(name.into_owned(), |number| format!("Track {number}"))
 }
 
 pub fn read(path: &Path) -> Tags {

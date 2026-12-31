@@ -1,6 +1,7 @@
 //! What there is to say about files and folders, instead of the "Properties" of Windows.
 
 mod details;
+mod earlier;
 mod program;
 pub mod rights;
 mod shortcut;
@@ -84,6 +85,7 @@ fn single(path: &Path, about: &std::fs::Metadata) -> Vec<Group> {
     }
     let more = trust::rows(path, about.is_dir()).into_iter().chain(details::rows(path)).chain(rights::rows(path));
     groups.push(Group::new("More", more.collect()));
+    groups.extend(earlier::group(path, about));
     groups
 }
 

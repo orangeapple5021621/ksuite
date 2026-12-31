@@ -18,6 +18,8 @@ const RULES: &str = r"SOFTWARE\Policies\Microsoft\Windows Defender";
 const SERVICE: &str = "WinDefend";
 const SHIELD: &str = "\u{EA18}";
 const SEARCH: &str = "\u{E721}";
+/// The number that Windows has for this state.
+const LOCKED_AWAY: u64 = 3;
 /// How many findings are listed.
 const LISTED: usize = 30;
 
@@ -35,6 +37,8 @@ enum Work {
 struct Found {
     what: String,
     place: String,
+    /// The file that can be got back.
+    kept: Option<String>,
     when: u64,
     fate: &'static str,
 }
@@ -53,7 +57,7 @@ pub fn read() -> Vec<Group> {
     if is_on {
         groups.push(Group::new("Look for viruses", scans()));
         let found = defender.and_then(|defender| found(&defender)).unwrap_or_default();
-        groups.push(Group::new("What was found", if found.is_empty() { vec![Row::value(SHIELD, "Nothing yet", "")] } else { found.iter().take(LISTED).map(finding).collect() }));
+        groups.push(Group::new("What was found", findings(&found)));
     }
     groups
 }
@@ -168,6 +172,7 @@ fn found(defender: &Directory) -> Result<Vec<Found>> {
     let mut all: Vec<Found> = defender.find("SELECT * FROM MSFT_MpThreatDetection")?.iter().map(|one| Found {
         what: names.iter().find(|(id, _)| *id == one.number("ThreatID")).map_or("Something without a name".into(), |(_, name)| name.clone()),
         place: place(&one.texts("Resources")),
+        kept: file(&one.texts("Resources")).filter(|_| one.number("ThreatStatusID") == LOCKED_AWAY),
         when: dates::from_wmi(&one.text("InitialDetectionTime")).unwrap_or(0),
         fate: fate(one.number("ThreatStatusID")),
     }).collect();
@@ -175,33 +180,54 @@ fn found(defender: &Directory) -> Result<Vec<Found>> {
     Ok(all)
 }
 
+fn findings(found: &[Found]) -> Vec<Row> {
+    let mut rows: Vec<Row> = found.iter().take(LISTED).map(finding).collect();
+    if found.is_empty() {
+        rows.push(Row::value(SHIELD, "Nothing yet", ""));
+    }
+    if found.iter().take(LISTED).any(|one| one.kept.is_some()) {
+        rows.push(Row::value("\u{E72E}", "What is locked away can do no harm", "").note("Only get back what you know for sure. Scanners take a harmless file for a bad one now and then"));
+    }
+    rows
+}
+
 fn finding(one: &Found) -> Row {
-    Row::value("\u{E7BA}", one.what.clone(), one.fate).note([dates::moment(one.when), one.place.clone()].join("  \u{B7}  "))
+    let about = [dates::moment(one.when), one.place.clone()].join("  \u{B7}  ");
+    match one.kept.clone() {
+        Some(file) => Row::careful("\u{E72E}", one.what.clone(), "Get it back", move || ask(&["protection", "back", &file])).note(format!("{}  \u{B7}  {about}", one.fate)),
+        None => Row::value("\u{E7BA}", one.what.clone(), one.fate).note(about),
+    }
 }
 
 /// The file among everything that Windows lists for a finding, such as `file:_C:\a.exe`.
+fn file(all: &[String]) -> Option<String> {
+    all.iter().find_map(|one| one.strip_prefix("file:_")).map(String::from)
+}
+
 fn place(all: &[String]) -> String {
-    let file = all.iter().find_map(|one| one.strip_prefix("file:_").or_else(|| one.strip_prefix("containerfile:_")));
-    file.or(all.first().map(String::as_str)).unwrap_or_default().into()
+    let around = || all.iter().find_map(|one| one.strip_prefix("containerfile:_")).or(all.first().map(String::as_str)).map(String::from);
+    file(all).or_else(around).unwrap_or_default()
 }
 
 fn fate(status: u64) -> &'static str {
     match status {
         2 => "Cleaned",
-        3 => "Locked away",
+        LOCKED_AWAY => "Locked away",
         4 => "Removed",
         5 => "Allowed",
         6 => "Blocked",
+        7 => "Given back",
         102..=107 => "Still there",
         _ => "Seen",
     }
 }
 
 /// These need administrator rights.
-pub fn run(what: &str) -> bool {
-    match what {
-        "on" => watch().is_ok(),
-        "stop" => tell(&["-Scan", "-Cancel"]),
+pub fn run(words: &[&str]) -> bool {
+    match words {
+        ["on"] => watch().is_ok(),
+        ["stop"] => tell(&["-Scan", "-Cancel"]),
+        ["back", file] => tell(&["-Restore", "-FilePath", file]),
         _ => false,
     }
 }
@@ -227,10 +253,12 @@ mod tests {
         let all = |texts: &[&str]| place(&texts.iter().map(|text| text.to_string()).collect::<Vec<_>>());
         assert_eq!(all(&["process:_pid:4", r"file:_C:\a.exe"]), r"C:\a.exe");
         assert_eq!((all(&["regkey:_HKCU"]), all(&[])), ("regkey:_HKCU".into(), String::new()));
+        assert_eq!(all(&["webfile:_x", r"containerfile:_C:\a.zip"]), r"C:\a.zip");
+        assert_eq!((file(&[r"containerfile:_C:\a.zip".into()]), file(&[r"file:_C:\a.exe".into()])), (None, Some(r"C:\a.exe".into())));
     }
 
     #[test]
     fn nothing_can_be_switched_off_here() {
-        assert!(!run("off") && !run(""));
+        assert!(!run(&["off"]) && !run(&[]) && !run(&["back"]));
     }
 }

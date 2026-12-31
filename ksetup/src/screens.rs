@@ -10,6 +10,9 @@ pub const SETTINGS: &str = "windows.immersivecontrolpanel";
 pub const COPIES: [&str; 5] = [depart::PROGRAM, depart::PANEL, depart::OLD_PANEL, depart::CONSOLE, "ksetup.exe"];
 pub const LINK_COPIES: [&str; 2] = [depart::PROGRAM, "ksetup.exe"];
 
+/// What lies in Windows' own folder, too, or only there.
+const ON_TOP: [&str; 3] = ["notepad.exe", "hh.exe", "write.exe"];
+
 /// Other parts of Windows take functions for Bluetooth out of these two, so only what opens them changes.
 const NEEDED: [&str; 2] = ["bthprops.cpl", "irprops.cpl"];
 pub const STORE: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore";
@@ -32,8 +35,8 @@ fn way() -> String {
 /// Programs that open a page of Windows' own Settings get ours. This is only done for the whole machine: a user's own
 /// entry would let any program get past Windows' question for an administrator.
 pub fn links() -> Vec<Change> {
-    let link = format!(r"{CLASSES}\ms-settings\Shell\Open\Command");
-    vec![text(true, &link, "", &format!("{} \"%1\"", way())), absent(&link, "DelegateExecute")]
+    let links = ["ms-settings"].into_iter().chain(kit::pages::OLD_LINKS.map(|(link, _)| link)).map(|link| format!(r"{CLASSES}\{link}\Shell\Open\Command"));
+    links.flat_map(|link| [text(true, &link, "", &format!("{} \"%1\"", way())), absent(&link, "DelegateExecute")]).collect()
 }
 
 pub fn changes(user: &str) -> Vec<Change> {
@@ -52,11 +55,12 @@ pub fn changes(user: &str) -> Vec<Change> {
 }
 
 fn files(windows: &Path) -> Vec<(PathBuf, Stand)> {
-    let mut all = vec![(windows.join("ImmersiveControlPanel"), Stand::Nothing), (windows.join("notepad.exe"), Stand::Program)];
-    for (folder, is_old) in [("System32", false), ("SysWOW64", true)] {
-        let folder = windows.join(folder);
+    let mut all = vec![(windows.join("ImmersiveControlPanel"), Stand::Nothing)];
+    for (folder, is_old) in [("", false), ("System32", false), ("SysWOW64", true)] {
+        let is_top = folder.is_empty();
+        let folder = if is_top { windows.to_path_buf() } else { windows.join(folder) };
         let languages: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| is_language(path)).collect();
-        for name in kpanel::ways::files().filter(|name| !NEEDED.contains(name)) {
+        for name in kpanel::ways::files().filter(|name| if is_top { ON_TOP.contains(name) } else { !NEEDED.contains(name) }) {
             let stand = match (name.rsplit('.').next(), is_old) {
                 (Some("exe"), _) => Stand::Program,
                 (Some("msc"), _) => Stand::Console,
@@ -92,6 +96,7 @@ mod tests {
     fn what_leaves_is_known_and_nothing_else() {
         let all = files(&windows());
         let has = |end: &str| all.iter().any(|(file, _)| file.to_string_lossy().to_lowercase().ends_with(end));
+        assert!(has(r"\windows\hh.exe") && has(r"\windows\notepad.exe") && has(r"\windows\write.exe") && !has(r"\windows\control.exe"));
         assert!(has(r"\system32\control.exe") && has(r"\syswow64\control.exe") && has(r"\system32\devmgmt.msc") && has(r"\immersivecontrolpanel"));
         for needed in [r"\services.exe", r"\explorer.exe", r"\mmc.exe", r"\bthprops.cpl", r"\rundll32.exe", r"\regedit.exe", r"\powercfg.exe"] {
             assert!(!has(needed), "{needed}");

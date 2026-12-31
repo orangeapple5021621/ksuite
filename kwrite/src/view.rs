@@ -1,12 +1,12 @@
 //! The window around the paper: the tools above it, what is counted below it, and the paper itself in between.
 
+use crate::desk::{next_zoom, Desk, LANE, ZOOMS};
 use crate::file::{self, Draft, Kind, Paper};
 use crate::model::{Block, Cell, Document, Form, Line, Look, Picture, Piece, Row, Sheet, Side, INCH};
 use crate::page::{self, Change, Now, Page, Set};
 use crate::tools::{self, Hot};
 use crate::{clip, picture, print, spell};
 use kit::dialog::Dialog;
-use kit::motion::Scroll;
 use kit::paper::{self, name_of, why};
 use kit::popup::{self, Item, Mark};
 use kit::{theme, Align, Button, Canvas, Event, Hit, Input, Rect, Style, Text, Win};
@@ -34,15 +34,10 @@ pub const TOOLS: f32 = 44.0;
 const FINDER: f32 = 44.0;
 const FOOTER: f32 = 30.0;
 const EDGE: f32 = 18.0;
-/// Beside the paper there is always room for the bar that says where one is.
-const LANE: f32 = 16.0;
-/// Letters that lean out, and the caret at the end of a full row.
-const LEAN: f32 = 4.0;
 const TITLE: Style = Style::ui(14.0, 600);
 const PLAIN: Style = Style::ui(13.0, 400);
 const SMALL: Style = Style::ui(12.0, 400);
 const BUTTON: Style = Style::ui(12.5, 600);
-const ZOOMS: [f32; 8] = [0.5, 0.75, 0.9, 1.0, 1.25, 1.5, 2.0, 3.0];
 
 /// What is remembered from one time to the next.
 pub struct Taste {
@@ -108,15 +103,7 @@ pub struct Write {
     /// What went wrong or was done, and when that was said.
     said: Option<(String, Instant)>,
     only_prints: bool,
-    scroll: Scroll,
-    /// How much larger the letters are than on paper.
-    zoom: f32,
-    desk: Rect,
-    paper: Rect,
-    /// How far down the text is, as it was put there last, and everything that was put there.
-    set: i32,
-    laid: Option<([i32; 4], [i32; 4])>,
-    grabbed: Option<f32>,
+    desk: Desk,
     families: Vec<String>,
     pub text: Text,
     pub hot: Vec<(Rect, Hot)>,
@@ -157,9 +144,18 @@ fn name_from(text: &str) -> String {
 }
 
 /// Only what a browser or a mail program opens; a document could name a program as well.
-fn is_harmless(link: &str) -> bool {
+pub fn is_harmless(link: &str) -> bool {
     let start = link.split(':').next().unwrap_or_default().to_lowercase();
     link.contains(':') && ["http", "https", "mailto"].contains(&start.as_str())
+}
+
+/// Opens a link outside, if it is a harmless one.
+pub fn follow(link: &str) -> bool {
+    let is_harmless = is_harmless(link);
+    if is_harmless {
+        unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) };
+    }
+    is_harmless
 }
 
 /// An address as people write it, with what they leave out.
@@ -181,7 +177,6 @@ impl Write {
             path: None,
             stamp: None,
             draft: Draft::default(),
-            zoom: taste.zoom,
             taste,
             now: Now::default(),
             can: (false, false),
@@ -190,12 +185,7 @@ impl Write {
             finder: None,
             said: None,
             only_prints: false,
-            scroll: Scroll::default(),
-            desk: Rect::default(),
-            paper: Rect::default(),
-            set: 0,
-            laid: None,
-            grabbed: None,
+            desk: Desk::default(),
             families: Vec::new(),
             text: Text::new(),
             hot: Vec::new(),
@@ -279,7 +269,7 @@ impl Write {
             First::Paper(Paper::Rich(rich, _)) | First::Draft(rich) => page.load_rtf(&rich),
         }
         self.is_dirty = is_draft;
-        (self.scroll, self.laid, self.set) = (Scroll::default(), None, 0);
+        self.desk.renew();
         self.look(win);
         self.count();
         self.announce(win);
@@ -304,14 +294,7 @@ impl Write {
     fn look(&mut self, win: Win) {
         let Some(page) = self.page else { return };
         (self.now, self.can) = (page.now(), page.can_undo());
-        self.follow(win);
-    }
-
-    fn follow(&mut self, win: Win) {
-        let Some(at) = self.page.map(Page::scrolled).filter(|at| *at != self.set) else { return };
-        self.set = at;
-        self.scroll.go(self.above() + at as f32 / win.scale());
-        self.scroll.arrive();
+        self.desk.follow(page, win.scale());
     }
 
     fn changed(&mut self, win: Win) {
@@ -604,8 +587,8 @@ impl Write {
             VK_B if ctrl => self.change(Change::Bold(!now.bold)),
             VK_I if ctrl => self.change(Change::Italic(!now.italic)),
             VK_U if ctrl => self.change(Change::Under(!now.under)),
-            VK_OEM_PLUS | VK_ADD if ctrl => self.zoom_by(1),
-            VK_OEM_MINUS | VK_SUBTRACT if ctrl => self.zoom_by(-1),
+            VK_OEM_PLUS | VK_ADD if ctrl => self.taste.zoom = next_zoom(self.taste.zoom, true),
+            VK_OEM_MINUS | VK_SUBTRACT if ctrl => self.taste.zoom = next_zoom(self.taste.zoom, false),
             VK_0 | VK_NUMPAD0 if ctrl => self.taste.zoom = 1.0,
             VK_F3 if self.finder.is_some() => self.next(shift, false),
             VK_F3 => self.find(win, false),
@@ -656,12 +639,6 @@ impl Write {
             page.set(set);
             self.now = page.now();
         }
-    }
-
-    fn zoom_by(&mut self, steps: i32) {
-        let at = self.taste.zoom;
-        let next = if steps > 0 { ZOOMS.iter().find(|zoom| **zoom > at + 0.01) } else { ZOOMS.iter().rev().find(|zoom| **zoom < at - 0.01) };
-        self.taste.zoom = next.copied().unwrap_or(at);
     }
 
     fn main_menu(&mut self, win: Win) {
@@ -739,7 +716,7 @@ impl Write {
     fn lay_out(&mut self, sheet: Sheet) {
         self.sheet = sheet;
         self.is_dirty = true;
-        self.laid = None;
+        self.desk.again();
         self.page.into_iter().for_each(|page| page.wrap(&sheet));
         self.count();
     }
@@ -859,15 +836,13 @@ impl Write {
         if self.at(x, y) != Some(Hot::Bar) {
             return;
         }
-        let bar = self.bar().unwrap_or_default();
-        self.grabbed = Some(if bar.has(x, y) { y - bar.y } else { bar.h / 2.0 });
         win.capture(true);
-        self.drag(y);
+        self.desk.grab(x, y);
     }
 
     fn up(&mut self, win: Win, x: f32, y: f32) {
         win.capture(false);
-        if self.grabbed.take().is_some() {
+        if self.desk.let_go() {
             return;
         }
         let Some(hot) = self.at(x, y) else { return };
@@ -919,82 +894,11 @@ impl Write {
         self.give_keys(win);
     }
 
-    // Where the paper is.
-
-    /// The empty paper above the text, and below it.
-    fn above(&self) -> f32 {
-        36.0 * self.zoom
-    }
-
-    fn most(&self, scale: f32) -> f32 {
-        let tall = self.page.map_or(0, Page::tall) as f32 / scale;
-        (tall + self.above() * 2.0 - self.desk.h).max(0.0)
-    }
-
     fn wheel(&mut self, win: Win, turns: f32) {
         if kit::window::key_down(VK_CONTROL) {
-            return self.zoom_by(turns.signum() as i32);
-        }
-        self.scroll.wheel(-turns * 96.0, self.most(win.scale()));
-    }
-
-    fn bar(&self) -> Option<Rect> {
-        let whole = self.page.map_or(0, Page::tall) as f32 / kit::scale::now() + self.above() * 2.0;
-        let most = whole - self.desk.h;
-        if most <= 0.5 || self.desk.h <= 0.0 {
-            return None;
-        }
-        let long = (self.desk.h * self.desk.h / whole).max(34.0);
-        let far = (self.scroll.x() / most).clamp(0.0, 1.0);
-        Some(Rect::new(self.desk.right() + LANE - 10.0, self.desk.y + 4.0 + (self.desk.h - 8.0 - long) * far, 5.0, long))
-    }
-
-    fn drag(&mut self, y: f32) {
-        let (Some(grip), Some(bar)) = (self.grabbed, self.bar()) else { return };
-        let part = (y - grip - self.desk.y - 4.0) / (self.desk.h - 8.0 - bar.h).max(1.0);
-        self.scroll.go(part.clamp(0.0, 1.0) * self.most(kit::scale::now()));
-        self.scroll.arrive();
-    }
-
-    /// How wide the paper is and how large its letters are, so that a whole row can always be seen.
-    fn measure(&mut self, desk: Rect) {
-        const PER_TWIP: f32 = 96.0 / INCH as f32;
-        const LEAST: f32 = 20.0;
-        self.desk = desk;
-        let Sheet { w, left, right, .. } = self.sheet;
-        let row = (w - left - right).max(INCH) as f32 * PER_TWIP;
-        self.zoom = self.taste.zoom.min((desk.w - LEAST * 2.0) / row).max(0.1);
-        let wide = (w as f32 * PER_TWIP * self.zoom).min(desk.w);
-        self.paper = Rect::new((desk.x + (desk.w - wide) / 2.0).round(), desk.y, wide.round(), desk.h);
-    }
-
-    /// Puts the paper and the text on it where they belong by now.
-    fn lay(&mut self, win: Win) {
-        const PER_TWIP: f32 = 96.0 / INCH as f32;
-        let Some(page) = self.page else { return };
-        let scale = win.scale();
-        let real = |long: f32| (long * scale).round() as i32;
-        let paper = [real(self.paper.x), real(self.paper.y), real(self.paper.w), real(self.paper.h)];
-        let Sheet { w, left, right, .. } = self.sheet;
-        let row = (w - left - right).max(INCH) as f32 * PER_TWIP * self.zoom;
-        // What the paper lacks in width is taken from both sides alike.
-        let border = (self.paper.w - row) * if left + right > 0 { left as f32 / (left + right) as f32 } else { 0.5 };
-        let (y, above, tall) = (self.scroll.x(), self.above(), page.tall() as f32 / scale);
-        let top = (above - y).max(0.0);
-        let is_long = tall + above * 2.0 > self.desk.h;
-        let end = if is_long { (above + tall - y).min(self.desk.h) } else { self.desk.h };
-        let text = [real(border - LEAN), real(top), real(row + LEAN * 2.0), real((end - top).max(20.0))];
-        if self.laid.is_none_or(|(_, before)| before[2] != text[2]) {
-            page.zoom(self.zoom * scale / page.own_scale());
-        }
-        if self.laid != Some((paper, text)) {
-            page.place(paper, text);
-            self.laid = Some((paper, text));
-        }
-        let at = real((y - above).max(0.0));
-        if at != self.set {
-            page.scroll(at);
-            self.set = page.scrolled();
+            self.taste.zoom = next_zoom(self.taste.zoom, turns > 0.0);
+        } else {
+            self.desk.wheel(turns, win.scale());
         }
     }
 }
@@ -1043,7 +947,7 @@ impl kit::View for Write {
                     self.keep();
                 }
             }
-            Event::Move(_, y) if self.grabbed.is_some() => self.drag(y),
+            Event::Move(_, y) if self.desk.is_held() => self.desk.drag(y),
             Event::Move(x, y) => {
                 let over = self.at(x, y);
                 if over == self.over {
@@ -1072,10 +976,11 @@ impl kit::View for Write {
 
     fn frame(&mut self, win: Win, c: &mut Canvas, dt: f32) -> bool {
         self.maximised = win.maximised();
-        let most = self.most(win.scale());
-        let is_moving = self.scroll.step(dt, most);
+        let is_moving = self.desk.step(dt, self.page, win.scale());
         self.draw(c);
-        self.lay(win);
+        if let Some(page) = self.page {
+            self.desk.lay(page, &self.sheet, win.scale());
+        }
         is_moving
     }
 
@@ -1100,9 +1005,7 @@ impl Write {
     /// Follows a link, if it leads to a page or a mail.
     fn go(&mut self, from: i32, to: i32) {
         let Some(link) = self.page.and_then(|page| page.link(from, to)) else { return };
-        if is_harmless(&link) {
-            unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) };
-        } else {
+        if !follow(&link) {
             self.say(format!("Write only follows links to web pages, and not to {link}"));
         }
     }
@@ -1126,13 +1029,9 @@ impl Write {
         if self.finder.is_some() {
             top += FINDER;
         }
-        self.measure(Rect::new(0.0, top, w - LANE, h - top - FOOTER));
-        c.shadow(Rect::new(self.paper.x, top + 6.0, self.paper.w, self.desk.h), 2.0, 10.0, theme::shadow(40));
-        c.fill(self.paper, 0.0, theme::WHITE);
-        if let Some(bar) = self.bar() {
-            let is_held = self.grabbed.is_some() || self.over == Some(Hot::Bar);
-            c.fill(bar, 2.5, theme::shade(if is_held { 90 } else { 45 }));
-            self.hot.push((Rect::new(self.desk.right(), self.desk.y, LANE, self.desk.h), Hot::Bar));
+        self.desk.measure(Rect::new(0.0, top, w - LANE, h - top - FOOTER), &self.sheet, self.taste.zoom);
+        if let Some(lane) = self.desk.draw(c, self.over == Some(Hot::Bar)) {
+            self.hot.push((lane, Hot::Bar));
         }
         let head = Rect::new(0.0, 0.0, w, top);
         c.fill(head, 0.0, theme::sheet());
@@ -1171,7 +1070,7 @@ impl Write {
         c.fill(Rect::new(0.0, h - FOOTER, w, FOOTER), 0.0, theme::sheet());
         c.fill(Rect::new(0.0, h - FOOTER, w, 1.0), 0.0, theme::line());
         let y = h - FOOTER / 2.0;
-        let zoom = format!("{:.0}%", self.zoom * 100.0);
+        let zoom = format!("{:.0}%", self.desk.zoom * 100.0);
         let area = Rect::new(w - EDGE - 48.0, y - 10.5, 56.0, 21.0);
         if self.over == Some(Hot::Zoom) {
             c.fill(area, 7.0, theme::hover());
@@ -1286,16 +1185,6 @@ mod tests {
         let sheet = crate::rtf::read(&rich).sheet;
         assert_eq!((sheet.w, sheet.h, sheet.left), (16838, 11906, INCH));
         assert_eq!(with_sheet(b"none".to_vec(), &Sheet::default()), b"none");
-    }
-
-    #[test]
-    fn a_whole_row_can_always_be_seen() {
-        let mut write = Write::new(Taste::parse("900 700 2"));
-        write.sheet = Sheet::default();
-        write.measure(Rect::new(0.0, 100.0, 2000.0, 600.0));
-        assert_eq!((write.zoom, write.paper.w.round()), (2.0, 1587.0));
-        write.measure(Rect::new(0.0, 100.0, 640.0, 600.0));
-        assert!(write.zoom < 1.0 && write.paper.w == 640.0);
     }
 
     #[test]

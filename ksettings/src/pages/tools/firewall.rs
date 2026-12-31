@@ -372,7 +372,8 @@ pub fn run(what: &[&str]) -> bool {
         ["watch", name, on @ ("on" | "off")] => network(name).map(|kind| unsafe { wall.0.put_FirewallEnabled(kind, truth(*on == "on")) }),
         ["shut", name, on @ ("on" | "off")] => network(name).map(|kind| unsafe { wall.0.put_BlockAllInboundTraffic(kind, truth(*on == "on")) }),
         ["block", program] => is_program(program).then(|| wall.block(program)),
-        ["let in", program] => is_program(program).then(|| wall.add(&format!("{} may be reached", file_name(program)), Some(program), NET_FW_RULE_DIR_IN, NET_FW_ACTION_ALLOW, NET_FW_IP_PROTOCOL_ANY, "", 3)),
+        ["let in", program] => is_program(program).then(|| wall.let_in(program, 3)),
+        ["let in", program, "everywhere"] => is_program(program).then(|| wall.let_in(program, NET_FW_PROFILE2_ALL.0)),
         ["port", port, how @ ("both" | "tcp" | "udp")] => ports(port).map(|port| wall.open_port(&port, how)),
         ["networks", key, networks] => networks.parse::<i32>().ok().filter(|networks| WHERE.iter().any(|(_, known)| known == networks) || (1..=7).contains(networks)).map(|networks| wall.change(key, |rule| unsafe { rule.SetProfiles(networks) })),
         ["rules", key, "on"] => Some(wall.change(key, |rule| unsafe { rule.SetEnabled(VARIANT_TRUE) })),
@@ -428,6 +429,17 @@ impl Wall {
             rule.SetEnabled(VARIANT_TRUE)?;
             self.0.Rules()?.Add(&rule)
         }
+    }
+
+    fn let_in(&self, program: &str, networks: i32) -> Result<()> {
+        // Whoever said no to Windows' own question has a rule that keeps the program shut whatever else is allowed.
+        self.each(|rule| unsafe {
+            let is_its = rule.ApplicationName().is_ok_and(|name| name.to_string().eq_ignore_ascii_case(program));
+            if is_its && rule.Direction() == Ok(NET_FW_RULE_DIR_IN) && rule.Action() == Ok(NET_FW_ACTION_BLOCK) {
+                let _ = rule.SetEnabled(VARIANT_FALSE);
+            }
+        })?;
+        self.add(&format!("{} may be reached", file_name(program)), Some(program), NET_FW_RULE_DIR_IN, NET_FW_ACTION_ALLOW, NET_FW_IP_PROTOCOL_ANY, "", networks)
     }
 
     fn block(&self, program: &str) -> Result<()> {

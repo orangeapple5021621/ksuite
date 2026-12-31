@@ -1,5 +1,6 @@
 //! The window: a line of text in many sizes, every letter there usually is, and what the file says about itself.
 
+use kit::dots::{self, Dots};
 use kit::fonts::{self, Borrowed, Face, Installed};
 use kit::motion::Scroll;
 use kit::window::{key_down, Pointer};
@@ -34,6 +35,8 @@ pub struct View {
     file: PathBuf,
     /// The font, the name it is drawn with, and which of its styles is shown.
     font: Option<(Borrowed, &'static str)>,
+    /// The sizes of a font whose letters are dots, if it is one of those.
+    dots: Vec<Dots>,
     face: usize,
     installed: Installed,
     problem: Option<String>,
@@ -60,6 +63,7 @@ impl View {
         let face = faces.iter().position(|face| face.weight == 400 && !face.is_slanted).unwrap_or(0);
         Self {
             installed: fonts::installed(&file),
+            dots: if font.is_none() { dots::read(&file) } else { Vec::new() },
             file,
             font,
             face,
@@ -77,7 +81,8 @@ impl View {
     }
 
     pub fn title(&self) -> String {
-        self.font.as_ref().map_or_else(|| "Font".into(), |(font, _)| font.name())
+        let small = || self.dots.first().map(|font| font.name.clone());
+        self.font.as_ref().map(|(font, _)| font.name()).or_else(small).unwrap_or("Font".into())
     }
 
     fn style(&self, size: f32) -> Style {
@@ -136,7 +141,7 @@ impl kit::View for View {
             Event::Key(key) => match VIRTUAL_KEY(key) {
                 VK_ESCAPE => return win.ask_to_close(),
                 VK_W if key_down(VK_CONTROL) => return win.ask_to_close(),
-                VK_RETURN if self.installed == Installed::No && self.font.is_some() => self.press(win, Hot::Install),
+                VK_RETURN if self.installed == Installed::No && (self.font.is_some() || !self.dots.is_empty()) => self.press(win, Hot::Install),
                 VK_UP => self.scroll.wheel(-60.0, self.most),
                 VK_DOWN => self.scroll.wheel(60.0, self.most),
                 _ => _ = self.sample.key(key),
@@ -190,7 +195,8 @@ impl View {
             self.hover(c, area, 9.0, hot);
             self.text.draw(c, glyph, Style::icon(10.5), area.centre(), Align::Centre, theme::ink());
         }
-        let Some((faces, about)) = self.font.as_ref().map(|(font, _)| (font.faces.clone(), font.about.clone())) else {
+        let small = || self.dots.first().map(|font| (Vec::new(), fonts::About { rights: font.rights.clone(), ..Default::default() }));
+        let Some((faces, about)) = self.font.as_ref().map(|(font, _)| (font.faces.clone(), font.about.clone())).or_else(small) else {
             self.text.draw(c, "This font cannot be read", Style::ui(16.0, 600), (w / 2.0, h / 2.0), Align::Centre, theme::ink());
             return moving;
         };
@@ -256,8 +262,48 @@ impl View {
         y + 28.0
     }
 
-    fn draw_letters(&mut self, c: &mut Canvas, area: Rect, about: &fonts::About) {
-        let mut y = area.y + 8.0 - self.scroll.x();
+    /// Every letter there is in the middle size, and the text in each. Returns where they end.
+    fn draw_dots(&mut self, c: &mut Canvas, area: Rect, mut y: f32) -> f32 {
+        let scale = c.scale;
+        let zoom = scale.round().max(1.0) as usize;
+        let real = zoom as f32 / scale;
+        let draw = |c: &mut Canvas, font: &Dots, letters: &[u8], x: f32, y: f32| {
+            let (mask, wide) = font.row(letters, zoom);
+            let ink = 0xFF00_0000 | theme::ink().rgb;
+            let pixels: Vec<u32> = mask.iter().map(|dot| if *dot == 0 { 0 } else { ink }).collect();
+            c.pixels_over(&pixels, wide as i32, (x * scale).round() as i32, (y * scale).round() as i32, 1.0);
+        };
+        let main = &self.dots[self.dots.len() / 2];
+        let all: Vec<u8> = (main.first.max(33)..=main.last).collect();
+        let mut rest = &all[..];
+        while !rest.is_empty() {
+            let mut wide = 0;
+            let count = rest.iter().take_while(|letter| {
+                wide += main.width(&[**letter]);
+                wide as f32 * real <= area.w
+            });
+            let count = count.count().max(1);
+            draw(c, main, &rest[..count], area.x, y);
+            rest = &rest[count..];
+            y += main.h as f32 * real + 6.0;
+        }
+        y += 8.0;
+        let sample = if self.sample.is_empty() { SAMPLE } else { self.sample.text() };
+        let letters: Vec<u8> = sample.chars().map(|letter| u8::try_from(letter).unwrap_or(b'?')).collect();
+        // The sizes in points of some are not to be believed.
+        let is_told = self.dots.is_sorted_by_key(|font| font.points);
+        for font in &self.dots {
+            c.fill(Rect::new(area.x, y, area.w, 1.0), 0.0, theme::line());
+            let tall = font.h as f32 * real + 16.0;
+            self.text.draw(c, &if is_told { font.points as usize } else { font.h }.to_string(), Style::ui(11.0, 500), (area.x, y + tall / 2.0), Align::Left, theme::faint());
+            draw(c, font, &letters, area.x + 34.0, y + 8.0);
+            y += tall;
+        }
+        y
+    }
+
+    /// Returns where they end.
+    fn draw_outlines(&mut self, c: &mut Canvas, area: Rect, mut y: f32) -> f32 {
         let faint: Color = theme::faint();
         for line in LETTERS {
             let style = self.style(24.0);
@@ -276,6 +322,12 @@ impl View {
             self.text.draw(c, &sample, self.style(size), (area.x + 34.0, y + tall / 2.0), Align::Left, theme::ink());
             y += tall;
         }
+        y
+    }
+
+    fn draw_letters(&mut self, c: &mut Canvas, area: Rect, about: &fonts::About) {
+        let y = area.y + 8.0 - self.scroll.x();
+        let mut y = if self.dots.is_empty() { self.draw_outlines(c, area, y) } else { self.draw_dots(c, area, y) };
         c.fill(Rect::new(area.x, y, area.w, 1.0), 0.0, theme::line());
         y += 10.0;
         for (name, words) in [("Version", &about.version), ("Made by", &about.maker), ("Rights", &about.rights)] {
@@ -320,7 +372,7 @@ mod tests {
     #[test]
     fn what_is_no_font_says_so() {
         let view = View::new("C:/Windows/win.ini".into());
-        assert!(view.font.is_none() && view.title() == "Font");
+        assert!(view.font.is_none() && view.dots.is_empty() && view.title() == "Font");
         picture("C:/not there.ttf".into(), 480, 360, 1.0);
     }
 }

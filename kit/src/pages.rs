@@ -97,8 +97,33 @@ pub const OTHERS: &[(&str, &[&str])] = &[
     ("updates", &["windowsupdate", "windowsinsider", "delivery-optimization"]),
 ];
 
-/// The suite's page for a `ms-settings:` address. An address without a page is the front page.
+/// Links from before there was `ms-settings:`, which programs still use.
+pub const OLD_LINKS: [(&str, &str); 17] = [
+    ("ms-availablenetworks", "network"),
+    ("ms-settings-airplanemode", "network"),
+    ("ms-settings-bluetooth", "devices"),
+    ("ms-settings-cellular", "network"),
+    ("ms-settings-displays-topology", "display"),
+    ("ms-settings-emailandaccounts", "account"),
+    ("ms-settings-language", "time"),
+    ("ms-settings-location", "privacy"),
+    ("ms-settings-lock", "look"),
+    ("ms-settings-mobilehotspot", "network"),
+    ("ms-settings-notifications", "notifications"),
+    ("ms-settings-power", "power"),
+    ("ms-settings-privacy", "privacy"),
+    ("ms-settings-proximity", "network"),
+    ("ms-settings-screenrotation", "display"),
+    ("ms-settings-wifi", "network"),
+    ("ms-settings-workplace", "account"),
+];
+
+/// The suite's page for a `ms-settings:` address, or for an older link. An address without a page is the front page.
 pub fn own(address: &str) -> Option<&'static str> {
+    let old = |(link, own): &(&'static str, &'static str)| address.strip_prefix(link).is_some_and(|rest| rest.starts_with(':')).then_some(*own);
+    if let Some(own) = OLD_LINKS.iter().find_map(old) {
+        return Some(own);
+    }
     let windows = address.strip_prefix("ms-settings:")?;
     if windows.is_empty() {
         return Some("display");
@@ -118,6 +143,8 @@ mod tests {
     #[test]
     fn addresses_lead_to_the_own_page_only_where_there_is_one() {
         assert_eq!(own("ms-settings:"), Some("display"));
+        assert_eq!((own("ms-settings-wifi:"), own("ms-availablenetworks:"), own("ms-settings-wifi"), own("ms-settings-sound:")), (Some("network"), Some("network"), None, None));
+        assert!(OLD_LINKS.iter().all(|(_, page)| PAGES.iter().any(|known| known.own == *page)));
         assert_eq!(own("ms-settings:typing"), Some("mouse"));
         assert_eq!(own("ms-settings:easeofaccess-visualeffects"), Some("effects"));
         assert_eq!(own("ms-settings:network-mobilehotspot?x=1"), Some("network"));

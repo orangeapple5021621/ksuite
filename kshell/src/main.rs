@@ -12,8 +12,10 @@ mod clocks;
 mod command;
 mod desk;
 mod dialogs;
+mod dictate;
 mod explorer;
 mod flyout;
+mod game;
 mod host;
 mod hush;
 mod index;
@@ -74,6 +76,11 @@ fn main() {
         ["--command"] => with_shell(command::show),
         ["--links"] => with_shell(quick::show),
         ["--insert", page] => insert::show(insert::Page::named(page)),
+        ["--game"] => game::show(),
+        ["--shot-game", scene, path] => game::shot(scene, path).unwrap(),
+        ["--dictate"] => dictate::show(None),
+        ["--dictate", film] => dictate::show(Some(film)),
+        ["--shot-dictate", scene, path] => dictate::shot(scene, path).unwrap(),
         ["--shot-insert", page, path] => insert::shot(page, path).unwrap(),
         ["--shot-command", path] => command::shot(path).unwrap(),
         ["--run", target] => with_shell(|| apps::follow(target)),

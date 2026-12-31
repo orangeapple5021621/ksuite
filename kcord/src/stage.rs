@@ -1,6 +1,5 @@
 //! A made-up call server for the tests. It lets people in as Discord's does, and passes on what they say.
 
-use crate::door::base64;
 use crate::lock::{Outer, SILENCE};
 use openmls::group::*;
 use openmls::prelude::{tls_codec::{DeserializeBytes, Serialize, VLBytes}, *};
@@ -127,7 +126,7 @@ fn shake(line: &mut TcpStream) -> Option<()> {
     let key = head.lines().find_map(|line| line.split_once(": ").filter(|(name, _)| name.eq_ignore_ascii_case("sec-websocket-key")))?.1;
     let mut sum = [0; 20];
     unsafe { BCryptHash(BCRYPT_SHA1_ALG_HANDLE, None, format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes(), &mut sum).ok().ok()? };
-    write!(line, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", base64(&sum, false)).ok()
+    write!(line, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", kit::base64::write(&sum, false)).ok()
 }
 
 fn number(data: &Value) -> u64 {

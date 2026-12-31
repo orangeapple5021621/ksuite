@@ -16,6 +16,8 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, SW_SHOWNORMAL, MB_ICONINFORMATION};
 
 const SETTINGS: &str = "ksettings.exe";
+/// How addresses begin that Settings understands itself.
+const LINKS: [&str; 3] = ["ms-settings:", "ms-settings-", "ms-availablenetworks:"];
 
 fn main() {
     let own = std::env::current_exe().map(|own| own.to_string_lossy().into_owned()).unwrap_or_default();
@@ -38,7 +40,7 @@ fn main() {
         return;
     }
     let done = match way {
-        _ if target.starts_with("ms-settings:") => show(&target),
+        _ if LINKS.iter().any(|link| target.starts_with(link)) => show(&target),
         Way::Page(page) => show(page),
         Way::Program(program, words) => start(program, &words),
         Way::Original => false,

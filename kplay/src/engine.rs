@@ -1,5 +1,6 @@
 //! Windows' own player: it unpacks films on the graphics card and tells the bar and the media keys what is playing.
 
+use crate::feed;
 use crate::tags::Tags;
 use kit::Win;
 use std::path::Path;
@@ -102,7 +103,10 @@ impl Engine {
     }
 
     pub fn open(&mut self, path: &Path) -> Result<()> {
-        let source = MediaSource::CreateFromUri(&Uri::CreateUri(&HSTRING::from(link(path)))?)?;
+        let source = match feed::sound_of(path) {
+            Some(sound) => feed::source(sound?)?,
+            None => MediaSource::CreateFromUri(&Uri::CreateUri(&HSTRING::from(link(path)))?)?,
+        };
         let item = MediaPlaybackItem::Create(&source)?;
         (self.said, self.heard) = (None, Vec::new());
         self.player.SetSource(&item)?;

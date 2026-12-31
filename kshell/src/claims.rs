@@ -59,7 +59,7 @@ impl Opener {
     }
 }
 
-const OPENERS: [Opener; 8] = [
+const OPENERS: [Opener; 9] = [
     Opener {
         app: apps::NOTEPAD,
         program: "knote.exe",
@@ -83,7 +83,21 @@ const OPENERS: [Opener; 8] = [
         verbs: &[("open", "")],
         is_for_text: false,
         icon: DOCUMENT_ICON,
-        kinds: &[Kinds { class: DOCUMENT, name: "Document", icon: DOCUMENT_ICON, of: &[".docx", ".docm", ".dotx", ".rtf", ".odt"] }],
+        kinds: &[Kinds { class: DOCUMENT, name: "Document", icon: DOCUMENT_ICON, of: &[".docx", ".docm", ".dotx", ".doc", ".rtf", ".odt"] }],
+    },
+    Opener {
+        app: "",
+        program: apps::READER,
+        verbs: &[("open", "")],
+        is_for_text: false,
+        icon: DOCUMENT_ICON,
+        kinds: &[
+            Kinds { class: "ksuite.help", name: "Help", icon: r"C:\Windows\System32\imageres.dll,-99", of: &[".chm"] },
+            Kinds { class: "ksuite.mail", name: "Mail", icon: r"C:\Windows\System32\imageres.dll,-20", of: &[".eml", ".msg"] },
+            Kinds { class: "ksuite.contact", name: "Contact", icon: r"C:\Program Files\Common Files\System\wab32res.dll,-1915", of: &[".vcf", ".contact"] },
+            Kinds { class: "ksuite.dates", name: "Dates", icon: r"C:\Windows\System32\timedate.cpl,-50", of: &[".ics"] },
+            Kinds { class: "ksuite.sheets", name: "Printed sheets", icon: DOCUMENT_ICON, of: &[".xps", ".oxps"] },
+        ],
     },
     Opener {
         app: apps::PHOTOS,
@@ -104,7 +118,7 @@ const OPENERS: [Opener; 8] = [
     Opener {
         app: apps::MEDIA_PLAYER,
         program: apps::PLAYER,
-        verbs: &[("open", ""), ("Play", ""), ("Enqueue", " --add")],
+        verbs: &[("open", ""), ("Play", ""), (ENQUEUE, " --add")],
         is_for_text: false,
         icon: r"C:\Windows\System32\imageres.dll,-134",
         kinds: &[
@@ -123,7 +137,7 @@ const OPENERS: [Opener; 8] = [
                 icon: r"C:\Windows\System32\imageres.dll,-131",
                 of: &[
                     ".mp3", ".mp2", ".mpa", ".m4a", ".m4b", ".m4r", ".aac", ".adt", ".adts", ".flac", ".wav", ".ogg", ".oga", ".opus", ".wma", ".aif", ".aiff", ".aifc", ".mka", ".amr", ".ac3", ".ec3",
-                    ".m3u", ".m3u8", ".pls", ".wpl", ".zpl",
+                    ".m3u", ".m3u8", ".pls", ".wpl", ".zpl", ".mid", ".midi", ".rmi", ".kar", ".cda",
                 ],
             },
         ],
@@ -163,16 +177,17 @@ const OPENERS: [Opener; 8] = [
         verbs: &[("open", "")],
         is_for_text: false,
         icon: FONT_ICON,
-        kinds: &[Kinds { class: "ksuite.font", name: "Font", icon: FONT_ICON, of: &[".ttf", ".otf", ".ttc"] }],
+        kinds: &[Kinds { class: "ksuite.font", name: "Font", icon: FONT_ICON, of: &[".ttf", ".otf", ".ttc", ".fon", ".fnt"] }],
     },
 ];
 /// Kinds that Windows itself has classes for: whose they are, what the program is told, and what is done with them.
-const HANDED: [(&str, &str, &[&str], &[&str]); 8] = [
+const HANDED: [(&str, &str, &[&str], &[&str]); 9] = [
+    (apps::READER, "", &["chm.file", "Microsoft Email Message"], &["open"]),
     (apps::WRITE, "", &WORDPADS, &["open"]),
     (apps::WRITE, " /p", &WORDPADS, &["print"]),
     (apps::REMOTE, "", &["RDP.File"], &["connect", "open", "edit"]),
     ("kfiles.exe", "", &ARCHIVES, &["open"]),
-    (VIEWER, "", &["ttffile", "otffile", "ttcfile"], &["open", "preview"]),
+    (VIEWER, "", &["ttffile", "otffile", "ttcfile", "fonfile", "fntfile"], &["open", "preview"]),
     ("ksettings.exe", " saver", &["scrfile"], &["install"]),
     ("ksettings.exe", " themes", &["themefile", "themepackfile", "desktopthemepackfile"], &["open"]),
     ("ksettings.exe", " certificates", &["CERFile", "PFXFile", "SPCFile", "CertificateStoreFile"], &["open", "add"]),
@@ -192,6 +207,8 @@ const ARCHIVES: [&str; 3] = ["CompressedFolder", "ArchiveFolder", "CABFolder"];
 const OLD_PLAYER: &str = "WMP11.";
 /// Where Windows keeps what the user chose for each kind of file.
 const CHOICES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts";
+/// The word for playing something once everything before it is over.
+const ENQUEUE: &str = "Enqueue";
 /// In the record: which program a class was given to.
 const GIVEN: &str = "*";
 
@@ -260,6 +277,7 @@ fn wanted(folder: &Path, classes: &[(String, &Opener)]) -> Vec<Value> {
         let Some(path) = program(opener.program) else { continue };
         for (verb, words) in opener.verbs {
             all.extend(command(format!(r"{class}\Shell\{verb}"), format!("\"{path}\"{words} \"%1\"")));
+            all.extend((*verb == ENQUEUE).then(|| value(format!(r"{class}\Shell\{verb}"), "MUIVerb", "Play after the others")));
         }
         if let Some(print) = print.as_ref().filter(|_| opener.is_for_text) {
             all.extend(command(format!(r"{class}\Shell\Print"), format!("\"{print}\" \"%1\"")));
@@ -294,6 +312,7 @@ fn wanted(folder: &Path, classes: &[(String, &Opener)]) -> Vec<Value> {
         (apps::RECORDER, "Recorder", &["ms-callrecording"], ""),
         (crate::alarms::CLOCK, "Clock", &["ms-clock"], " \"%1\""),
         (apps::PHOTO_VIEWER, "Photos", &["ms-photos"], " \"%1\""),
+        (apps::HELP, "Quick Help", &["ms-quick-assist"], " \"%1\""),
         (apps::PLAYER, "Player", &["ms-media-player", "mswindowsmusic", "mswindowsvideo"], " \"%1\""),
     ];
     for (path, name, links, words) in links.into_iter().filter_map(|(file, name, links, words)| Some((program(file)?, name, links, words))) {
@@ -302,6 +321,9 @@ fn wanted(folder: &Path, classes: &[(String, &Opener)]) -> Vec<Value> {
             all.push(value(link.to_string(), "URL Protocol", ""));
             all.extend(command(format!(r"{link}\shell\open"), format!("\"{path}\"{words}")));
         }
+    }
+    if let Some(player) = program(apps::PLAYER) {
+        all.extend(command(r"AudioCD\shell\play".into(), format!("\"{player}\" \"%1\"")));
     }
     if let Some(paint) = program("kpaint.exe") {
         all.extend(pictures(&paint));
@@ -357,7 +379,7 @@ impl Place {
             Some((self.class(key)?, opener))
         });
         let left = OPENERS.iter().flat_map(|opener| opener.all().map(move |kind| (kind, opener))).filter_map(|(kind, opener)| {
-            let chosen = registry::text(USER, &format!(r"{}\{kind}\UserChoice", self.choices), "ProgId")?;
+            let chosen = self.chosen(kind)?;
             (chosen.starts_with("AppX") && owner(&chosen).is_none()).then_some((chosen, opener))
         });
         // Before there was more than one, everything in the record went to Notepad.
@@ -379,18 +401,37 @@ impl Place {
     }
 
     fn wanted(&self, known: &[Line]) -> Vec<Value> {
-        let mut all = wanted(&self.folder, &self.classes_of_apps(known));
+        let mut classes = self.classes_of_apps(known);
+        classes.extend(self.classes_of_player());
+        let mut all = wanted(&self.folder, &classes);
         for kinds in OPENERS.iter().filter(|opener| self.folder.join(opener.program).exists()).flat_map(|opener| opener.kinds) {
-            let is_free = |kind: &&&str| {
-                let now = |root, classes: &str| registry::text(root, &format!(r"{classes}\{kind}"), "").filter(|class| !class.is_empty());
-                // Where something was chosen already, a new class would only make Windows ask again, unless that is gone.
-                let chosen = registry::text(USER, &format!(r"{}\{kind}\UserChoice", self.choices), "ProgId");
-                let is_there = |class: String| class.starts_with("AppX") || registry::has(USER, &format!(r"{}\{class}", self.classes)) || registry::has(MACHINE, &format!(r"{CLASSES}\{class}"));
-                !chosen.is_some_and(is_there) && !self.has_app(kind) && now(MACHINE, CLASSES).is_none_or(|class| class.starts_with(OLD_PLAYER)) && now(USER, &self.classes).is_none_or(|class| class == kinds.class)
-            };
+            let now = |kind: &str| registry::text(USER, &format!(r"{}\{kind}", self.classes), "").filter(|class| !class.is_empty());
+            let is_free = |kind: &&&str| self.is_free(kind) && of_machine(kind).is_none() && now(kind).is_none_or(|class| class == kinds.class);
             all.extend(kinds.of.iter().filter(is_free).map(|kind| value(kind.to_string(), "", kinds.class)));
         }
         all
+    }
+
+    /// The classes of the old player for kinds that nothing else opens. They lead to ours themselves, because Windows asks
+    /// which one to take when there is a class of ours next to them. Where the user chose the old player, it stays.
+    fn classes_of_player(&self) -> Vec<(String, &'static Opener)> {
+        let kinds = || OPENERS.iter().flat_map(|opener| opener.all().map(move |kind| (kind, opener)));
+        let chosen: Vec<String> = kinds().filter_map(|(kind, _)| self.chosen(kind)).collect();
+        let theirs = |(kind, opener)| of_machine(kind).filter(|class| class.starts_with(OLD_PLAYER) && !chosen.contains(class)).map(|class| (class, opener));
+        let mut all: Vec<(String, &Opener)> = kinds().filter(|(kind, _)| self.is_free(kind)).filter_map(theirs).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all.dedup_by(|a, b| a.0 == b.0);
+        all
+    }
+
+    fn chosen(&self, kind: &str) -> Option<String> {
+        registry::text(USER, &format!(r"{}\{kind}\UserChoice", self.choices), "ProgId")
+    }
+
+    /// Whether neither the user nor an app from the Store has settled what opens this kind. A choice that is gone does not count.
+    fn is_free(&self, kind: &str) -> bool {
+        let is_there = |class: String| class.starts_with("AppX") || registry::has(USER, &format!(r"{}\{class}", self.classes)) || registry::has(MACHINE, &format!(r"{CLASSES}\{class}"));
+        !self.chosen(kind).is_some_and(is_there) && !self.has_app(kind)
     }
 
     /// Whether an app from the Store opens this kind. With a class of ours next to its own, Windows would ask which one.
@@ -444,8 +485,10 @@ impl Place {
         let count = before.len();
         before.retain(|(key, name, old)| {
             let kind = key.strip_prefix(&self.classes).map_or("", |kind| kind.trim_start_matches('\\'));
-            let is_wanted = !kind.starts_with('.') || !name.is_empty() || wanted.iter().any(|value| value.key == kind && value.name.is_empty());
-            if !is_wanted && registry::string(USER, key, "").is_some_and(|class| ours(&class)) {
+            let is_old = kind.starts_with(OLD_PLAYER);
+            let can_change = is_old || kind.starts_with('.') && name.is_empty();
+            let is_wanted = !can_change || wanted.iter().any(|value| value.key == kind && value.name == *name);
+            if !is_wanted && (is_old || registry::string(USER, key, "").is_some_and(|class| ours(&class))) {
                 give_back(key, name, old.as_deref());
             }
             is_wanted
@@ -467,6 +510,11 @@ impl Place {
         let _ = std::fs::remove_file(self.record());
         tell_windows();
     }
+}
+
+/// What opens a kind for everybody on this PC.
+fn of_machine(kind: &str) -> Option<String> {
+    registry::text(MACHINE, &format!(r"{CLASSES}\{kind}"), "").filter(|class| !class.is_empty())
 }
 
 fn give_back(key: &str, name: &str, old: Option<&str>) {
@@ -546,7 +594,7 @@ mod tests {
     fn everything_is_given_back() {
         let folder = std::env::temp_dir().join(format!("claims {}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        ["kfiles.exe", "knote.exe", "kwrite.exe", "kprint.exe", "kview.exe", "kplay.exe", "kfont.exe", "kpick.dll", "kpick32.dll", "ksettings.exe"].iter().for_each(|name| std::fs::write(folder.join(name), "").unwrap());
+        ["kfiles.exe", "knote.exe", "kwrite.exe", "kread.exe", "kprint.exe", "kview.exe", "kplay.exe", "kfont.exe", "kpick.dll", "kpick32.dll", "ksettings.exe"].iter().for_each(|name| std::fs::write(folder.join(name), "").unwrap());
         let root = r"Software\ksuite test".to_string();
         let place = Place { classes: format!(r"{root}\Classes"), choices: format!(r"{root}\Choices"), folder: folder.clone() };
         let key = |key: &str| format!(r"{}\{key}", place.classes);
@@ -578,9 +626,12 @@ mod tests {
         assert!(opens("AppXplayer", "kplay.exe") && opens("ksuite.film", "kplay.exe") && opens("ksuite.song", "kplay.exe"));
         assert!(read(r"AppXplayer\Shell\Enqueue\command", "").is_some_and(|line| line.contains("--add")));
         assert_eq!((read(".qoi", "").as_deref(), read(".jpg", "")), (Some("ksuite.photo"), None), "only kinds that nothing else opens");
-        assert_eq!((read(".webm", "").as_deref(), read(".mkv", "")), (Some("ksuite.film"), None), "and that nobody has chosen something for");
-        assert_eq!((read(".flac", ""), read(".wav", "").as_deref()), (None, Some("ksuite.song")), "an app opens the first one");
+        // Windows' old player may have these already.
+        let plays = |kind: &str| of_machine(kind).filter(|class| class.starts_with(OLD_PLAYER)).map_or(read(kind, "").as_deref() == Some("ksuite.song"), |class| opens(&class, "kplay.exe") && read(kind, "").is_none());
+        assert_eq!((read(".mkv", ""), read(".flac", "")), (None, None), "somebody chose the first one, and an app opens the other");
+        assert!(plays(".wav") && plays(".aiff") && plays(".mid") && plays(".kar"));
         assert!(read(r"ksuite.document\shell\print\command", "").is_some_and(|line| line.ends_with("kwrite.exe\" /p \"%1\"")));
+        assert!(opens("chm.file", "kread.exe") && opens("ksuite.mail", "kread.exe") && read(".msg", "").as_deref() == Some("ksuite.mail"));
         assert!(opens("ksuite.document", "kwrite.exe") && opens("rtffile", "kwrite.exe") && read(".docx", "").as_deref() == Some("ksuite.document"));
         assert!(opens("ttffile", "kfont.exe") && opens("CompressedFolder", "kfiles.exe") && read(".ttf", "").is_none());
         assert!(read(r"PFXFile\shell\add\command", "").is_some_and(|line| line.ends_with("ksettings.exe\" certificates \"%1\"")));
@@ -596,6 +647,11 @@ mod tests {
         place.make(false);
         assert_eq!((read(".md", ""), read(".toml", "").as_deref()), (None, Some("ksuite.text")));
         registry::forget(&key("Editor.md"), "");
+        if let Some(class) = of_machine(".mid").filter(|class| class.starts_with(OLD_PLAYER)) {
+            registry::set_text(&format!(r"{}\.midi\UserChoice", place.choices), "ProgId", &class);
+            place.make(false);
+            assert!(!opens(&class, "kplay.exe") && read(".midi", "").is_none(), "that is the old player's");
+        }
 
         // An update of Notepad puts its own command back, in a new version.
         registry::set_text(&key(&format!(r"{theirs}\command")), "", "Notepad 2.exe");

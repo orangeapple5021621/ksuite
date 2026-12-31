@@ -46,11 +46,13 @@ enum Group {
 
 use Group::*;
 
-const KNOWN: [(&str, Group, &str, &str); 35] = [
+const KNOWN: [(&str, Group, &str, &str); 37] = [
     ("open", Open, "\u{E8A7}", "Enter"),
     ("kfiles", Open, "\u{E838}", "Enter"),
+    ("play", Open, "\u{E768}", "Enter"),
     ("openas", Open, "\u{E7AC}", ""),
     ("edit", Open, "\u{E70F}", ""),
+    ("enqueue", Open, "\u{E90B}", ""),
     ("runas", Open, "\u{E7EF}", ""),
     ("print", Open, "\u{E749}", ""),
     ("setdesktopwallpaper", Open, "\u{E91B}", ""),
@@ -243,11 +245,19 @@ pub fn sign(glyph: &str) -> Option<&'static str> {
 
 /// The menu in our order. `own` entries follow the way to open what it is for, and `last` comes after all of those;
 /// what is seldom used goes into a menu of its own.
-pub fn arranged(mut found: Vec<Found>, own: Vec<Item>, last: Option<Item>) -> Vec<Item> {
+pub fn arranged(mut found: Vec<Found>, own: Vec<Item>, last: Vec<Item>) -> Vec<Item> {
     let mut groups = [Open, Clipboard, Programs, Change, More, About, Gone].map(|group| (group, Vec::new()));
+    // Windows' own way to share is a part of Explorer's desktop, and without that nothing happens.
+    if kit::sight::is_desktop_ours() {
+        found.retain(|found| !found.verb.eq_ignore_ascii_case("windows.modernshare"));
+    }
     // Folders have two ways to open: in Files, and in Explorer. One is enough.
     if found.iter().any(|found| found.verb == "kfiles") {
         found.retain(|found| found.verb != "open");
+    }
+    // Songs and films are played when they are opened.
+    if found.iter().any(|found| found.verb.eq_ignore_ascii_case("open")) {
+        found.retain(|found| !found.verb.eq_ignore_ascii_case("play"));
     }
     found.sort_by_key(|found| KNOWN.iter().position(|(name, ..)| name.eq_ignore_ascii_case(&found.verb)).unwrap_or(KNOWN.len()));
     for mut found in found.into_iter().filter(|found| !found.item.is_line()) {

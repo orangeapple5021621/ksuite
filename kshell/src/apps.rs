@@ -1,5 +1,6 @@
 //! The app list: reading the index, searching it and opening what was chosen.
 
+use kit::art::Art;
 use kit::Sprite;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -20,13 +21,13 @@ pub struct App {
     pub runs: u32,
 }
 
-/// Name, action and its Segoe Fluent glyph.
-pub const POWER: [(&str, &str, &str); 5] = [
-    ("Shut down", "power:off", "\u{E7E8}"),
-    ("Restart", "power:restart", "\u{E777}"),
-    ("Sleep", "power:sleep", "\u{E708}"),
-    ("Lock", "power:lock", "\u{E72E}"),
-    ("Sign out", "power:signout", "\u{F3B1}"),
+/// Name, action, its Segoe Fluent glyph and Windows' own picture of it.
+pub const POWER: [(&str, &str, &str, Art); 5] = [
+    ("Shut down", "power:off", "\u{E7E8}", ("shell32.dll", 28)),
+    ("Restart", "power:restart", "\u{E777}", ("shell32.dll", 16739)),
+    ("Sleep", "power:sleep", "\u{E708}", ("imageres.dll", 101)),
+    ("Lock", "power:lock", "\u{E72E}", ("imageres.dll", 59)),
+    ("Sign out", "power:signout", "\u{F3B1}", ("shell32.dll", 45)),
 ];
 
 pub fn file(name: &str) -> PathBuf {
@@ -81,7 +82,7 @@ impl Library {
         let entry = |name: &str, path: String| App { name: name.into(), path, runs: 0 };
         library.apps.extend(kit::pages::PAGES.iter().map(|page| entry(page.name, format!("ms-settings:{}", page.windows))));
         library.apps.extend(items().map(|item| entry(item.name, format!("{ITEM}{}", item.name))));
-        library.apps.extend(POWER.iter().map(|(name, path, _)| entry(name, path.to_string())));
+        library.apps.extend(POWER.iter().map(|(name, path, ..)| entry(name, path.to_string())));
         library
     }
 
@@ -115,15 +116,15 @@ impl Library {
         pins().iter().filter_map(find).collect()
     }
 
-    /// Settings pages and what turns the PC off have a sign instead of an icon.
+    /// Stands for a page or what turns the PC off if there is no picture of it.
     pub fn sign(&self, app: usize) -> Option<&'static str> {
         let mut signs = kit::pages::PAGES.iter().map(|page| page.glyph).chain(items().map(|item| item.glyph)).chain(POWER.iter().map(|power| power.2));
         signs.nth(app.checked_sub(self.installed)?)
     }
 
-    /// Pages and the items of the Control Panel have Windows' own pictures.
+    /// Pages, the items of the Control Panel and what turns the PC off have Windows' own pictures.
     pub fn art(&self, app: usize) -> Option<Sprite> {
-        let art = kit::pages::PAGES.iter().map(|page| page.art).chain(items().map(|item| item.art)).nth(app.checked_sub(self.installed)?)?;
+        let art = kit::pages::PAGES.iter().map(|page| page.art).chain(items().map(|item| item.art)).chain(POWER.iter().map(|power| power.3)).nth(app.checked_sub(self.installed)?)?;
         kit::art::load(&kit::art::name(art, ICON as f32 / kit::scale::largest()))
     }
 
@@ -223,6 +224,11 @@ const FAX_AND_SCAN: &str = "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WFS.exe";
 pub const WRITE: &str = "kwrite.exe";
 const WORDPAD: &str = "{6D809377-6AF0-444B-8957-A3773F02200E}\\Windows NT\\Accessories\\wordpad.exe";
 
+pub const READER: &str = "kread.exe";
+
+/// Microsoft's own needs their servers and an account, but reaches PCs that ours cannot. So it stays where it is.
+pub const HELP: &str = "khelp.exe";
+
 pub const REMOTE: &str = "kremote.exe";
 const REMOTE_DESKTOP: &str = "Microsoft.Windows.RemoteDesktop";
 
@@ -243,13 +249,14 @@ const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
 
 /// The suite's own programs in the order they are first pinned: name, file, and the id of the program they replace.
 /// Those keep that id, so whatever was pinned before opens the new one.
-const SUITE: [(&str, &str, &str); 25] = [
+const SUITE: [(&str, &str, &str); 28] = [
     ("Files", "kfiles.exe", EXPLORER),
     ("Tangerine", "Tangerine\\Tangerine.exe", ""),
     ("Kcord", "kcord.exe", ""),
     ("Kify", "kmusic.exe", SPOTIFY),
     ("Notepad", "knote.exe", NOTEPAD),
     ("Write", WRITE, WORDPAD),
+    ("Reader", READER, ""),
     ("Photos", PHOTO_VIEWER, PHOTOS),
     ("Player", PLAYER, MEDIA_PLAYER),
     ("Paint", "kpaint.exe", ""),
@@ -262,6 +269,8 @@ const SUITE: [(&str, &str, &str); 25] = [
     ("Snipping Tool", SNIPPING, SNIPPING_TOOL),
     ("Get", "kget.exe", ""),
     ("Remote Desktop", REMOTE, REMOTE_DESKTOP),
+    ("Quick Help", HELP, ""),
+    ("Quick Send", "ksend.exe", ""),
     ("Terminal", "kterm.exe", TERMINAL),
     ("Task Manager", "ktask.exe", TASK_MANAGER),
     ("Settings", "ksettings.exe", SETTINGS),
@@ -276,6 +285,10 @@ const SPOTIFY: &str = "Spotify";
 
 /// Starts the snipping tool; `what` is a `Snip`.
 pub fn snip(what: usize) {
+    let of_the_front = [(crate::keys::Snip::FrontPicture, false), (crate::keys::Snip::FrontFilm, true)];
+    if let Some((_, is_film)) = of_the_front.into_iter().find(|(snip, _)| *snip as usize == what) {
+        return crate::game::take_front(is_film);
+    }
     let words: &[&str] = match what {
         what if what == crate::keys::Snip::Film as usize => &["--film"],
         what if what == crate::keys::Snip::Text as usize => &["--text"],
@@ -472,6 +485,7 @@ mod tests {
         assert_eq!(library.sign(at), kit::panel::items().find(|item| item.name == "Device Manager").map(|item| item.glyph));
         let last = library.apps.len() - 1;
         assert_eq!((library.sign(last), library.sign(last + 1)), (POWER.last().map(|power| power.2), None));
+        assert!((library.apps.len() - POWER.len()..library.apps.len()).all(|app| library.art(app).is_some()) && library.art(last + 1).is_none());
         assert!(!items().any(|item| ["Fonts", "Task Manager"].contains(&item.name)));
     }
 

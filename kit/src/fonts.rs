@@ -117,7 +117,10 @@ pub fn installed(file: &Path) -> Installed {
 
 /// Adds a font for this user, which needs no administrator.
 pub fn install(file: &Path) -> std::io::Result<()> {
-    let font = Borrowed::from(file)?;
+    let title = match crate::dots::title(&crate::dots::read(file)) {
+        Some(small) => small,
+        None => Borrowed::from(file)?.title(file),
+    };
     let name = file.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
     let kept = folder().join(name);
     if kept != file {
@@ -127,7 +130,7 @@ pub fn install(file: &Path) -> std::io::Result<()> {
         std::fs::remove_file(kept)?;
         return Err(std::io::ErrorKind::InvalidData.into());
     }
-    set_text(LIST, &font.title(file), &kept.to_string_lossy());
+    set_text(LIST, &title, &kept.to_string_lossy());
     let _ = unsafe { PostMessageW(Some(HWND_BROADCAST), WM_FONTCHANGE, WPARAM(0), LPARAM(0)) };
     Ok(())
 }
