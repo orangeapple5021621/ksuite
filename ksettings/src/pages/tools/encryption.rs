@@ -1,6 +1,6 @@
 //! Whether a stolen drive can be read, instead of "BitLocker" and `tpm.msc`.
 
-use super::{ask, complain};
+use super::complain;
 use crate::admin;
 use crate::picker;
 use crate::rows::{Group, Row};
@@ -8,6 +8,7 @@ use crate::wmi::{Directory, Thing};
 use kit::registry::{number, MACHINE};
 use std::path::{Path, PathBuf};
 use windows::core::*;
+use windows::Win32::Foundation::{FVE_E_BAD_PARTITION_SIZE, FVE_E_BOOTABLE_CDDVD, FVE_E_NOT_ALLOWED_IN_SAFE_MODE, FVE_E_POLICY_INVALID_PASSPHRASE_LENGTH, FVE_E_POLICY_PASSPHRASE_TOO_SIMPLE};
 use windows::Win32::Storage::FileSystem::GetLogicalDrives;
 use windows::Win32::System::Registry::{RegCloseKey, RegCreateKeyExW, HKEY, KEY_WRITE, REG_OPTION_VOLATILE};
 use windows::Win32::System::TpmBaseServices::{Tbsi_GetDeviceInfo, TPM_DEVICE_INFO};
@@ -24,8 +25,11 @@ const SHORTEST: usize = 8;
 const SEEN: &str = r"SOFTWARE\K Suite\Drives";
 /// Windows' numbers for the state of a drive, and for the kind of a key.
 const DECRYPTED: u64 = 0;
+const PENDING: u64 = 2;
 const RECOVERY_KEY: u32 = 3;
 const TPM_2: u32 = 2;
+/// Explorer has no number for this.
+const WAITS: u32 = 9;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum State {
@@ -36,6 +40,7 @@ enum State {
     Paused,
     Locked,
     Unfinished,
+    Waits,
     Impossible,
 }
 
@@ -50,6 +55,7 @@ impl State {
             5 => Self::Paused,
             6 => Self::Locked,
             8 => Self::Unfinished,
+            WAITS => Self::Waits,
             _ => Self::Impossible,
         }
     }
@@ -59,19 +65,40 @@ pub fn read() -> Vec<Group> {
     let drives = unsafe { GetLogicalDrives() };
     let letters = ('A'..='Z').enumerate().filter(|(at, _)| drives >> at & 1 == 1).map(|(_, letter)| letter);
     let told = is_told();
-    let state_of = |letter: char| if told { state(letter) } else { number(MACHINE, SEEN, &letter.to_string()).map(State::of) };
+    let state_of = |letter: char| match number(MACHINE, SEEN, &letter.to_string()) {
+        Some(WAITS) => Some(State::Waits),
+        seen => if told { state(letter) } else { seen.map(State::of) },
+    };
     let mut groups: Vec<Group> = letters.filter_map(|letter| Some(Group::new(format!("Drive {letter}"), drive(letter, state_of(letter)?)))).collect();
     if !told {
         let title = if groups.is_empty() { "Is a drive encrypted?" } else { "Something else may have changed since" };
-        groups.push(Group::new("", vec![Row::button("\u{E72E}", title, "Look", || ask(&["encryption", "", "look", "", ""])).note("Without Explorer, Windows only tells that with administrator rights")]));
+        groups.push(Group::new("", vec![Row::button("\u{E72E}", title, "Look", || have("", "look", "", "")).note("Without Explorer, Windows only tells that with administrator rights")]));
     }
     groups.push(super::hidden::group());
     groups.push(Group::new("What the PC brings along for it", vec![chip(), safe_start()]));
     groups
 }
 
+/// Has it done with administrator rights, and says why Windows would not.
+fn have(letter: &str, what: &str, folder: &str, secret: &str) {
+    if let Err(error) = admin::attempt(&["encryption", letter, what, folder, secret]) {
+        complain(reason(error.code()));
+    }
+}
+
+fn reason(code: HRESULT) -> &'static str {
+    match code {
+        FVE_E_BOOTABLE_CDDVD => "Windows does not begin while a CD or DVD is in the PC. Take it out, restart and try again",
+        FVE_E_NOT_ALLOWED_IN_SAFE_MODE => "Windows was started safely and cannot do that now. Restart and try again",
+        FVE_E_POLICY_INVALID_PASSPHRASE_LENGTH => "A rule on this PC wants a longer password",
+        FVE_E_POLICY_PASSPHRASE_TOO_SIMPLE => "A rule on this PC wants a password with capitals, digits and other signs",
+        FVE_E_BAD_PARTITION_SIZE => "The drive has no room for what Windows has to add",
+        _ => "That did not work, or it was not allowed",
+    }
+}
+
 fn drive(letter: char, state: State) -> Vec<Row> {
-    let act = move |what: &'static str| move || ask(&["encryption", &letter.to_string(), what, "", ""]);
+    let act = move |what: &'static str| move || have(&letter.to_string(), what, "", "");
     let (title, note) = match state {
         State::On => ("Encrypted", "Nobody can read it in another PC without the recovery key"),
         State::Off => ("Not encrypted", "Whoever has the drive can read everything on it"),
@@ -80,14 +107,18 @@ fn drive(letter: char, state: State) -> Vec<Row> {
         State::Paused => ("Encrypted, but open", "The key lies next to it until protection goes on"),
         State::Locked => ("Locked", "It opens with its password or its recovery key"),
         State::Unfinished => ("Encrypted, but open", "Windows encrypted it by itself, and nobody has a recovery key yet"),
+        State::Waits => ("Begins with the next restart", "Windows first sees whether the PC can read the key when it starts"),
         State::Impossible => return vec![Row::value("\u{E72E}", "Cannot be encrypted", "")],
     };
     let mut rows = vec![Row::value("\u{E72E}", title, "").note(note)];
-    let save = || Row::button("", "Save the recovery key", "Choose where", move || with_folder(letter, |folder| ask(&["encryption", &letter.to_string(), "save key", folder, ""])));
+    let save = || Row::button("", "Save the recovery key", "Choose where", move || with_folder(letter, |folder| have(&letter.to_string(), "save key", folder, "")));
     match state {
+        State::Off if letter == home() && chip_version().is_none() => {
+            rows.push(Row::value("", "Nothing can keep its key", "").note("For the drive with Windows, Windows wants a chip that does. See below"));
+        }
         State::Off if letter == home() => {
             rows.push(Row::careful("", "Encrypt it", "Choose where the key goes", move || with_folder(letter, |folder| {
-                ask(&["encryption", &letter.to_string(), "encrypt", folder, ""]);
+                have(&letter.to_string(), "encrypt", folder, "");
             })).note("First a recovery key is written to a place that you choose, on another drive. Without this PC and that key, everything is lost. Begins with a restart"));
         }
         State::Off => {
@@ -96,7 +127,7 @@ fn drive(letter: char, state: State) -> Vec<Row> {
                     return complain("The password needs at least 8 characters");
                 }
                 let password = admin::seal(password);
-                with_folder(letter, |folder| ask(&["encryption", &letter.to_string(), "encrypt", folder, &password]));
+                with_folder(letter, |folder| have(&letter.to_string(), "encrypt", folder, &password));
             }).note("Asks next where to write the recovery key. Without the password and that key, everything on the drive is lost"));
         }
         State::Locked => {
@@ -106,11 +137,13 @@ fn drive(letter: char, state: State) -> Vec<Row> {
         }
         State::On => {
             rows.push(save());
-            rows.push(Row::button("", "Leave it open for one restart", "Pause", act("pause")).note("Before a new BIOS or new parts, so that the PC does not ask for the recovery key"));
-            if letter != home() {
-                rows.push(Row::button("", "Lock it now", "Lock", act("lock")).note("Closes what is open on it"));
-            }
+            rows.push(if letter == home() {
+                Row::button("", "Leave it open for one restart", "Pause", act("pause")).note("Before a new BIOS or new parts, so that the PC does not ask for the recovery key")
+            } else {
+                Row::button("", "Lock it now", "Lock", act("lock")).note("Closes what is open on it")
+            });
         }
+        State::Waits => rows.push(Row::button("", "Leave it as it is after all", "Call it off", act("forget")).note("Nothing has changed on the drive yet. The file with the recovery key is of no use then")),
         State::Paused => {
             rows.push(Row::button("", "Protect it again", "Go on", act("go on")));
             rows.push(save());
@@ -157,15 +190,20 @@ fn state(letter: char) -> Option<State> {
     }
 }
 
-fn chip() -> Row {
+fn chip_version() -> Option<u32> {
     let mut about = TPM_DEVICE_INFO::default();
     let found = unsafe { Tbsi_GetDeviceInfo(size_of::<TPM_DEVICE_INFO>() as u32, (&raw mut about).cast()) } == 0;
-    let row = Row::value("\u{E950}", "A chip that keeps keys", match about.tpmVersion {
-        _ if !found => "None",
-        TPM_2 => "TPM 2.0",
-        _ => "TPM 1.2",
+    found.then_some(about.tpmVersion)
+}
+
+fn chip() -> Row {
+    let version = chip_version();
+    let row = Row::value("\u{E950}", "A chip that keeps keys", match version {
+        None => "None",
+        Some(TPM_2) => "TPM 2.0",
+        Some(_) => "TPM 1.2",
     });
-    if found { row.note("It is emptied in the PC's BIOS") } else { row.note("It may be switched off in the PC's BIOS") }
+    if version.is_some() { row.note("It is emptied in the PC's BIOS") } else { row.note("It may be switched off in the PC's BIOS") }
 }
 
 fn safe_start() -> Row {
@@ -196,12 +234,11 @@ pub fn set(letter: &str, what: &str, folder: &str, secret: &str) -> Result<()> {
         "go on" => have("EnableKeyProtectors", &[]).map(drop),
         "lock" if letter != home() => have("Lock", &[("ForceDismount", VARIANT::from(true))]).map(drop),
         "decrypt" => have("Decrypt", &[]).map(drop),
+        "forget" if is_waiting(&directory, &drive) => have("DeleteKeyProtectors", &[]).map(drop),
         _ => Err(Error::empty()),
     };
-    if !is_told() {
-        let _ = look(&directory);
-    }
-    done
+    let _ = look(&directory);
+    done.inspect_err(admin::because)
 }
 
 /// Leaves the state of every drive where everybody may read it, and only administrators may write.
@@ -213,10 +250,16 @@ fn look(directory: &Directory) -> Result<()> {
     for drive in &drives {
         let Some(letter) = drive.text("DriveLetter").chars().next() else { continue };
         let ask = |does: &str, answer: &str| directory.have(drive, does, &[]).map(|said| said.number(answer)).ok();
-        let seen = numbers(ask("GetLockStatus", "LockStatus"), ask("GetConversionStatus", "ConversionStatus"), ask("GetProtectionStatus", "ProtectionStatus"));
+        let seen = if is_waiting(directory, drive) { WAITS } else { numbers(ask("GetLockStatus", "LockStatus"), ask("GetConversionStatus", "ConversionStatus"), ask("GetProtectionStatus", "ProtectionStatus")) };
         admin::write_number(SEEN, &letter.to_string(), seen);
     }
     Ok(())
+}
+
+/// It has its keys and begins once the PC has restarted.
+fn is_waiting(directory: &Directory, drive: &Thing) -> bool {
+    let has_key = || directory.have(drive, "GetKeyProtectors", &[]).is_ok_and(|all| !all.texts("VolumeKeyProtectorID").is_empty());
+    directory.have(drive, "GetHardwareTestStatus", &[]).is_ok_and(|test| test.number("TestStatus") == PENDING) && has_key()
 }
 
 /// The three answers of a drive as the one number that Explorer would have for it.
@@ -234,7 +277,7 @@ fn numbers(lock: Option<u64>, conversion: Option<u64>, protection: Option<u64>) 
 
 /// Nothing on the drive changes before its recovery key lies safely in a file.
 fn encrypt(directory: &Directory, drive: &Thing, letter: char, folder: &str, secret: &str) -> Result<()> {
-    if directory.have(drive, "GetConversionStatus", &[])?.number("ConversionStatus") != DECRYPTED || is_on(folder, letter) {
+    if directory.have(drive, "GetConversionStatus", &[])?.number("ConversionStatus") != DECRYPTED || is_on(folder, letter) || is_waiting(directory, drive) {
         return Err(Error::empty());
     }
     let is_home = letter == home();

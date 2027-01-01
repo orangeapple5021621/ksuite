@@ -26,6 +26,7 @@ mod insert;
 mod keys;
 mod level;
 mod lock;
+mod losses;
 mod newcomers;
 mod notices;
 mod overview;
@@ -95,6 +96,7 @@ fn main() {
         ["--warm"] => warm::browser(),
         ["--thumbnails"] => with_shell(|| _ = wallpaper::build()),
         ["--arrived", letter] => with_shell(|| letter.chars().next().map_or((), arrivals::arrived)),
+        ["--plugged-in", phone] => with_shell(|| arrivals::plugged_in(phone)),
         ["--autostart"] => with_shell(autostart::run),
         ["--shell"] => host::run(),
         ["--desktop", "on"] => claims::take_shell(),
@@ -181,6 +183,7 @@ fn run(again: bool) {
         renew(&settings, "start");
     }
     newcomers::watch(menu);
+    losses::watch();
     guarded::watch();
     bring_back_notes();
     kit::window::announce();
@@ -274,10 +277,14 @@ pub fn dress_lock_screen() {
 
 /// Runs this program again for one short job, letting it bring windows to the front.
 pub fn spawn(arguments: &[&str]) {
-    let Ok(program) = std::env::current_exe() else { return };
-    if let Ok(child) = std::process::Command::new(program).args(arguments).creation_flags(CREATE_NO_WINDOW.0).spawn() {
-        let _ = unsafe { AllowSetForegroundWindow(child.id()) };
-    }
+    let _ = start(arguments);
+}
+
+pub fn start(arguments: &[&str]) -> Option<std::process::Child> {
+    let program = std::env::current_exe().ok()?;
+    let child = std::process::Command::new(program).args(arguments).creation_flags(CREATE_NO_WINDOW.0).spawn().ok()?;
+    let _ = unsafe { AllowSetForegroundWindow(child.id()) };
+    Some(child)
 }
 
 fn running() -> Option<HWND> {

@@ -488,9 +488,7 @@ pub fn open(path: &str, verb: &str) {
         return follow(address);
     }
     if let Some(theirs) = path.strip_prefix("windows:") {
-        let address = format!("ms-settings:{theirs}");
-        crate::usurp::lead_in(&address);
-        return execute(&address, verb);
+        return crate::usurp::open_theirs(&format!("ms-settings:{theirs}"));
     }
     execute(&own_version(path).unwrap_or_else(|| shell_path(path)), verb);
 }

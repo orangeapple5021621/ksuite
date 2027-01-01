@@ -2,7 +2,7 @@
 //! to say that its address leads somewhere else, so its window is kept out of sight until it has told which
 //! page it shows. The one page that only Windows can offer comes into view then.
 
-use crate::adopt::{close, end, veil};
+use crate::adopt::{close, end, hand_over, is_veiled, veil};
 use crate::running::store_app;
 use crate::status;
 use std::time::{Duration, Instant};
@@ -67,6 +67,8 @@ const NEIGHBOUR: &str = "ms-settings:yourinfo";
 const NEIGHBOUR_PART: &str = "SystemSettings_Personalize_AccountPicture";
 /// Exists while the neighbour is only there to get the shy page going.
 const HOLD: PCWSTR = w!("Local\\ksuite holds a page");
+/// Exists while the suite itself asks for one of Windows' pages.
+const WANTED: PCWSTR = w!("Local\\ksuite wants a page of Windows");
 
 #[derive(Debug, PartialEq)]
 enum Shown {
@@ -96,7 +98,7 @@ pub fn made(window: HWND) {
                 app if app.is_empty() => std::thread::sleep(Duration::from_millis(2)),
                 app if app.starts_with(SETTINGS) => {
                     veil(window, true);
-                    return crate::spawn(&["--usurp", &(window.0 as isize).to_string()]);
+                    return hand_over(window, "--usurp", |window| veil(window, false));
                 }
                 _ => return,
             }
@@ -104,8 +106,22 @@ pub fn made(window: HWND) {
     });
 }
 
+/// Opens one of Windows' own pages, and has the bar leave it in place this time.
+pub fn open_theirs(address: &str) {
+    /// Until the bar has seen the window.
+    const LEAST: Duration = Duration::from_secs(3);
+    let wanted = unsafe { CreateEventW(None, true, false, WANTED) };
+    lead_in(address);
+    crate::apps::execute(address, "open");
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(12) && (start.elapsed() < LEAST || frame().is_none_or(is_veiled)) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = wanted.and_then(|wanted| unsafe { CloseHandle(wanted) });
+}
+
 /// Gets Windows' Settings going, out of sight, if `address` would come up empty otherwise.
-pub fn lead_in(address: &str) {
+fn lead_in(address: &str) {
     if address != SHY || status::running(PROGRAM).is_some() {
         return;
     }
@@ -147,18 +163,18 @@ fn frame() -> Option<HWND> {
     }
 }
 
-fn is_held() -> bool {
-    unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, HOLD).map(|hold| CloseHandle(hold)) }.is_ok()
+fn is_there(event: PCWSTR) -> bool {
+    unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, event).map(|event| CloseHandle(event)) }.is_ok()
 }
 
 /// `--usurp WINDOW`: opens our page and closes the window, or shows it after all.
 pub fn usurp(window: HWND) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let start = Instant::now();
-    while is_held() && start.elapsed() < Duration::from_secs(10) {
+    while is_there(HOLD) && start.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let own = page_of(window).filter(|page| !page.is_empty()).zip(kit::sibling("ksettings.exe"));
+    let own = (!is_there(WANTED)).then(|| page_of(window)).flatten().filter(|page| !page.is_empty()).zip(kit::sibling("ksettings.exe"));
     let opened = own.is_some_and(|(page, program)| std::process::Command::new(program).arg(page).spawn().is_ok());
     if opened {
         close(window);

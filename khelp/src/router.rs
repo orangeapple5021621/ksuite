@@ -9,7 +9,7 @@ const EVERYBODY: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(239, 255, 255, 2
 const ROUTER: &str = "urn:schemas-upnp-org:device:InternetGatewayDevice:1";
 const SERVICES: [&str; 3] = ["urn:schemas-upnp-org:service:WANIPConnection:1", "urn:schemas-upnp-org:service:WANIPConnection:2", "urn:schemas-upnp-org:service:WANPPPConnection:1"];
 const PATIENCE: Duration = Duration::from_secs(3);
-const MOST: u64 = 512 * 1024;
+const MOST: usize = 512 * 1024;
 /// The router forgets it after so many seconds, should this program never get to say so.
 const LEASE: u32 = 6 * 3600;
 /// Some routers only know "for good".
@@ -41,7 +41,7 @@ pub struct Way {
     router: SocketAddr,
     path: String,
     service: &'static str,
-    port: u16,
+    pub port: u16,
     /// What the helper has to go to.
     pub address: Ipv4Addr,
 }
@@ -107,6 +107,9 @@ fn find(own: Ipv4Addr) -> Option<(SocketAddr, String)> {
             if let Some(found) = answered(&String::from_utf8_lossy(&heard[..size]), *from.ip()) {
                 return Some(found);
             }
+            if Instant::now() > end {
+                break;
+            }
         }
     }
     None
@@ -150,16 +153,30 @@ fn inner(text: &str, name: &str) -> Option<String> {
 
 /// Returns the number and the text of the answer.
 fn ask(router: SocketAddr, question: &str) -> Option<(u32, String)> {
+    let end = Instant::now() + 2 * PATIENCE;
     let mut line = TcpStream::connect_timeout(&router, PATIENCE).ok()?;
     line.set_read_timeout(Some(PATIENCE)).ok()?;
     line.set_write_timeout(Some(PATIENCE)).ok()?;
     line.write_all(question.as_bytes()).ok()?;
-    let mut answer = Vec::new();
+    let (mut answer, mut part) = (Vec::new(), [0; 4096]);
     // Some routers never hang up, so what has come by then has to do.
-    let _ = line.take(MOST).read_to_end(&mut answer);
+    while answer.len() < MOST && !is_whole(&answer) && Instant::now() < end {
+        match line.read(&mut part) {
+            Ok(size) if size > 0 => answer.extend_from_slice(&part[..size]),
+            _ => break,
+        }
+    }
     let answer = String::from_utf8_lossy(&answer).into_owned();
     let code = answer.split_whitespace().nth(1)?.parse().ok()?;
     Some((code, answer))
+}
+
+/// Whether as much has come as the answer said there would be.
+fn is_whole(answer: &[u8]) -> bool {
+    let Some(at) = answer.windows(4).position(|four| four == b"\r\n\r\n") else { return false };
+    let front = String::from_utf8_lossy(&answer[..at]);
+    let long = front.lines().filter_map(|line| line.split_once(':')).find(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"));
+    long.and_then(|(_, long)| long.trim().parse::<usize>().ok()).is_some_and(|long| answer.len() - at - 4 >= long)
 }
 
 /// Whether the internet knows this address. Many homes share those that start with 100.64.
@@ -234,6 +251,25 @@ mod tests {
         assert_eq!(answered("LOCATION: http://81.2.69.142/x", Ipv4Addr::new(81, 2, 69, 142)), None);
         assert!(place("https://192.168.1.1/").is_none() && place("http://router/").is_none() && place("http://192.168.1.1/a b").is_none());
         assert_eq!(place("http://192.168.1.1").unwrap().1, "/");
+    }
+
+    #[test]
+    fn nobody_waits_longer_than_the_answer_takes() {
+        assert!(!is_whole(b"HTTP/1.1 200 OK\r\nContent-Le") && !is_whole(b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\nab"));
+        assert!(is_whole(b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\nabc") && is_whole(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"));
+        assert!(!is_whole(b"HTTP/1.1 200 OK\r\n\r\nabc"));
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = door.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut line, _) = door.accept().unwrap();
+            let _ = line.read(&mut [0; 64]);
+            let _ = line.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi");
+            // This router never hangs up.
+            std::thread::sleep(Duration::from_secs(10));
+        });
+        let start = Instant::now();
+        assert_eq!(ask(at, "x").unwrap().0, 200);
+        assert!(start.elapsed() < PATIENCE / 2);
     }
 
     #[test]

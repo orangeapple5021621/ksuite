@@ -323,8 +323,10 @@ impl Details {
         ];
         for (part, label, _) in buttons.into_iter().filter(|(.., there)| *there) {
             let asks = self.asking == Some(part);
+            let own = place.text.width(label, LABEL);
             let label = if asks { "Sure?" } else { label };
-            let pill = Rect::new(left, y - 13.0, place.text.width(label, LABEL) + 28.0, 26.0);
+            // No button may slide under the mouse that is about to say yes.
+            let pill = Rect::new(left, y - 13.0, place.text.width(label, LABEL).max(own) + 28.0, 26.0);
             let (fill, ink) = match asks {
                 true => (theme::danger(), theme::WHITE),
                 false => (if place.over == Some(part) { theme::press() } else { theme::raised() }, theme::ink()),

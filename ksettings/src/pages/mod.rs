@@ -12,6 +12,7 @@ mod gaming;
 pub mod guard;
 mod hello;
 mod hotspot;
+pub mod licence;
 mod look;
 mod mouse;
 mod nearby;

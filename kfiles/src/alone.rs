@@ -9,11 +9,11 @@ use std::path::Path;
 use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, WAIT_OBJECT_0};
+use windows::core::{w, Owned, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::*;
-use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_SETSTATE, APPBARDATA};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
+use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, FindWindowW, GetWindowThreadProcessId, IsWindowVisible, ShowWindowAsync, SW_SHOWNOACTIVATE};
 
 const BAR: &str = "kshell.exe";
 /// Where Windows keeps what it starts at sign-in in place of Explorer.
@@ -42,10 +42,7 @@ pub fn watch() {
 /// `--alone`: waits until Windows has its desktop again, or brings it, and says what happened.
 pub fn make_room() {
     // Until the bar has wound down it starts the desktop again, which notices the same.
-    let _only = unsafe { CreateMutexW(None, true, w!("Local\\ksuite makes room")) };
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return;
-    }
+    let Some(_only) = only_one() else { return };
     // Windows mostly notices by itself that the desktop is gone, and a second Explorer would open a folder.
     if !comes(Duration::from_secs(8)) {
         let folder = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into());
@@ -55,6 +52,27 @@ pub fn make_room() {
     // It takes the front when it comes up.
     sleep(CALM);
     show_taskbar();
+    explain();
+}
+
+/// The same where Explorer was the desktop all along. Its taskbar stays hidden when the bar is gone, at the next
+/// sign-in too.
+pub fn bring_out_the_taskbar() {
+    let Some(_only) = only_one() else { return };
+    let is_gone = std::env::current_exe().is_ok_and(|own| is_gone(&own.with_file_name(BAR)));
+    // Without its file the bar can still be running, and then it is the one to use.
+    let is_running = || unsafe { FindWindowW(w!("ksuite"), w!("kshell start")) }.is_ok();
+    if is_gone && comes(Duration::from_secs(60)) && !is_running() && show_taskbar() {
+        explain();
+    }
+}
+
+fn only_one() -> Option<Owned<HANDLE>> {
+    let only = unsafe { Owned::new(CreateMutexW(None, true, w!("Local\\ksuite makes room")).ok()?) };
+    (unsafe { GetLastError() } != ERROR_ALREADY_EXISTS).then_some(only)
+}
+
+fn explain() {
     shell::say("Windows has its taskbar back", "The bar of K Suite is missing. Most likely virus protection took it for something bad. If you trust it, bring it back in Windows Security under \"Protection history\", or install K Suite again.");
 }
 
@@ -71,11 +89,25 @@ fn comes(patience: Duration) -> bool {
 }
 
 /// Next to the bar it hides at the edge of the screen. The installer has written down whether it did so before.
-fn show_taskbar() {
-    if registry::number(USER, INSTALLED, "TaskbarHides") != Some(1) {
-        let mut bar = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
+/// Returns whether there was anything to do.
+fn show_taskbar() -> bool {
+    let mut bar = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
+    let hides = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut bar) } as u32 & ABS_AUTOHIDE != 0 && registry::number(USER, INSTALLED, "TaskbarHides") != Some(1);
+    if hides {
         unsafe { SHAppBarMessage(ABM_SETSTATE, &mut bar) };
     }
+    let mut was_hidden = false;
+    for class in [TASKBAR, w!("Shell_SecondaryTrayWnd")] {
+        let mut last = None;
+        while let Ok(taskbar) = unsafe { FindWindowExW(None, last, class, None) } {
+            if !unsafe { IsWindowVisible(taskbar) }.as_bool() {
+                was_hidden = true;
+                let _ = unsafe { ShowWindowAsync(taskbar, SW_SHOWNOACTIVATE) };
+            }
+            last = Some(taskbar);
+        }
+    }
+    hides || was_hidden
 }
 
 fn is_gone(bar: &Path) -> bool {

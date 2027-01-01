@@ -11,7 +11,7 @@ use kit::popup::{self, Item, Mark};
 use kit::{rgb, theme, Align, Button, Canvas, Event, Hit, Input, Rect, Spring, Sprite, Style, Text, Win};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::SystemInformation::GetLocalTime;
@@ -554,8 +554,10 @@ impl Note {
 
     /// Follows a file that another program has written meanwhile.
     fn look_again(&mut self) {
+        /// It may lie on a PC that is switched off by now.
+        const PATIENCE: Duration = Duration::from_millis(300);
         let Some(path) = self.path.clone() else { return };
-        let now = file::changed(&path);
+        let now = kit::in_time(PATIENCE, [path.clone()], |path| file::changed(&path)).next().flatten().flatten();
         if now.is_none() || now == self.stamp {
             return;
         }

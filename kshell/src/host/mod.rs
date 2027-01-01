@@ -241,6 +241,7 @@ fn stand_in() -> Result<()> {
         with(|host| host.helpers.iter_mut().filter(|helper| !(helper.is_there)()).for_each(Helper::start));
         greet();
         SetTimer(Some(window), ROUND, EVERY, None);
+        crate::arrivals::ask_about_phones(window);
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(on_front), 0, 0, WINEVENT_OUTOFCONTEXT);
         Ok(())
     }
@@ -295,6 +296,9 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
         }
         WM_DEVICECHANGE if w.0 as u32 == DBT_DEVICEARRIVAL => {
             crate::arrivals::letters(l.0 as *const u32).iter().for_each(|letter| crate::spawn(&["--arrived", &letter.to_string()]));
+            if let Some(phone) = crate::arrivals::phone(l.0 as *const u32) {
+                crate::spawn(&["--plugged-in", &phone]);
+            }
             return LRESULT(1);
         }
         GIVE_BACK => leave(window),

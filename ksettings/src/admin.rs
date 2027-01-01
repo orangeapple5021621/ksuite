@@ -1,8 +1,9 @@
 //! The few settings that only an administrator may change. The window runs without those rights, so for each
 //! such change this program starts once more with them. That copy knows nothing but what is listed here.
 
-use crate::pages::{account, file, network, notifications, time, tools, updates};
+use crate::pages::{account, file, licence, network, notifications, time, tools, updates};
 use kit::registry::MACHINE;
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use windows::core::*;
 use windows::Win32::Foundation::{CloseHandle, HLOCAL, WAIT_OBJECT_0};
 use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
@@ -38,10 +39,30 @@ pub fn set_number(name: &str, value: u32) {
     ask(&["number", name, &value.to_string()]);
 }
 
+/// What the copy with administrator rights ends with when a change did not work.
+static WHY: AtomicI32 = AtomicI32::new(1);
+
+pub fn because(error: &Error) {
+    // Some errors say nothing, and nothing means that all went well.
+    if error.code().0 != 0 {
+        WHY.store(error.code().0, Relaxed);
+    }
+}
+
+/// Carries out a change and leaves for good.
+pub fn run_and_leave(change: &[&str]) -> ! {
+    std::process::exit(if run(change) { 0 } else { WHY.load(Relaxed) })
+}
+
 /// Has the change made with administrator rights and waits for it.
 pub fn ask(arguments: &[&str]) -> bool {
+    attempt(arguments).is_ok()
+}
+
+/// Like `ask`, with what Windows said if the change told it with `because`.
+pub fn attempt(arguments: &[&str]) -> Result<()> {
     if arguments.iter().any(|argument| argument.contains('"')) {
-        return false;
+        return Err(Error::empty());
     }
     let quoted: Vec<String> = arguments.iter().map(|argument| format!("\"{}\"", argument.trim_end_matches('\\'))).collect();
     let arguments = HSTRING::from(format!("{SWITCH} {}", quoted.join(" ")));
@@ -56,14 +77,15 @@ pub fn ask(arguments: &[&str]) -> bool {
         ..Default::default()
     };
     unsafe {
-        if ShellExecuteExW(&mut start).is_err() || start.hProcess.is_invalid() {
-            return false;
+        ShellExecuteExW(&mut start)?;
+        if start.hProcess.is_invalid() {
+            return Err(Error::empty());
         }
         let mut code = 1;
         let ended = WaitForSingleObject(start.hProcess, INFINITE) == WAIT_OBJECT_0;
         let _ = GetExitCodeProcess(start.hProcess, &mut code);
         let _ = CloseHandle(start.hProcess);
-        ended && code == 0
+        if ended && code == 0 { Ok(()) } else { Err(HRESULT(code as i32).into()) }
     }
 }
 
@@ -104,6 +126,7 @@ pub fn run(arguments: &[&str]) -> bool {
         ["clean updates"] => quietly("dism.exe", &["/Online", "/Cleanup-Image", "/StartComponentCleanup", "/Quiet"]),
         ["name servers", adapter, servers] => network::use_servers(adapter, servers),
         ["trust", adapter, yes] => network::trust(adapter, *yes == "yes"),
+        ["licence", ref what @ ..] => licence::run(what).is_ok(),
         ["notifications"] => notifications::renew(),
         ["full name", user, name] => account::rename(user, name),
         ["picture", user, file] => account::use_picture(user, file),

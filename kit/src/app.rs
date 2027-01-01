@@ -1,7 +1,7 @@
 //! What Windows knows about an app by its id, which stands for it in notifications and on the taskbar.
 //! COM has to be ready on the thread that asks.
 
-use crate::registry::{text, MACHINE, USER};
+use crate::registry::{self, text, CLASSES, MACHINE, USER};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, PROPERTYKEY};
@@ -90,6 +90,12 @@ pub fn opener(kind: &str) -> Option<String> {
     let found = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_APPID, &HSTRING::from(kind), None, Some(PWSTR(units.as_mut_ptr())), &mut length) };
     let id = String::from_utf16_lossy(units[..].split(|unit| *unit == 0).next()?);
     (found.is_ok() && id.contains('!')).then_some(id)
+}
+
+/// Whether somebody has chosen what opens files of this kind, and that is still there. Windows lets no program change it.
+pub fn is_chosen(kind: &str) -> bool {
+    let choice = registry::text(USER, &format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{kind}\UserChoice"), "ProgId");
+    choice.is_some_and(|class| registry::has(CLASSES, &class))
 }
 
 /// Starts a packaged app without Explorer, through which Windows goes otherwise.

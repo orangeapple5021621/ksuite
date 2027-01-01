@@ -9,6 +9,7 @@ use kit::window::{key_down, Pointer};
 use kit::{theme, wall, Align, Button, Canvas, Color, Event, Hit, Input, Rect, Spring, Style, Text, Win};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver};
+use std::thread::JoinHandle;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::DesktopSharing::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -84,6 +85,8 @@ pub struct View {
     own: String,
     code: String,
     place: Place,
+    /// What is still going on with the router. None of it may be cut short, or a way stays open there.
+    errands: Vec<JoinHandle<()>>,
     bar: Option<Win>,
     sign: Sign,
     is_walled: bool,
@@ -109,6 +112,7 @@ impl View {
             own: String::new(),
             code: String::new(),
             place: Place::Near,
+            errands: Vec::new(),
             bar: None,
             sign: Sign::default(),
             is_walled: false,
@@ -156,24 +160,31 @@ impl View {
     fn word(&self) -> Option<String> {
         match &self.place {
             Place::Near => Some(pass::wrap(&self.own)),
-            Place::Far(way) => pass::door(&self.own).map(|(_, port)| pass::wrap(&pass::for_elsewhere(&self.own, way.address, port))),
+            Place::Far(way) => Some(pass::wrap(&pass::for_elsewhere(&self.own, way.address, way.port))),
             Place::Asking(_) | Place::Barred(_) => None,
         }
     }
 
     fn ask_router(&mut self, win: Win) {
-        let Some((own, port)) = pass::door(&self.own) else {
+        let Some((own, port)) = pass::door(&self.own, pass::own_address()) else {
             self.place = Place::Barred(Trouble::Nobody);
             return;
         };
         let (send, answer) = channel();
         self.place = Place::Asking(answer);
         let window = win.hwnd.0 as isize;
-        std::thread::spawn(move || {
+        self.errands.push(std::thread::spawn(move || {
             // If nobody waits for it anymore, the way is shut again right here.
             let _ = send.send(Way::open(own, port));
             Win { hwnd: HWND(window as *mut _) }.post(ROUTER, 0, 0);
-        });
+        }));
+    }
+
+    /// Needs no way through the router anymore. Shutting it can take a moment, so nobody waits here.
+    fn stay_near(&mut self) {
+        if let Place::Far(way) = std::mem::replace(&mut self.place, Place::Near) {
+            self.errands.push(std::thread::spawn(move || drop(way)));
+        }
     }
 
     fn hear_router(&mut self) {
@@ -202,8 +213,7 @@ impl View {
             bar.close();
         }
         self.sign = Sign::default();
-        // The router can take a moment, so it comes last.
-        self.place = Place::Near;
+        self.stay_near();
     }
 
     /// The same, and says so.
@@ -297,7 +307,10 @@ impl View {
             Hot::Back | Hot::Again => self.go(win, Page::Start),
             Hot::Get => self.go(win, Page::Get),
             Hot::Give => self.go(win, Page::Give),
-            Hot::Near => (self.place, self.is_copied) = (Place::Near, false),
+            Hot::Near => {
+                self.stay_near();
+                self.is_copied = false;
+            }
             Hot::Far if matches!(self.place, Place::Near | Place::Barred(_)) => {
                 self.is_copied = false;
                 self.ask_router(win);
@@ -393,6 +406,11 @@ impl kit::View for View {
             },
             Event::Close => {
                 self.end(win);
+                self.errands.retain(|errand| !errand.is_finished());
+                if !self.errands.is_empty() {
+                    win.hide();
+                }
+                self.errands.drain(..).for_each(|errand| _ = errand.join());
                 return kit::window::quit();
             }
             _ => {}

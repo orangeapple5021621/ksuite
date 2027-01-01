@@ -1,4 +1,4 @@
-//! Asks which program should open a file, where Windows would ask itself.
+//! Asks which program should open a file, or all files of a kind, where Windows would ask itself.
 
 use crate::openers::{self, Program, Programs};
 use crate::shell;
@@ -95,8 +95,9 @@ impl Row {
 }
 
 struct Chooser {
-    file: PathBuf,
-    name: String,
+    /// Without one, all files of this kind are meant.
+    file: Option<PathBuf>,
+    title: String,
     kind: String,
     about: String,
     rows: Vec<Row>,
@@ -115,30 +116,40 @@ struct Chooser {
 }
 
 impl Chooser {
-    fn new(file: PathBuf) -> Self {
+    fn for_file(file: PathBuf) -> Self {
         let kind = file.extension().map(|kind| format!(".{}", kind.to_string_lossy().to_lowercase())).unwrap_or_default();
-        let (mut programs, mut about) = (openers::all(&kind), String::new());
+        let (mut programs, mut about) = (openers::all(&kind), file.file_name().unwrap_or_default().to_string_lossy().into_owned());
         if let Some((words, like)) = inside(&start_of(&file)).filter(|_| programs.able.is_empty()) {
-            about = format!("Inside it is {words}.");
+            about += &format!("  \u{B7}  Inside it is {words}.");
             if !like.is_empty() {
                 programs = openers::all(like);
             }
         }
+        let can_keep = !kind.is_empty() && !kit::app::is_chosen(&kind);
+        Self { file: Some(file), can_keep, ..Self::new("Open with".into(), about, kind, programs) }
+    }
+
+    fn for_kind(kind: String) -> Self {
+        let programs = openers::all(&kind);
+        Self { always: true, ..Self::new(format!("Open {kind} files with"), "From now on".into(), kind, programs) }
+    }
+
+    fn new(title: String, about: String, kind: String, programs: Programs) -> Self {
         let Programs { able, others, unable } = programs;
         let mut rows: Vec<Row> = able.into_iter().chain(others).map(Row::of).collect();
         rows.extend((!unable.is_empty()).then_some(Row::More));
         rows.push(Row::Look);
         rows.extend(kit::sibling("kget.exe").map(Row::Get));
         Self {
-            name: file.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-            can_keep: !kind.is_empty() && !openers::is_chosen(&kind),
-            file,
+            file: None,
+            title,
             kind,
             about,
             rows,
             unable,
             at: 0,
             always: false,
+            can_keep: false,
             scroll: Scroll::default(),
             most: 0.0,
             over: None,
@@ -181,13 +192,29 @@ impl Chooser {
     fn open(&mut self, win: Win) {
         let Some(Row::Program(program, name, _)) = self.rows.get(self.at) else { return self.press(win, Hot::Row(self.at)) };
         let is_kept = !self.always || program.always(&self.kind);
-        if !program.open(win, &self.file) {
+        if self.file.as_ref().is_some_and(|file| !program.open(win, file)) {
             return shell::say("It does not start", &format!("{name} could not be started."));
         }
         if !is_kept {
-            shell::say("Only this once", &format!("Windows keeps to something else for {} files.", self.kind));
+            self.regret();
         }
         kit::window::quit();
+    }
+
+    /// For some kinds Windows only takes the word of its own Settings, and does not say so before.
+    fn regret(&self) {
+        let kind = &self.kind;
+        if self.file.is_some() {
+            return shell::say("Only this once", &format!("Windows keeps to something else for {kind} files."));
+        }
+        let title = "Windows guards this kind";
+        match kit::sibling("kshell.exe").filter(|_| kit::pages::has_windows_settings()) {
+            Some(bar) => {
+                shell::say(title, &format!("Its own page opens now. Type {kind} there to change what opens these files."));
+                let _ = std::process::Command::new(bar).args(["--open", "windows:defaultapps", "open"]).spawn();
+            }
+            None => shell::say(title, &format!("To change what opens {kind} files, bring Windows' own Settings back in Settings under Look, choose there and remove them again. Your choice stays.")),
+        }
     }
 
     /// Goes to a row and brings it into view.
@@ -299,9 +326,8 @@ impl Chooser {
         let close = Rect::around(w - 26.0, 26.0, 32.0, 32.0);
         self.hover(c, close, 9.0, Hot::Close);
         self.text.draw(c, "\u{E8BB}", Style::icon(10.5), close.centre(), Align::Centre, theme::ink());
-        self.text.draw(c, "Open with", TITLE, (EDGE, 34.0), Align::Left, theme::ink());
-        let about = if self.about.is_empty() { self.name.clone() } else { format!("{}  \u{B7}  {}", self.name, self.about) };
-        self.text.draw_fit(c, &about, SMALL, (EDGE, 60.0), w - 2.0 * EDGE, theme::muted());
+        self.text.draw_fit(c, &self.title, TITLE, (EDGE, 34.0), w - 2.0 * EDGE - 24.0, theme::ink());
+        self.text.draw_fit(c, &self.about, SMALL, (EDGE, 60.0), w - 2.0 * EDGE, theme::muted());
         self.draw_foot(c, Rect::new(EDGE, list.bottom(), w - 2.0 * EDGE, FOOT));
         moving
     }
@@ -342,7 +368,7 @@ impl Chooser {
         let button = Rect::new(area.right() - 96.0, middle - 20.0, 96.0, 40.0);
         c.fill(button, 13.0, theme::accent());
         self.hover(c, button, 13.0, Hot::Open);
-        self.text.draw(c, "Open", STRONG, button.centre(), Align::Centre, theme::WHITE);
+        self.text.draw(c, if self.file.is_some() { "Open" } else { "Use" }, STRONG, button.centre(), Align::Centre, theme::WHITE);
         if !self.can_keep {
             return;
         }
@@ -365,7 +391,17 @@ impl Chooser {
 }
 
 pub fn show(file: PathBuf) {
-    let Ok(win) = Win::small("Open with", WIDE, TALL, None, Box::new(Chooser::new(file))) else { return };
+    bring(Chooser::for_file(file));
+}
+
+/// Asks what opens all files of a kind, such as ".mp4".
+pub fn show_for_kind(kind: String) {
+    bring(Chooser::for_kind(kind));
+}
+
+fn bring(chooser: Chooser) {
+    let title = chooser.title.clone();
+    let Ok(win) = Win::small(&title, WIDE, TALL, None, Box::new(chooser)) else { return };
     win.lively(kit::act::HOME);
     win.show(SW_SHOWNORMAL);
     win.focus();
@@ -374,8 +410,8 @@ pub fn show(file: PathBuf) {
 }
 
 /// How it looks, for checks.
-pub fn shot(file: PathBuf, out: &str) {
-    let mut chooser = Chooser::new(file);
+pub fn shot(of: &str, out: &str) {
+    let mut chooser = if of.starts_with('.') { Chooser::for_kind(of.into()) } else { Chooser::for_file(of.into()) };
     let mut c = kit::scale::at(1.0, || Canvas::new(WIDE, TALL));
     (0..20).for_each(|_| _ = chooser.draw(&mut c, 0.05));
     c.save(out).unwrap();

@@ -8,7 +8,6 @@ use crate::rows::Row;
 use crate::{admin, worker};
 use kit::registry::{number, MACHINE};
 use std::ffi::c_void;
-use std::path::Path;
 use std::sync::Mutex;
 use windows::core::*;
 use windows::Foundation::Rect;
@@ -16,8 +15,6 @@ use windows::Win32::System::WinRT::RoActivateInstance;
 use windows_future::IAsyncOperation;
 
 const PIN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{D6886603-9D2F-4EB2-B667-1971041FA96B}";
-/// Windows' own Settings.
-const THEIRS: &str = r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe";
 const GLYPH: &str = "\u{E928}";
 const FACE: u32 = 1;
 const FINGERPRINT: u32 = 2;
@@ -69,7 +66,7 @@ pub fn rows(user: &str, is_online: bool) -> Vec<Row> {
         Row::careful(GLYPH, "PIN", "Remove", remove_pin).note("To change it, press Ctrl, Alt and Delete, then Change a password")
     } else if is_online {
         Row::button(GLYPH, "PIN", "Set up", || crate::open("ms-cxh://MSAPINENROLL", "")).note(*ANSWER.lock().unwrap())
-    } else if Path::new(THEIRS).exists() {
+    } else if kit::pages::has_windows_settings() {
         Row::button(GLYPH, "PIN", "Set up", || crate::open("windows:signinoptions", "")).note("Opens Windows' own page. Without a Microsoft account, only that one may do it")
     } else {
         Row::value(GLYPH, "PIN", "Needs Windows' own Settings").note("Bring them back under Look, set the PIN and remove them again. It keeps working")

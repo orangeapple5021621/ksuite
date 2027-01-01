@@ -2,7 +2,9 @@
 //! What was there before is written down, so everything can be given back.
 
 use crate::apps;
+use kit::program::is_taken;
 use kit::registry::{self, MACHINE, USER};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 
@@ -229,9 +231,9 @@ fn command(key: String, line: String) -> [Value; 2] {
     [value(key.clone(), "", line), value(key, "DelegateExecute", "")]
 }
 
-/// Everything that should be in the registry, as far as the programs for it are in `folder`.
-fn wanted(folder: &Path, classes: &[(String, &Opener)]) -> Vec<Value> {
-    let program = |name: &str| Some(folder.join(name)).filter(|path| path.exists()).map(|path| path.to_string_lossy().into_owned());
+/// Everything that should be in the registry, as far as the programs for it in `folder` are to be counted on.
+fn wanted(folder: &Path, classes: &[(String, &Opener)], counts: fn(&Path) -> bool) -> Vec<Value> {
+    let program = |name: &str| Some(folder.join(name)).filter(|path| counts(path)).map(|path| path.to_string_lossy().into_owned());
     let mut all = Vec::new();
     if let Some(files) = program("kfiles.exe") {
         for class in FOLDERS {
@@ -246,6 +248,8 @@ fn wanted(folder: &Path, classes: &[(String, &Opener)]) -> Vec<Value> {
         }
         all.extend(command(format!(r"{HOME}\shell\opennewwindow"), format!("\"{files}\"")));
         all.push(value(format!(r"CLSID\{OURS}\LocalServer32"), "", format!("\"{files}\" --host")));
+        // Files that no program is known for.
+        all.extend(command(r"Unknown\shell\openas".into(), format!("\"{files}\" --with \"%1\"")));
         all.extend(FOLDER_WINDOWS.map(|class| value(format!(r"CLSID\{class}\TreatAs"), "", OURS)));
     }
     for (library, node) in [("kpick.dll", ""), ("kpick32.dll", r"Wow6432Node\")] {
@@ -401,11 +405,11 @@ impl Place {
         class.starts_with("AppX").then(|| class.to_string())
     }
 
-    fn wanted(&self, known: &[Line]) -> Vec<Value> {
+    fn wanted(&self, known: &[Line], counts: fn(&Path) -> bool) -> Vec<Value> {
         let mut classes = self.classes_of_apps(known);
         classes.extend(self.classes_of_player());
-        let mut all = wanted(&self.folder, &classes);
-        for kinds in OPENERS.iter().filter(|opener| self.folder.join(opener.program).exists()).flat_map(|opener| opener.kinds) {
+        let mut all = wanted(&self.folder, &classes, counts);
+        for kinds in OPENERS.iter().filter(|opener| counts(&self.folder.join(opener.program))).flat_map(|opener| opener.kinds) {
             let now = |kind: &str| registry::text(USER, &format!(r"{}\{kind}", self.classes), "").filter(|class| !class.is_empty());
             let is_free = |kind: &&&str| self.is_free(kind) && of_machine(kind).is_none() && now(kind).is_none_or(|class| class == kinds.class);
             all.extend(kinds.of.iter().filter(is_free).map(|kind| value(kind.to_string(), "", kinds.class)));
@@ -446,9 +450,9 @@ impl Place {
     }
 
     /// Points Windows to the suite. An update of one of Windows' programs may undo a part of that, so the bar
-    /// asks for this again whenever it starts; `new` is for the first time.
-    fn make(&self, new: bool) {
-        let Ok(old) = std::fs::read_to_string(self.record()).or_else(|error| if new { Ok(String::new()) } else { Err(error) }) else { return };
+    /// asks for this again whenever it starts; `new` is for the first time. Returns the files of the suite that are gone.
+    fn make(&self, new: bool) -> BTreeSet<String> {
+        let Ok(old) = std::fs::read_to_string(self.record()).or_else(|error| if new { Ok(String::new()) } else { Err(error) }) else { return BTreeSet::new() };
         let (mut before, mut changed) = (read(&old), false);
         for (class, opener) in self.classes_of_apps(&before) {
             let line = (format!(r"{}\{class}", self.classes), GIVEN.to_string(), Some(opener.program.to_string()));
@@ -457,8 +461,10 @@ impl Place {
                 changed = true;
             }
         }
-        let wanted = self.wanted(&before);
+        let wanted = self.wanted(&before, |file| !is_taken(file));
         changed |= self.give_way(&mut before, &wanted);
+        let gone = self.let_go(&mut before, &wanted);
+        changed |= !gone.is_empty();
         for Value { key, name, text } in wanted {
             let key = format!("{}\\{key}", self.classes);
             let now = registry::string(USER, &key, &name);
@@ -478,6 +484,27 @@ impl Place {
             let _ = std::fs::write(self.record(), before.iter().map(line).collect::<String>());
             tell_windows();
         }
+        gone
+    }
+
+    /// Gives back what leads to files of the suite that are gone, and names those. Windows would not go back to its own:
+    /// without our library, no program could open or save a file any more.
+    fn let_go(&self, before: &mut Vec<Line>, wanted: &[Value]) -> BTreeSet<String> {
+        let mut gone = BTreeSet::new();
+        for Value { key, name, text } in self.wanted(before, |_| true) {
+            if wanted.iter().any(|value| value.key == key && value.name == name) {
+                continue;
+            }
+            let key = format!("{}\\{key}", self.classes);
+            let Some(at) = before.iter().position(|(k, n, _)| (k, n) == (&key, &name)) else { continue };
+            let (.., old) = before.swap_remove(at);
+            if registry::string(USER, &key, &name).as_ref() == Some(&text) {
+                give_back(&key, &name, old.as_deref());
+            }
+            let file = Path::new(text.trim_start_matches('"').split('"').next().unwrap_or_default());
+            gone.extend(file.strip_prefix(&self.folder).ok().map(|file| file.display().to_string()));
+        }
+        gone
     }
 
     /// Gives back the kinds that another program opens by now, or that the user has chosen one for.
@@ -497,10 +524,10 @@ impl Place {
         before.len() != count
     }
 
-    /// Gives everything back that is still the way `make` left it.
+    /// Gives everything back that is still the way `make` left it, also if the program for it is gone.
     fn withdraw(&self) {
         let before = read(&std::fs::read_to_string(self.record()).unwrap_or_default());
-        for Value { key, name, text } in self.wanted(&before) {
+        for Value { key, name, text } in self.wanted(&before, |_| true) {
             let key = format!("{}\\{key}", self.classes);
             if registry::string(USER, &key, &name) != Some(text) {
                 continue;
@@ -568,7 +595,11 @@ fn show_tray() {
 }
 
 pub fn make(new: bool) {
-    Place::usual().make(new);
+    let gone: Vec<String> = Place::usual().make(new).into_iter().collect();
+    if !gone.is_empty() {
+        let words = format!("{} is gone. Most likely your virus protection took it. Windows' own windows are back in its place.", gone.join(", "));
+        let _ = crate::arrivals::tell("lost", "A part of K Suite is missing", &words, "ksuite:about", "K Suite");
+    }
 }
 
 pub fn withdraw() {
@@ -670,6 +701,17 @@ mod tests {
         registry::set_text(&key(theirs), "AppUserModelID", apps::NOTEPAD);
         registry::set_text(&key(&format!(r"{theirs}\command")), "", "Notepad 3.exe");
         registry::set_text(&key(&format!(r"{theirs}\command")), "DelegateExecute", "{1}");
+
+        // Virus protection takes a file, and puts it back.
+        let dialog = format!(r"CLSID\{}\InprocServer32", DIALOGS[1]);
+        let library = folder.join("kpick.dll");
+        std::fs::remove_file(&library).unwrap();
+        assert_eq!(place.make(false), BTreeSet::from(["kpick.dll".to_string()]));
+        assert_eq!((read(&dialog, ""), read(&dialog, "ThreadingModel")), (None, None));
+        assert!(read(&format!(r"Wow6432Node\{dialog}"), "").is_some() && place.make(false).is_empty());
+        std::fs::write(&library, "").unwrap();
+        assert!(place.make(false).is_empty() && read(&dialog, "").is_some());
+        ["kpick.dll", "kfiles.exe", "knote.exe"].iter().for_each(|name| std::fs::remove_file(folder.join(name)).unwrap());
 
         place.withdraw();
         assert_eq!(read(r"AppXtext\Shell\open\command", "").as_deref(), Some("Notepad 3.exe"));

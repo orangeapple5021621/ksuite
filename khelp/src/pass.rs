@@ -1,7 +1,7 @@
 //! What the helper gets: the invitation, which can be sent, and the code, which is said.
 
 use kit::base64;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
 
 /// Nothing that could be taken for something else when it is read out.
@@ -85,12 +85,25 @@ fn without(invitation: &str, goes: impl Fn(&str) -> bool) -> String {
 }
 
 /// The door that this PC opened in the network at home: its address there, and the number of the door.
-pub fn door(invitation: &str) -> Option<(Ipv4Addr, u16)> {
-    invitation.split("<L ").skip(1).find_map(|part| {
+/// Of several networks it is the one with the address `own`, as made-up ones have no router.
+pub fn door(invitation: &str, own: Option<Ipv4Addr>) -> Option<(Ipv4Addr, u16)> {
+    let doors = invitation.split("<L ").skip(1).filter_map(|part| {
         let read = |name: &str| part.split_once(&format!("{name}=\"")).and_then(|(_, rest)| rest.split_once('"')).map(|(value, _)| value);
         let address: Ipv4Addr = read("N")?.parse().ok()?;
         Some((address, read("P")?.parse().ok()?)).filter(|(address, _)| address.is_private())
-    })
+    });
+    doors.min_by_key(|(address, _)| Some(*address) != own)
+}
+
+/// The address of this PC in the network that leads to the internet. Nothing is sent to find out.
+pub fn own_address() -> Option<Ipv4Addr> {
+    const ANYWHERE: (Ipv4Addr, u16) = (Ipv4Addr::new(192, 0, 2, 1), 9);
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect(ANYWHERE).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(own) => Some(own),
+        IpAddr::V6(_) => None,
+    }
 }
 
 /// The same invitation for somebody elsewhere, who comes in through the router at `address`.
@@ -144,7 +157,11 @@ mod tests {
     #[test]
     fn somebody_elsewhere_gets_another_way() {
         let invitation = invitation().replace("fd17:625c::237c", "2001:db8::5");
-        assert_eq!(door(&invitation), Some((Ipv4Addr::new(10, 0, 2, 15), 49762)));
+        let home = (Ipv4Addr::new(10, 0, 2, 15), 49762);
+        assert_eq!(door(&invitation, None), Some(home));
+        let among_others = invitation.replace("<L P=\"49762\"", "<L P=\"49760\" N=\"192.168.56.1\"/><L P=\"49762\"");
+        assert_eq!(door(&among_others, Some(home.0)), Some(home));
+        assert_eq!(door(&among_others, Some(Ipv4Addr::new(10, 8, 0, 2))).unwrap().1, 49760);
         let far = for_elsewhere(&invitation, Ipv4Addr::new(81, 2, 69, 142), 49762);
         assert_eq!(places(&far), ["81.2.69.142", "2001:db8::5"]);
         assert_eq!(unwrap(&wrap(&far)).unwrap(), far);

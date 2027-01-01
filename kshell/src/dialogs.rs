@@ -2,8 +2,8 @@
 //! `kpick`). This is for the rest: those that ask in an older way, and those that were open when the suite was
 //! installed, as a program keeps the kind of window it has used before until it is started again.
 
-use crate::adopt::{prepare, veil};
-use kpick::files::{ask, Answer};
+use crate::adopt::{hand_over, is_veiled, prepare, veil};
+use kpick::files::{ask, Answer, WINDOWS_OWN};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -43,6 +43,10 @@ pub fn is_dialog(window: HWND) -> bool {
 /// Every message box starts out like this, so a thread waits for the parts that only a window for files has.
 /// They come well before the window shows.
 pub fn made(window: HWND) {
+    let is_on_purpose = |owner| !unsafe { GetPropW(owner, WINDOWS_OWN) }.is_invalid();
+    if unsafe { GetWindow(window, GW_OWNER) }.is_ok_and(is_on_purpose) {
+        return;
+    }
     let window = window.0 as isize;
     std::thread::spawn(move || {
         let (start, window) = (Instant::now(), HWND(window as *mut _));
@@ -55,7 +59,7 @@ pub fn made(window: HWND) {
             if inside(window, &["DUIViewWndClassName"]).is_some() || is_of_2000(window) || is_tree(window) {
                 veil(window, true);
                 if is_veiled(window) {
-                    crate::spawn(&["--fill", &(window.0 as isize).to_string()]);
+                    hand_over(window, "--fill", |window| veil(window, false));
                 }
                 return;
             }
@@ -71,11 +75,6 @@ fn is_of_2000(window: HWND) -> bool {
 /// "Browse For Folder", with its folders as a tree.
 fn is_tree(window: HWND) -> bool {
     part_of(window, QUESTION).is_some() && part_of(window, PATH).is_some_and(|field| class_of(field) == "Edit")
-}
-
-/// Windows does not let anyone touch the windows of programs that run as administrator.
-fn is_veiled(window: HWND) -> bool {
-    WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32).contains(WS_EX_LAYERED)
 }
 
 /// Shows Files and hands what was chosen to the invisible window, or shows that window after all.

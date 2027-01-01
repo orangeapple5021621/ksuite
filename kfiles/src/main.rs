@@ -66,6 +66,11 @@ fn main() {
             start();
             alone::make_room();
         }
+        // The watcher of the suite starts it where Explorer is the desktop.
+        ["--alone", ..] => {
+            start();
+            alone::bring_out_the_taskbar();
+        }
         ["--learn-desktop"] => {
             start();
             board::learn();
@@ -75,17 +80,27 @@ fn main() {
             start();
             desk::shot(out);
         }
-        ["--with", file] => {
+        ["--with", file] if shell::is_folder(file.as_ref()) != Some(true) => {
             start();
             chooser::show(std::path::absolute(file).unwrap_or(file.into()));
         }
         ["--with-shot", file, out] => {
             start();
-            chooser::shot(file.into(), out);
+            chooser::shot(file, out);
+        }
+        ["--for", kind] => {
+            start();
+            chooser::show_for_kind(kind.to_string());
+        }
+        ["--phone"] => {
+            start();
+            phone::look();
+            show(phone::names().into_iter().next().map_or_else(view::first_folder, |(_, path)| path), None);
         }
         // Windows adds a word of its own.
         ["--host", ..] => host(),
-        [path] => {
+        // Some programs name a folder without its kind, and then it is as unknown to Windows as a file that nobody opens.
+        ["--with", path] | [path] => {
             let place = folder_named(path);
             start();
             // Whoever asks for one of the others wants to look inside.
@@ -147,12 +162,13 @@ fn come_up_or_leave() -> Arc<AtomicBool> {
 /// Windows starts this for a program that wants a folder window.
 fn host() {
     start();
-    match host::wait() {
-        Some((Place::Folder(path) | Place::File(path), true)) if path.parent().is_some() => {
-            show(path.parent().unwrap_or(&path).into(), Some(path.clone()));
+    let Some(wanted) = host::wait() else { return };
+    match wanted.place {
+        Place::Folder(path) | Place::File(path) if wanted.is_pointed_out && path.parent().is_some() => {
+            show_at(path.parent().unwrap_or(&path).into(), Some(path.clone()), Some(wanted.folder));
         }
-        Some((place, _)) => show_place(place),
-        None => {}
+        Place::Folder(folder) => show_at(folder, None, Some(wanted.folder)),
+        place => show_place(place),
     }
 }
 
@@ -182,10 +198,15 @@ fn run(folder: PathBuf, select: Option<PathBuf>) {
 }
 
 fn show(folder: PathBuf, select: Option<PathBuf>) {
+    show_at(folder, select, None);
+}
+
+/// `address` is how another program has written the folder, if it waits for the window.
+fn show_at(folder: PathBuf, select: Option<PathBuf>, address: Option<shell::Entry>) {
     let taste = Taste::load();
     let (w, h) = taste.size;
     let drops = shell::SharedDrops::default();
-    let files = Files::new(taste, drops.clone(), folder, select);
+    let files = Files::new(taste, drops.clone(), folder, select).awaited(address);
     let Ok(win) = Win::framed("Files", w, h, Box::new(files)) else { return };
     win.tell(Event::User(view::START, 0, 0));
     shell::accept_drops(win, drops);

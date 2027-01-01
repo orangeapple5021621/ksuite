@@ -1,6 +1,7 @@
 //! Whatever program wants a folder window, Windows asks one class for it. For this user it takes the class
 //! below instead, so it starts Files and Explorer's own window is never made.
 
+use crate::shell::Entry;
 use kpick::place::Place;
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -31,18 +32,31 @@ unsafe trait IExplorerHost2: IUnknown {
 /// Set in the flags when the place is to be pointed out in its folder.
 const POINT_OUT: u32 = 4;
 
+/// What Windows wants to be shown.
+pub struct Wanted {
+    pub place: Place,
+    /// Whether it is to be pointed out in its folder.
+    pub is_pointed_out: bool,
+    /// The address of the folder, as the program that waits for the window has written it.
+    pub folder: Entry,
+}
+
 thread_local! {
-    static WANTED: RefCell<Option<(Place, bool)>> = const { RefCell::new(None) };
+    static WANTED: RefCell<Option<Wanted>> = const { RefCell::new(None) };
 }
 
 #[implement(IExplorerHost, IExplorerHost2, Agile = false)]
 struct Host;
 
 /// Returns false if only Explorer can show this place.
-unsafe fn take(place: *const ITEMIDLIST, flags: u32) -> bool {
-    let place = SHCreateItemFromIDList::<IShellItem>(place).map_or(Place::Start, |item| Place::of(&item));
+unsafe fn take(address: *const ITEMIDLIST, flags: u32) -> bool {
+    let place = SHCreateItemFromIDList::<IShellItem>(address).map_or(Place::Start, |item| Place::of(&item));
     let ours = !matches!(place, Place::Panel(_) | Place::Other);
-    WANTED.set(Some((place, flags & POINT_OUT != 0)));
+    let (is_pointed_out, folder) = (flags & POINT_OUT != 0, Entry(ILClone(address)));
+    if is_pointed_out {
+        let _ = ILRemoveLastID(Some(folder.0));
+    }
+    WANTED.set(Some(Wanted { place, is_pointed_out, folder }));
     ours
 }
 
@@ -94,9 +108,8 @@ impl IClassFactory_Impl for Maker_Impl {
     }
 }
 
-/// Waits for what Windows wants to be shown, which comes right after it has started this program. The
-/// second part is true for something that is to be pointed out in its folder.
-pub fn wait() -> Option<(Place, bool)> {
+/// Waits for what Windows wants to be shown, which comes right after it has started this program.
+pub fn wait() -> Option<Wanted> {
     const PATIENCE: Duration = Duration::from_secs(20);
     let maker: IClassFactory = Maker.into();
     let start = Instant::now();

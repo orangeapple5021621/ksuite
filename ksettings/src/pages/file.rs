@@ -8,7 +8,8 @@ mod shortcut;
 mod trust;
 
 use super::tools::{self, complain, hidden, List};
-use super::{apps, Page};
+use super::apps::{self, Changer};
+use super::Page;
 use crate::rows::{Group, Row};
 use crate::{dates, picker, worker};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -131,7 +132,11 @@ fn opener(path: &Path, about: &std::fs::Metadata) -> Option<Row> {
     const THEMSELVES: [&str; 14] = [".exe", ".com", ".bat", ".cmd", ".lnk", ".url", ".msi", ".scr", ".dll", ".sys", ".cpl", ".pif", ".appref-ms", ".msc"];
     let ending = ending(path).filter(|ending| !about.is_dir() && !THEMSELVES.contains(&ending.as_str()))?;
     let (name, file) = apps::opened_by(&ending);
-    let row = Row::button("\u{E7AC}", "Opens with", "Change\u{2026}", move || apps::choose_opener(&ending)).note(name);
+    let (glyph, title) = ("\u{E7AC}", "Opens with");
+    let row = match apps::changer(&ending) {
+        Changer::Nobody => Row::value(glyph, title, ""),
+        _ => Row::button(glyph, title, "Change\u{2026}", move || apps::choose_opener(&ending)),
+    }.note(name);
     Some(if file.is_empty() { row } else { row.icon(file) })
 }
 

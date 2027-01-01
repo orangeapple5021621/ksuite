@@ -43,6 +43,16 @@ enum Source {
     Reel(Box<Reel>),
 }
 
+/// What a look at the chosen file or folder has brought.
+struct Read {
+    file: Option<PathBuf>,
+    source: Option<Source>,
+    /// It is the one that is shown already, and was not read again.
+    is_same: bool,
+    /// More pictures of the folder wait for their turn.
+    has_others: bool,
+}
+
 #[derive(Default)]
 pub struct Backdrop {
     /// The finished picture in the size of the window, letters and all else go on top of it.
@@ -51,9 +61,9 @@ pub struct Backdrop {
     /// What `layer` was made for.
     of: Option<(Behind, u32, u32)>,
     source: Option<Source>,
-    /// The file that `source` is, or that is being read.
+    /// The file that `source` is.
     file: Option<PathBuf>,
-    reading: Option<Receiver<Option<Source>>>,
+    reading: Option<Receiver<Read>>,
     pub failed: bool,
     next: Option<Instant>,
     /// When the next picture of a folder is due, and how many were shown.
@@ -84,10 +94,14 @@ impl Backdrop {
         self.look_for(backing, window, message);
         if let Some(read) = self.reading.as_ref().and_then(|reading| reading.try_recv().ok()) {
             self.reading = None;
-            self.failed = read.is_none();
-            self.source = read;
-            self.next = None;
-            changed = true;
+            self.change = (read.has_others && backing.minutes > 0.0).then(|| Instant::now() + Duration::from_secs_f32(backing.minutes * 60.0));
+            if !read.is_same {
+                self.failed = read.source.is_none();
+                self.source = read.source;
+                self.file = read.file;
+                self.next = None;
+                changed = true;
+            }
         }
         let now = Instant::now();
         if let Some(Source::Reel(reel)) = &mut self.source {
@@ -119,44 +133,21 @@ impl Backdrop {
         self.layer.get(y * w..(y + 1) * w).filter(|line| !line.is_empty())
     }
 
-    /// Starts to read the file that should be shown now, if it is another one.
+    /// Starts to read the file that should be shown now, if it is another one. The drive it is on may take its time.
     fn look_for(&mut self, backing: &Backing, window: HWND, message: u32) {
-        let now = Instant::now();
         let is_new = !matches!(&self.of, Some((Behind::Picture(old), ..)) if (&old.path, old.minutes) == (&backing.path, backing.minutes));
-        if !is_new && self.change.is_none_or(|change| change > now) {
+        if !is_new && self.change.is_none_or(|change| change > Instant::now()) {
             return;
         }
-        if is_new {
-            self.shown = 0;
-        } else {
-            self.shown += 1;
-        }
+        self.shown = if is_new { 0 } else { self.shown + 1 };
         self.change = None;
-        let wanted = match &backing.path {
-            None => wallpaper(),
-            Some(path) if path.is_dir() => {
-                let all = pictures(path);
-                if all.len() > 1 && backing.minutes > 0.0 {
-                    self.change = Some(now + Duration::from_secs_f32(backing.minutes * 60.0));
-                }
-                all.get(self.shown % all.len().max(1)).cloned()
-            }
-            Some(path) => Some(path.clone()),
-        };
-        if wanted == self.file && self.source.is_some() {
-            return;
-        }
-        self.file = wanted.clone();
-        let Some(path) = wanted.filter(|path| path.is_file()) else {
-            (self.source, self.failed) = (None, true);
-            return;
-        };
         let (send, receive) = channel();
         self.reading = Some(receive);
-        let window = window.0 as isize;
+        let (chosen, shown, window) = (backing.path.clone(), self.shown, window.0 as isize);
+        let before = self.file.clone().filter(|_| self.source.is_some());
         std::thread::spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            let _ = send.send(read(&path));
+            let _ = send.send(look(chosen, shown, before));
             let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), message, WPARAM(0), LPARAM(0)) };
         });
     }
@@ -187,6 +178,18 @@ impl Backdrop {
         }
         tone.apply(&mut self.layer);
     }
+}
+
+fn look(chosen: Option<PathBuf>, shown: usize, before: Option<PathBuf>) -> Read {
+    let all = match chosen {
+        None => wallpaper().into_iter().collect(),
+        Some(folder) if folder.is_dir() => pictures(&folder),
+        Some(file) => vec![file],
+    };
+    let file = all.get(shown % all.len().max(1)).cloned();
+    let is_same = file.is_some() && file == before;
+    let source = file.as_deref().filter(|_| !is_same).and_then(read);
+    Read { file, source, is_same, has_others: all.len() > 1 }
 }
 
 /// Where the desktop's picture is kept.

@@ -68,7 +68,7 @@ impl Directory {
             let answer = Thing(answer.ok_or_else(Error::empty)?);
             match answer.number("ReturnValue") {
                 DONE | STARTED => Ok(answer),
-                _ => Err(Error::empty()),
+                code => Err(HRESULT(code as i32).into()),
             }
         }
     }

@@ -87,8 +87,28 @@ fn take(window: HWND) {
     if mark_of(window) == Mark::New {
         mark(window, Mark::Looking);
         veil(window, true);
-        crate::spawn(&["--adopt", &(window.0 as isize).to_string()]);
+        let window = window.0 as isize;
+        let _ = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || hand_over(HWND(window as *mut _), "--adopt", show));
     }
+}
+
+/// Another copy of this program sees to a window out of sight. Whatever becomes of that one, nobody is left with
+/// a window that they cannot see.
+pub fn hand_over(window: HWND, job: &str, show: fn(HWND)) {
+    const LEAVING: Duration = Duration::from_secs(3);
+    let went_well = crate::start(&[job, &(window.0 as isize).to_string()]).is_some_and(|mut copy| copy.wait().is_ok_and(|end| end.success()));
+    let end = Instant::now();
+    while unsafe { IsWindow(Some(window)) }.as_bool() && is_veiled(window) {
+        if !went_well || end.elapsed() > LEAVING {
+            return show(window);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Windows does not let anyone touch the windows of programs that run as administrator.
+pub fn is_veiled(window: HWND) -> bool {
+    WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) } as u32).contains(WS_EX_LAYERED)
 }
 
 /// Asks a window to let itself be made invisible at any moment. It only agrees when its program next listens,

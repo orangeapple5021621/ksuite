@@ -5,11 +5,14 @@ use crate::admin::quietly;
 use crate::pages::{time, Page};
 use crate::rows::{Control, Group, Row};
 use crate::worker;
+use kit::registry::MACHINE;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 const RETURNS: &str = "Windows' own Settings come back with it. The next update of K Suite, or their switch under Look, removes them again";
 const MEMORY: &str = "Microsoft-Windows-MemoryDiagnostics-Results";
+/// Where the test leaves what it found. Windows only writes it down where its Diagnostic Policy Service runs.
+const FOUND: &str = r"SYSTEM\CurrentControlSet\Control\MemoryDiagnostic";
 const PLANNED: &str = "The memory is tested at the next start";
 
 /// What is being repaired right now, and what came out of it.
@@ -51,6 +54,10 @@ pub fn read() -> Vec<Group> {
         }
         match work.iter().find(|(name, _)| *name == repair.name) {
             Some((_, words)) if words == PLANNED => Row::button(repair.glyph, repair.title, "Call it off", || start("no memory")).note(PLANNED),
+            _ if repair.name == "memory" && was_tested() => {
+                let note = work.iter().find(|(name, _)| *name == "result").map_or("The memory was tested", |(_, words)| words.as_str());
+                Row::button(repair.glyph, repair.title, "See the result", || start("result")).note(note)
+            }
             Some((_, words)) if words.ends_with('\u{2026}') => Row::value(repair.glyph, repair.title, words.clone()).note(about),
             state => {
                 let result = || (repair.name == "memory").then(|| super::events::last_words(MEMORY)).flatten().unwrap_or(about);
@@ -73,13 +80,17 @@ pub fn read() -> Vec<Group> {
     ]
 }
 
+fn was_tested() -> bool {
+    kit::registry::bytes(MACHINE, FOUND, "Results").is_some()
+}
+
 fn start(name: &'static str) {
     note(name, "Works on it\u{2026}");
     std::thread::spawn(move || {
         let done = crate::admin::ask(&["repair", name]);
         note(name, match (done, name) {
             (true, "memory") => PLANNED,
-            (true, "no memory") => return forget(&["memory", "no memory"], Page::Repairs),
+            (true, "no memory" | "result") => return forget(&["memory", name], Page::Repairs),
             (true, "windows" | "directory") => "Everything is whole now",
             (true, _) => "Done. See whether it works now",
             (false, "windows") => "Not everything could be repaired. A restart and a second try often help",
@@ -134,6 +145,7 @@ pub fn run(name: &str) -> bool {
         }
         "memory" => quietly("bcdedit.exe", &["/bootsequence", "{memdiag}"]),
         "no memory" => quietly("bcdedit.exe", &["/bootsequence", "{memdiag}", "/remove"]),
+        "result" => quietly("relpost.exe", &["-m"]) && !was_tested(),
         _ => false,
     }
 }

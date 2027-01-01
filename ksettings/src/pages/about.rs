@@ -25,8 +25,8 @@ pub fn read() -> Vec<Group> {
             Row::value("\u{E950}", "Processor", tidy(&text(MACHINE, PROCESSOR, "ProcessorNameString").unwrap_or_default())),
             Row::value("\u{E7F4}", "Graphics", graphics()),
             Row::value("\u{E964}", "Memory", format!("{:.0} GB", memory())),
-            Row::value("\u{E946}", "Version", version()),
         ]),
+        Group::new("Windows", [Row::value("\u{E946}", "Version", version())].into_iter().chain(super::licence::rows()).collect()),
         Group::new("Repair", vec![
             Row::careful("\u{E90F}", "Restart into the repair tools", "Restart", || _ = admin::quietly("shutdown.exe", &["/r", "/o", "/t", "0"]))
                 .note("Undo an update, start safely or change the firmware"),

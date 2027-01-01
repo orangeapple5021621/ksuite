@@ -20,6 +20,8 @@ const KINDS: [(&str, &str, &[&str]); 9] = [
     ("Empty discs", "\u{E958}", &["HandleCDBurningOnArrival", "HandleDVDBurningOnArrival", "HandleBDBurningOnArrival"]),
     ("Phones and cameras", "\u{E8EA}", &["WPD\\ImageSource", "VideoCameraArrival"]),
 ];
+/// These are only told apart where somebody asks for it.
+const CONTENTS: [&str; 3] = ["Pictures", "Videos", "Music"];
 const ALWAYS: [(&str, &str); 3] = [(ASKS, "Ask me"), ("MSOpenFolder", "Open it in Files"), ("MSTakeNoAction", "Nothing")];
 
 pub fn read() -> Vec<Group> {
@@ -34,7 +36,8 @@ pub fn read() -> Vec<Group> {
 }
 
 fn kind((name, glyph, events): &'static (&str, &str, &[&str])) -> Row {
-    let mut all: Vec<(String, String)> = ALWAYS.iter().map(|(id, name)| (id.to_string(), name.to_string())).collect();
+    let like_others = CONTENTS.contains(name).then_some(("", "As for every drive"));
+    let mut all: Vec<(String, String)> = like_others.iter().chain(&ALWAYS).map(|(id, name)| (id.to_string(), name.to_string())).collect();
     for event in *events {
         for id in registry::values(MACHINE, &format!(r"{OWN}\EventHandlers\{event}")) {
             if !id.starts_with("MS") && !all.iter().any(|(own, _)| *own == id) {

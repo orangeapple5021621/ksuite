@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Registry::HKEY_USERS;
+use windows::Win32::System::Registry::{RegDeleteKeyValueW, HKEY_USERS};
 use windows::Win32::System::TaskScheduler::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::System::Variant::VARIANT;
@@ -20,6 +20,10 @@ const OPTIONS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File 
 const STAYED: &str = "apps stayed.txt";
 const GUARD: &str = "K Suite";
 const GIVES_WAY: &str = "K Suite gives way";
+const HELPS: &str = "K Suite helps out";
+/// Where Windows keeps what it starts for a user in place of Explorer.
+const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Defender has found something, or has put it away.
 const FOUND: &str = r#"<QueryList><Query Path="Microsoft-Windows-Windows Defender/Operational"><Select>*[System[EventID=1116 or EventID=1117]]</Select></Query></QueryList>"#;
 /// What an update of Windows brings back, until `watch` runs.
@@ -211,7 +215,7 @@ pub fn run(parts: &[Part], how: &str, user: &str, topics: Option<&[&str]>) -> st
 
 /// `Screens` sees to the addresses as well.
 pub fn needs_links(user: &str) -> bool {
-    let shell = kit::registry::string(HKEY_USERS, &format!(r"{user}\Software\Microsoft\Windows NT\CurrentVersion\Winlogon"), "Shell");
+    let shell = kit::registry::string(HKEY_USERS, &format!(r"{user}\{WINLOGON}"), "Shell");
     !Part::Screens.record().exists() && shell.is_some_and(|shell| shell.to_lowercase().contains("kshell.exe"))
 }
 
@@ -310,6 +314,57 @@ pub fn give_way(user: &str) {
             let _ = turn(part, "off", user, None);
         }
     }
+    leave_sign_in(user);
+    bring_out_the_taskbar(user);
+}
+
+/// Without the bar nothing at all would come up when the user signs in.
+fn leave_sign_in(user: &str) {
+    let key = format!(r"{user}\{WINLOGON}");
+    let shell = kit::registry::string(HKEY_USERS, &key, "Shell").unwrap_or_default();
+    if started_by(&shell).is_some_and(|bar| bar.ends_with("kshell.exe") && kit::program::is_taken(bar)) {
+        let _ = unsafe { RegDeleteKeyValueW(HKEY_USERS, &HSTRING::from(key), w!("Shell")) };
+    }
+}
+
+/// Windows' own taskbar hid to make room for a bar that is gone. Only the user's own programs can show it again.
+fn bring_out_the_taskbar(user: &str) {
+    let bar = kit::registry::string(HKEY_USERS, &format!(r"{user}\{RUN}"), "kshell").unwrap_or_default();
+    let _ = match started_by(&bar).filter(|bar| bar.ends_with("kshell.exe") && kit::program::is_taken(bar)) {
+        Some(bar) => start_for(user, &bar.with_file_name("kfiles.exe"), "--alone beside-explorer"),
+        None => unsafe { tasks().and_then(|top| top.DeleteTask(&BSTR::from(HELPS), 0)) },
+    };
+}
+
+/// Starts a program as if the user had, with no more rights than that. Nothing happens if nobody is signed in.
+/// The task has to stay: without it, Windows ends what it has started.
+fn start_for(user: &str, program: &Path, order: &str) -> Result<()> {
+    let task = format!(
+        r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<RegistrationInfo><Description>Shows the taskbar of Windows while the bar of K Suite is missing.</Description></RegistrationInfo>
+<Principals><Principal id="own"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals>
+<Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries></Settings>
+<Actions Context="own"><Exec><Command>"{}"</Command><Arguments>{order}</Arguments></Exec></Actions>
+</Task>"#,
+        program.display().to_string().replace('&', "&amp;")
+    );
+    let nothing = VARIANT::default();
+    unsafe {
+        let task = tasks()?.RegisterTask(&BSTR::from(HELPS), &BSTR::from(task), TASK_CREATE_OR_UPDATE.0, &nothing, &nothing, TASK_LOGON_INTERACTIVE_TOKEN, &nothing)?;
+        task.Run(&nothing).map(|_| ())
+    }
+}
+
+unsafe fn tasks() -> Result<ITaskFolder> {
+    let tasks: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+    let nothing = VARIANT::default();
+    tasks.Connect(&nothing, &nothing, &nothing, &nothing)?;
+    tasks.GetFolder(&BSTR::from("\\"))
+}
+
+/// The program of a command, if that stands in quotes as the suite writes it.
+fn started_by(command: &str) -> Option<&Path> {
+    command.strip_prefix('"')?.split_once('"').map(|(program, _)| Path::new(program))
 }
 
 /// A program that is running cannot be overwritten, but it can step aside.
@@ -342,12 +397,9 @@ fn remove_at_the_next_start(path: &Path) {
 /// Sets up `watch` and `give_way` for a user, or takes them away.
 fn guard(user: Option<&str>) -> Result<()> {
     unsafe {
-        let tasks: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
-        let nothing = VARIANT::default();
-        tasks.Connect(&nothing, &nothing, &nothing, &nothing)?;
-        let top = tasks.GetFolder(&BSTR::from("\\"))?;
+        let (top, nothing) = (tasks()?, VARIANT::default());
         let Some(user) = user else {
-            let _ = top.DeleteTask(&BSTR::from(GIVES_WAY), 0);
+            [GIVES_WAY, HELPS].iter().for_each(|name| _ = top.DeleteTask(&BSTR::from(*name), 0));
             return top.DeleteTask(&BSTR::from(GUARD), 0);
         };
         let set = |name: &str, task: String| top.RegisterTask(&BSTR::from(name), &BSTR::from(task), TASK_CREATE_OR_UPDATE.0, &nothing, &nothing, TASK_LOGON_SERVICE_ACCOUNT, &nothing);
@@ -392,6 +444,12 @@ mod tests {
         drop(open);
         assert_eq!((std::fs::read(&to).unwrap(), home.join("to.new").exists()), (b"after".to_vec(), false));
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_bar_is_found_in_what_starts_at_sign_in() {
+        assert_eq!(started_by(r#""C:\a b\kshell.exe" --shell"#), Some(Path::new(r"C:\a b\kshell.exe")));
+        assert_eq!((started_by("explorer.exe"), started_by("")), (None, None));
     }
 
     #[test]

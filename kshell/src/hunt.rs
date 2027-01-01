@@ -18,6 +18,8 @@ const MOST: usize = 8;
 /// Nobody has as many, but a broken folder may seem to.
 const ENOUGH: usize = 2_000_000;
 const TELL_AGAIN: Duration = Duration::from_millis(90);
+/// A folder on a network drive that is switched off would hold up all others.
+const PATIENCE: Duration = Duration::from_millis(700);
 /// Full of what programs keep for themselves.
 const DULL: [&str; 3] = ["node_modules", "__pycache__", "site-packages"];
 /// Programs put this file into folders that they can fill again at any time.
@@ -223,7 +225,8 @@ fn roots() -> Vec<(PathBuf, u8)> {
     let mut all: Vec<(PathBuf, u8)> = near.chain(here.map(|drive| (drive.into(), 3))).chain(programs.map(|root| (root, 9))).collect();
     all.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     all.dedup_by(|later, first| later.0 == first.0);
-    all
+    let there = kit::in_time(PATIENCE, all.clone(), |(root, _)| root.is_dir());
+    all.into_iter().zip(there).filter(|(_, there)| *there == Some(true)).map(|(root, _)| root).collect()
 }
 
 #[cfg(test)]

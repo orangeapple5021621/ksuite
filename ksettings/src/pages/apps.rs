@@ -2,6 +2,7 @@
 
 use crate::rows::{Group, Row};
 use kit::installed::{self, Installed};
+use std::process::Command;
 use windows::core::*;
 use windows::ApplicationModel::PackageSignatureKind;
 use windows::Management::Deployment::PackageManager;
@@ -18,6 +19,7 @@ const KINDS: [(&str, &str, &str); 8] = [
     ("\u{E8A5}", "Text files", ".txt"),
     ("\u{E8B7}", "ZIP files", ".zip"),
 ];
+
 pub fn read() -> Vec<Group> {
     let mut apps = installed::all();
     apps.dedup_by(|a, b| a.name == b.name);
@@ -35,23 +37,54 @@ pub fn read() -> Vec<Group> {
     let count = format!("{} installed", rows.len());
     vec![
         Group::new("", more.into_iter().flatten().chain(startup).chain(crate::setup::cleared()).collect()),
-        Group::new("What opens", KINDS.map(opener).to_vec()),
+        Group::new("What opens", KINDS.map(opener).into_iter().chain(guarded()).collect()),
         Group::new(count, rows),
     ]
 }
 
-/// Asks Windows for another program. It lets nobody else decide that, so that no program can push itself in.
 fn opener((glyph, title, kind): (&'static str, &'static str, &'static str)) -> Row {
     let now = opened_by(kind);
-    let row = Row::button(glyph, title, "Change", move || choose_opener(kind)).note(now.0);
+    let row = match changer(kind) {
+        Changer::Nobody => Row::value(glyph, title, ""),
+        _ => Row::button(glyph, title, "Change", move || choose_opener(kind)),
+    }.note(now.0);
     if now.1.is_empty() { row } else { row.icon(now.1) }
 }
 
+fn guarded() -> Option<Row> {
+    let note = match KINDS.iter().map(|(.., kind)| changer(kind)).find(|changer| *changer != Changer::Files)? {
+        Changer::Nobody => "To change it, bring Windows' own Settings back under Look, choose there and remove them again. Your choice stays",
+        _ => "Change opens its own page then. Type the kind there, such as .mp4 or https",
+    };
+    Some(Row::value("\u{E946}", "Windows guards what was chosen once", "").note(note))
+}
+
+/// Who can change what opens a kind of file or address.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Changer {
+    /// Nobody has chosen so far, so our own window can ask.
+    Files,
+    /// A choice that was made can only be changed on Windows' own page.
+    Windows,
+    /// That page was removed.
+    Nobody,
+}
+
+pub fn changer(kind: &str) -> Changer {
+    if kind.starts_with('.') && !kit::app::is_chosen(kind) && kit::sibling("kfiles.exe").is_some() {
+        Changer::Files
+    } else if kit::pages::has_windows_settings() {
+        Changer::Windows
+    } else {
+        Changer::Nobody
+    }
+}
+
 pub fn choose_opener(kind: &str) {
-    let name = HSTRING::from(kind);
-    let of = if kind.starts_with('.') { OAIF_REGISTER_EXT } else { OAIF_URL_PROTOCOL };
-    let question = OPENASINFO { pcszFile: PCWSTR(name.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_FORCE_REGISTRATION | of };
-    let _ = unsafe { SHOpenWithDialog(None, &question) };
+    match (changer(kind), kit::sibling("kfiles.exe")) {
+        (Changer::Files, Some(files)) => _ = Command::new(files).args(["--for", kind]).spawn(),
+        _ => crate::open("windows:defaultapps", ""),
+    }
 }
 
 /// The name of the program and its file.

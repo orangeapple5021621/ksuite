@@ -56,6 +56,8 @@ pub mod sound;
 pub mod film;
 #[cfg(feature = "tape")]
 pub mod tape;
+#[doc(hidden)]
+pub mod spoil;
 pub mod sqlite;
 pub mod startup;
 pub mod talk;

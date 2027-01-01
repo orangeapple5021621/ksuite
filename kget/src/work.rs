@@ -7,11 +7,13 @@ use crate::portable;
 use kit::{fetch, installed, trust};
 use std::fs::File;
 use std::io::{Error, Result, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use windows::core::{w, HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
+use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
 use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -77,7 +79,7 @@ fn with_needs(all: &Catalogue, one: &Entry, old: Option<&There>, tell: Tell, dee
         }
     }
     let file = catalogue::folder().join(format!("{} {}.{}", plain(&offer.id), plain(&offer.version), ending(installer)));
-    let done = bring(installer, &file, tell).and_then(|()| {
+    let done = bring(installer, &file, tell).and_then(|_kept| {
         // Another program has put it there, or its maker wants the old one gone before.
         if let Some(old) = old.filter(|old| installer.removes_first || old.kind == Kind::Portable && portable::name(&old.entry.key).is_none()) {
             tell(State::Removing);
@@ -103,9 +105,10 @@ fn ending(one: &Installer) -> &'static str {
     }
 }
 
-/// Fetches the installer and makes sure that it is the one the catalogue means.
-fn bring(one: &Installer, to: &Path, tell: Tell) -> Result<()> {
-    let (mut file, mut sum) = (File::create(to)?, trust::Sum::new().ok_or(Error::other("Windows cannot work out fingerprints"))?);
+/// Fetches the installer and makes sure that it is the one the catalogue means. Nobody can change or swap the file
+/// for as long as the answer is kept.
+fn bring(one: &Installer, to: &Path, tell: Tell) -> Result<File> {
+    let mut file = File::create(to)?;
     let mut there = 0;
     fetch::stream(&one.address, &mut |part, size| {
         if !tell(State::Loading(there, size)) {
@@ -113,13 +116,14 @@ fn bring(one: &Installer, to: &Path, tell: Tell) -> Result<()> {
         }
         file.write_all(part)?;
         there += part.len() as u64;
-        Ok(sum.add(part))
+        Ok(true)
     })?;
-    file.flush()?;
-    if sum.end().is_none_or(|own| own != one.sum) {
+    drop(file);
+    let kept = File::options().read(true).share_mode(FILE_SHARE_READ.0).open(to)?;
+    if trust::sum_of(to).is_none_or(|own| own != one.sum) {
         return Err(Error::other("Its website has another file than the one that was checked for the list, so it was not opened. This often goes away within a day."));
     }
-    Ok(())
+    Ok(kept)
 }
 
 fn run(offer: &Offer, one: &Installer, file: &Path, is_newer: bool, tell: Tell) -> Result<bool> {

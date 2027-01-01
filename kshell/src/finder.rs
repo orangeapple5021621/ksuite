@@ -5,7 +5,8 @@ use crate::hunt::Found;
 use kit::art::Art;
 use kit::math::{work_out, Angle, Known};
 use kit::number::Number;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The most that is shown for what was typed.
 pub const MOST: usize = 10;
@@ -103,10 +104,12 @@ fn is_link(path: &Path) -> bool {
     path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("lnk") || ending.eq_ignore_ascii_case("url"))
 }
 
-/// A path that is typed in full.
+/// A path that is typed in full. Every letter asks for it, and another PC may not answer.
 fn written_out(query: &str) -> Option<Found> {
-    let path = Path::new(query.trim_matches('"'));
-    (path.is_absolute() && path.exists()).then(|| Found { path: path.into(), is_folder: path.is_dir(), score: 0 })
+    const PATIENCE: Duration = Duration::from_millis(250);
+    let path = Some(PathBuf::from(query.trim_matches('"'))).filter(|path| path.is_absolute())?;
+    let about = kit::in_time(PATIENCE, [path.clone()], |path| std::fs::metadata(path).ok()).next().flatten().flatten()?;
+    Some(Found { path, is_folder: about.is_dir(), score: 0 })
 }
 
 /// `12 * 7`, but not `2026-12-31` or a single number.

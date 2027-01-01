@@ -3,6 +3,7 @@
 use crate::look::{Book, Values};
 use kit::registry::{subkeys, text, MACHINE, USER};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Shell {
@@ -103,7 +104,7 @@ pub fn call(shell: &Shell, folder: Option<&str>) -> Call {
         call.folder = Some(home);
         return call;
     }
-    let wanted = wanted.map(|folder| of_bash(&folder).unwrap_or(folder)).filter(|folder| Path::new(folder).is_dir());
+    let wanted = wanted.map(|folder| of_bash(&folder).unwrap_or(folder)).filter(|folder| kit::in_time(Duration::from_secs(2), [folder.clone()], |folder| Path::new(&folder).is_dir()).next().flatten() == Some(true));
     call.folder = Some(wanted.unwrap_or(home)).filter(|folder| !folder.is_empty());
     match program.as_str() {
         "powershell.exe" | "pwsh.exe" if alone => {

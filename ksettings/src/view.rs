@@ -1295,7 +1295,9 @@ impl View {
             Control::Button(label) | Control::Careful(label) => {
                 let style = LABEL;
                 let asks = self.asked.filter(|(place, _)| *place == at).map_or(0.0, |(_, asks)| asks.x.clamp(0.0, 1.0));
-                let wide = mixed(self.text.width(label, style), self.text.width(SURE, style), asks) + 28.0;
+                let own = self.text.width(label, style);
+                // It may not shrink away from under the mouse.
+                let wide = mixed(own, self.text.width(SURE, style).max(own), asks) + 28.0;
                 let hot = if matches!(control, Control::Careful(_)) { Hot::Part(at, 0) } else { Hot::Row(at) };
                 let pill = Rect::new(right - wide, y - 13.0, wide, 26.0);
                 let shape = pill.inset(self.pressed(hot) * 1.6);

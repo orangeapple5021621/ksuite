@@ -386,6 +386,18 @@ mod tests {
     }
 
     #[test]
+    fn spoilt_texts_bring_nothing_down() {
+        let whole = "# made by hand\n---\nAuthor: Jo\u{EB}l\nCommands:\n- corepack\n- node\nDescription: \"Node.js\\xAE is a\n  runtime \\\n  environment.\\n\n  Next\"\nInstallers:\n- Architecture: x64\n  InstallerSwitches:\n    Custom: DIR=\"<PATH>\" # not needed\n  ProductCode: '{FB''4}'\n- Nested:\n  - File: node/node.exe\nA: |-\n  one\n\n    two\nB: >\n  one\n  two\nC: [one, 'two, too', {a: b}]\nD: {}\nE: &first\n- 1\nF: *first\n";
+        assert!(read(whole).is_some());
+        for round in 0..20_000 {
+            let text = String::from_utf8_lossy(&kit::spoil::spoilt(whole.as_bytes(), round)).into_owned();
+            let start = std::time::Instant::now();
+            let read = std::panic::catch_unwind(|| _ = read(&text));
+            assert!(read.is_ok() && start.elapsed().as_secs() < 2, "round {round}: {text}");
+        }
+    }
+
+    #[test]
     fn long_texts_are_put_together() {
         let node = read("# made by hand\n---\nA: |-\n  one\n\n    two\n  three\nB: >\n  one\n  two\n\n  three\nC: one\n  two: no\n\n  three\nD:\nE: 'a\n\n  b'\n").unwrap();
         assert_eq!(node.text("A"), "one\n\n  two\nthree");

@@ -220,6 +220,8 @@ pub struct Files {
     problem: Option<String>,
     watches: Vec<Watch>,
     listing: Option<Listing>,
+    /// How the program that waits for this window has written the folder.
+    address: Option<shell::Entry>,
     wishes: Wishes,
     search: Search,
     find: Input,
@@ -295,6 +297,7 @@ impl Files {
             problem: None,
             watches: Vec::new(),
             listing: None,
+            address: None,
             wishes: Wishes::default(),
             search: Search::default(),
             find: Input::default(),
@@ -331,6 +334,11 @@ impl Files {
         self.field = (ask.mode == Mode::Save).then_some(Field::Save);
         self.ask = Some(ask);
         self.places = self.places_now();
+        self
+    }
+
+    pub fn awaited(mut self, address: Option<shell::Entry>) -> Self {
+        self.address = address;
         self
     }
 
@@ -1007,6 +1015,9 @@ impl Files {
     fn toggle_hidden(&mut self) {
         self.taste.hidden ^= true;
         self.keep_taste();
+        if self.ask.is_none() && !cfg!(test) {
+            shell::show_hidden_everywhere(self.taste.hidden);
+        }
         self.arrange();
     }
 
@@ -1528,6 +1539,15 @@ impl View for Files {
                     self.load(win);
                 }
             }
+            // Settings or another window may have changed it.
+            Event::User(WM_SETTINGCHANGE, ..) => {
+                let hidden = Taste::load().hidden;
+                if self.ask.is_some() || hidden == self.taste.hidden {
+                    return;
+                }
+                self.taste.hidden = hidden;
+                self.arrange();
+            }
             // One stick or phone brings many of these.
             Event::User(WM_DEVICECHANGE, ..) => return win.timer(PLUGGED, 600, 100),
             Event::Timer(PLUGGED) => {
@@ -1548,7 +1568,7 @@ impl View for Files {
                 if self.ask.is_some() {
                     return;
                 }
-                self.listing = Listing::new(win, &self.here, WISHED, self.wishes.clone()).ok();
+                self.listing = Listing::new(win, &self.here, self.address.take(), WISHED, self.wishes.clone()).ok();
                 return;
             }
             Event::User(LOADED, ..) => match self.loading.take() {

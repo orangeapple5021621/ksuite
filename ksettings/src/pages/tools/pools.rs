@@ -18,6 +18,7 @@ const GPT: i32 = 2;
 const RESERVED: &str = "{e3c9e316-0b5c-4db8-817d-f92df00215ae}";
 /// Everything at once instead of a promise that the drives may not be able to keep.
 const FIXED: i32 = 2;
+const GROWS: u64 = 1;
 /// Gets nothing new, and its part goes to the others.
 const RETIRED: i32 = 4;
 const NAME: &str = "Pool";
@@ -59,19 +60,40 @@ fn used(storage: &Directory) -> Result<Vec<u64>> {
     Ok(parts.iter().filter(|part| !part.text("GptType").eq_ignore_ascii_case(RESERVED)).map(|part| part.number("DiskNumber")).collect())
 }
 
+/// The number that Windows gives a drive. Its own one is the same for every drive of some makers.
+fn mark(drive: &Thing) -> String {
+    last_in_braces(&drive.text("ObjectId")).to_string()
+}
+
+fn last_in_braces(text: &str) -> &str {
+    text.rsplit_once('{').and_then(|(_, rest)| rest.split_once('}')).map_or("", |(inside, _)| inside)
+}
+
 fn joined(storage: &Directory, thing: &Thing, by: &str) -> Vec<Thing> {
     storage.find(&format!("ASSOCIATORS OF {{{}}} WHERE AssocClass = {by}", thing.text("__RELPATH"))).unwrap_or_default()
 }
 
 fn about(storage: &Directory, pool: &Thing, has_free: bool) -> Result<Vec<Row>> {
     let (full, used) = (pool.number("Size"), pool.number("AllocatedSize"));
-    let mut rows = vec![Row::meter("\u{EDA2}", health(pool), used as f32 / full.max(1) as f32, format!("{} of {}", size(used), size(full)))];
-    for space in joined(storage, pool, "MSFT_StoragePoolToVirtualDisk") {
+    let spaces = joined(storage, pool, "MSFT_StoragePoolToVirtualDisk");
+    // A drive that grows with what is on it can find the pool full. Any other took its share at the start.
+    let mut rows = vec![if spaces.iter().any(|space| space.number("ProvisioningType") == GROWS) {
+        Row::meter("\u{EDA2}", health(pool), used as f32 / full.max(1) as f32, format!("{} of {}", size(used), size(full)))
+    } else {
+        Row::value("\u{EDA2}", health(pool), size(full))
+    }];
+    let drives = joined(storage, pool, "MSFT_StoragePoolToPhysicalDisk");
+    let waits = drives.iter().any(|drive| drive.number("HealthStatus") != 0 && drive.number("Usage") != RETIRED as u64);
+    for space in spaces {
         let kind = KINDS.iter().find(|kind| kind.1 == space.text("ResiliencySettingName")).map_or("", |kind| kind.0);
         let title = letter(storage, &space).map_or("A drive without a letter".into(), |letter| format!("Drive {letter}"));
         rows.push(Row::value("", title, size(space.number("Size"))).note(format!("{kind}  \u{B7}  {}", health(&space))));
         if let Some(part) = copying(storage, &space.text("FriendlyName")) {
-            rows.push(Row::meter("", "The missing copies are being made", part, format!("{:.0} %", part * 100.0)).note("Windows does it when the PC has time for it. Everything can be used meanwhile"));
+            rows.push(if waits {
+                Row::value("", "Copies are missing", "").note("Windows makes them again when the drive is back or another one has taken its place. Everything can be used meanwhile")
+            } else {
+                Row::meter("", "The missing copies are being made", part, format!("{:.0} %", part * 100.0)).note("Windows does it when the PC has time for it. Everything can be used meanwhile")
+            });
         } else if space.number("HealthStatus") != 0 {
             let id = space.text("UniqueId");
             rows.push(Row::button("", "Make the missing copies again", "Repair", move || ask(&["pool", "repair", &id, ""])).note("First replace the drive that failed, and add the new one"));
@@ -79,7 +101,7 @@ fn about(storage: &Directory, pool: &Thing, has_free: bool) -> Result<Vec<Row>> 
     }
     let id = pool.text("UniqueId");
     rows.extend(LIST.entry(&id, "", "The drives in it", "", || {
-        joined(storage, pool, "MSFT_StoragePoolToPhysicalDisk").iter().map(|drive| {
+        drives.iter().map(|drive| {
             let title = format!("{}, {}", drive.text("FriendlyName"), size(drive.number("Size")));
             if drive.number("HealthStatus") == 0 {
                 return Row::value("", title, "").note(health(drive));
@@ -89,7 +111,7 @@ fn about(storage: &Directory, pool: &Thing, has_free: bool) -> Result<Vec<Row>> 
             } else {
                 ("Give it up", "Has failed or is missing. Add a new one before, so that its copies have a place to go")
             };
-            let (id, drive) = (id.clone(), drive.text("UniqueId"));
+            let (id, drive) = (id.clone(), mark(drive));
             Row::careful("", title, label, move || ask(&["pool", "out", &id, &drive])).note(note)
         }).collect()
     }));
@@ -128,10 +150,10 @@ fn draft(free: &[Thing]) -> Vec<Row> {
         return vec![Row::value("\u{EDA2}", "No drive is free for it", "").note("Several drives can work as one large drive, or keep everything twice. They have to be empty: delete what is on them under Disks")];
     }
     let mut draft = DRAFT.lock().unwrap();
-    draft.0.retain(|id| free.iter().any(|drive| drive.text("UniqueId") == *id));
+    draft.0.retain(|id| free.iter().any(|drive| mark(drive) == *id));
     let (chosen, kind) = draft.clone();
     let mut rows: Vec<Row> = free.iter().map(|drive| {
-        let id = drive.text("UniqueId");
+        let id = mark(drive);
         Row::switch("\u{EDA2}", format!("{}, {}", drive.text("FriendlyName"), size(drive.number("Size"))), chosen.contains(&id), move |on| {
             let mut draft = DRAFT.lock().unwrap();
             draft.0.retain(|known| *known != id);
@@ -148,7 +170,8 @@ fn draft(free: &[Thing]) -> Vec<Row> {
             DRAFT.lock().unwrap().0.clear();
         }).note("It gets a letter and is ready to use"));
     } else {
-        rows.push(Row::value("\u{E710}", format!("\u{201C}{name}\u{201D} takes {least} drives or more"), ""));
+        let drives = if least == 1 { "one drive".to_string() } else { format!("{least} drives") };
+        rows.push(Row::value("\u{E710}", format!("\u{201C}{name}\u{201D} takes {drives} or more"), ""));
     }
     rows
 }
@@ -170,7 +193,7 @@ pub fn set(what: &str, which: &str, drives: &str) -> Result<()> {
         "out" => {
             let pool = pool()?;
             let parts = joined(&storage, &pool, "MSFT_StoragePoolToPhysicalDisk");
-            let drive = parts.iter().find(|drive| drive.text("UniqueId") == drives && drive.number("HealthStatus") != 0).ok_or_else(Error::empty)?;
+            let drive = parts.iter().find(|drive| mark(drive) == drives && drive.number("HealthStatus") != 0).ok_or_else(Error::empty)?;
             if drive.number("Usage") != RETIRED as u64 {
                 storage.have(drive, "SetUsage", &[("Usage", VARIANT::from(RETIRED))])?;
                 return joined(&storage, &pool, "MSFT_StoragePoolToVirtualDisk").iter().try_for_each(|space| mend(&storage, space));
@@ -196,7 +219,7 @@ fn take_apart(storage: &Directory, pool: &Thing) -> Result<()> {
 
 fn make(storage: &Directory, kind: &str, ids: &[&str]) -> Result<()> {
     let least = KINDS.iter().find(|known| known.1 == kind).ok_or_else(Error::empty)?.2;
-    let drives: Vec<Thing> = free(storage)?.into_iter().filter(|drive| ids.contains(&drive.text("UniqueId").as_str())).collect();
+    let drives: Vec<Thing> = free(storage)?.into_iter().filter(|drive| ids.contains(&mark(drive).as_str())).collect();
     if drives.len() != ids.len() || drives.len() < least {
         return Err(Error::empty());
     }
@@ -234,6 +257,17 @@ mod tests {
         assert!(make(&storage, "Mirror", &["no such drive", "nor this"]).is_err());
         assert!(make(&storage, "Something", &[]).is_err());
         assert!(set("format", "", "").is_err());
+    }
+
+    #[test]
+    fn every_drive_has_a_mark_of_its_own() {
+        assert_eq!(last_in_braces(r#"{1}\\PC\root/Providers_v2\SPACES_PhysicalDisk.ObjectId="{8f3b}:PD:{caf1-9a}""#), "caf1-9a");
+        assert_eq!(last_in_braces("PD"), "");
+        crate::worker::prepare();
+        let storage = Directory::open(STORAGE).unwrap();
+        let marks: Vec<String> = storage.find("SELECT * FROM MSFT_PhysicalDisk").unwrap().iter().map(mark).collect();
+        let different: std::collections::HashSet<&String> = marks.iter().filter(|mark| !mark.is_empty()).collect();
+        assert_eq!(different.len(), marks.len());
     }
 
     #[test]

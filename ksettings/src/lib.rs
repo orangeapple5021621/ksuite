@@ -69,7 +69,7 @@ pub fn main(program: Program) {
         ["--shot", what, path] => view::shot(what, path),
         [admin::SWITCH, ref change @ ..] => {
             worker::prepare();
-            std::process::exit(!admin::run(change) as i32);
+            admin::run_and_leave(change);
         }
         ["--file", "--shot", what, path] => {
             pages::belong_to(Program::File);
@@ -80,6 +80,8 @@ pub fn main(program: Program) {
             pages::file::choose(files);
             run(Program::File, None, None, false);
         }
+        // A notice can only lead to an address, and a phone has none that Files would be asked for.
+        ["ksuite:phone"] => _ = kit::sibling("kfiles.exe").map(|files| std::process::Command::new(files).arg("--phone").spawn()),
         ["registry", file] => {
             pages::tools::registry::take_in(file);
             run(program, Some(Page::Registry), None, false);

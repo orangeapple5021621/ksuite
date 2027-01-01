@@ -456,6 +456,11 @@ pub fn own(address: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether Windows' own Settings are there. The suite may have removed them.
+pub fn has_windows_settings() -> bool {
+    std::path::Path::new(r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe").exists()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -39,11 +39,16 @@ struct Line {
 }
 
 impl Listing {
-    /// Posts `message` to `win` whenever there is a new wish.
-    pub fn new(win: Win, folder: &Path, message: u32, wishes: Wishes) -> Result<Self> {
+    /// Posts `message` to `win` whenever there is a new wish. `awaited` is one more address of the folder, which
+    /// somebody has made in a way of their own.
+    pub fn new(win: Win, folder: &Path, awaited: Option<Entry>, message: u32, wishes: Wishes) -> Result<Self> {
         let windows: IShellWindows = unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)? };
         let listing = Self { windows, lines: RefCell::default(), win, message, wishes };
         listing.moved_to(folder);
+        let is_new = |address: &Entry| !Entry::all(folder).iter().any(|other| other.bytes() == address.bytes());
+        if let Some(line) = awaited.filter(is_new).and_then(|address| listing.add(address).ok()) {
+            listing.lines.borrow_mut().push(line);
+        }
         if listing.lines.borrow().is_empty() { Err(E_FAIL.into()) } else { Ok(listing) }
     }
 
@@ -292,21 +297,43 @@ mod tests {
         assert_eq!(Entry::all(Path::new("C:\\Windows")).len(), 1);
     }
 
+    fn in_short(path: &Path) -> Entry {
+        Entry(unsafe { SHSimpleIDListFromPath(&HSTRING::from(path.as_os_str())) })
+    }
+
     #[test]
     fn windows_finds_the_listed_folder() {
-        let folder = std::env::temp_dir();
+        finds(&own_folder("listed"), None, |file| Entry::new(file).unwrap());
+    }
+
+    /// Some programs make the address without asking the disk, and it lacks the dates then.
+    #[test]
+    fn windows_finds_a_folder_by_the_address_of_whoever_waits() {
+        let folder = own_folder("awaited");
+        assert!(!Entry::all(&folder).iter().any(|other| other.bytes() == in_short(&folder).bytes()));
+        finds(&folder, Some(in_short(&folder)), in_short);
+    }
+
+    /// Windows takes any window that shows the folder, so no two tests may share one.
+    fn own_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("kfiles-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn finds(folder: &Path, awaited: Option<Entry>, address: fn(&Path) -> Entry) {
         unsafe { windows::Win32::System::Ole::OleInitialize(None).unwrap() };
         kit::window::init();
         let win = Win::overlay("kfiles test", WINDOW_EX_STYLE(0), Box::new(Blank)).unwrap();
         let wishes = Wishes::default();
-        let listing = Listing::new(win, &folder, WM_APP, wishes.clone()).unwrap();
-        let file = folder.join(format!("kfiles-wish-{}.txt", std::process::id()));
+        let listing = Listing::new(win, folder, awaited, WM_APP, wishes.clone()).unwrap();
+        let file = folder.join("wish.txt");
         std::fs::write(&file, "text").unwrap();
         let wanted = file.clone();
         let asking = std::thread::spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let start = std::time::Instant::now();
-            let item = Entry::new(&wanted).unwrap();
+            let item = address(&wanted);
             (SHOpenFolderAndSelectItems(item.0, None, 0), start.elapsed())
         });
         let start = std::time::Instant::now();
@@ -319,9 +346,9 @@ mod tests {
         }
         assert!(asking.is_finished(), "Windows does not find the window");
         println!("{:?}, wishes {:?}", asking.join().unwrap(), wishes.borrow());
-        std::fs::remove_file(&file).unwrap();
         assert_eq!(*wishes.borrow(), [file]);
         drop(listing);
+        std::fs::remove_dir_all(folder).unwrap();
         win.close();
     }
 }

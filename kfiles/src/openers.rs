@@ -120,7 +120,7 @@ impl Program {
     /// Has files of this kind opened by this program from now on. Only for those that nobody has chosen a
     /// program for so far, as Windows guards such a choice. Returns whether it holds.
     pub fn always(&self, kind: &str) -> bool {
-        let Some(class) = self.class().filter(|_| !is_chosen(kind)) else { return false };
+        let Some(class) = self.class().filter(|_| !kit::app::is_chosen(kind)) else { return false };
         let key = format!(r"{OWN}\{kind}");
         let before = registry::string(USER, &key, "");
         registry::set_text(&key, "", &class);
@@ -139,11 +139,6 @@ impl Program {
 
 fn tell_windows() {
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-}
-
-/// Whether somebody has chosen what opens files of this kind. Windows lets no program change that.
-pub fn is_chosen(kind: &str) -> bool {
-    registry::has(USER, &format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{kind}\UserChoice"))
 }
 
 /// What Windows knows about a kind of file.

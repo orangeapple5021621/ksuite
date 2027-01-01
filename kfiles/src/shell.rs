@@ -427,6 +427,13 @@ pub fn show(place: &Path) {
     }
 }
 
+/// Explorer and the windows of other programs go by the same.
+pub fn show_hidden_everywhere(on: bool) {
+    kit::registry::set_number(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "Hidden", if on { 1 } else { 2 });
+    // Somebody who does not answer must not hold up this window.
+    std::thread::spawn(|| unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w!("ShellState").as_ptr() as isize), SMTO_ABORTIFHUNG, 200, None) });
+}
+
 /// None if what it is on does not answer, such as another PC that is switched off.
 pub fn is_folder(path: &Path) -> Option<bool> {
     kit::in_time(Duration::from_secs(2), [path.to_path_buf()], |path| path.is_dir()).next().flatten()

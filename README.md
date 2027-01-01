@@ -426,10 +426,16 @@ stay on. It is off after installing.
   same goes for "Browse For Folder".
 - None of that may ever end in nothing at all. `kpick.dll` falls back to Windows' own window if Files is missing, breaks down or shows
   no window within a few seconds. Folders and drives that do not answer are not waited for (`kit::in_time`).
+- What Windows starts for other programs follows when a file of the suite disappears or comes back: the bar watches its folder
+  (`kshell/src/losses.rs`) and gives back what leads to a missing file, as Windows would not fall back to its own by itself.
 - If virus protection takes the bar away, the desktop gives everything back to Explorer, at the next sign-in too, and says so
-  (`kfiles/src/alone.rs`). Nothing of the suite is ever put back by force.
-- `kfiles --with FILE` asks what opens a file (`kfiles/src/chooser.rs`). "Always" is only offered where nobody has chosen a
-  program yet: Windows guards such a choice, and the suite leaves it alone.
+  (`kfiles/src/alone.rs`). Where Explorer was the desktop all along, the watcher (`give_way` in `ksetup/src/machine.rs`) starts the
+  same program, and its taskbar stops hiding. Nothing of the suite is ever put back by force.
+- What happens when a drive, a disc or a phone is plugged in is decided in `kshell/src/arrivals.rs` on our own desktop, by the choices
+  that Windows keeps for AutoPlay.
+- `kfiles --with FILE` asks what opens a file, and `kfiles --for .ENDING` what opens all of a kind (`kfiles/src/chooser.rs`). "Always" is only offered where nobody has chosen a
+  program yet: Windows guards such a choice, and the suite leaves it alone. Its own page for that
+  opens instead, and the bar does not replace it then (`usurp::open_theirs`).
 - `ksettings --file PATH…` is the window with the properties of files, which Files opens. Other programs still get Windows' own, as that
   one runs inside of them.
 - Without Explorer nobody tells Windows' screen capture which screens and windows there are. Our desktop does (`kfiles/src/screens.rs`).

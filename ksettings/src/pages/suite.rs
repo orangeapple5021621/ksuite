@@ -14,7 +14,7 @@ const OWN: &str = env!("CARGO_PKG_VERSION");
 const NEWS: &str = "https://github.com/orangeapple5021621/ksuite/releases";
 
 pub fn rows() -> Vec<Row> {
-    let Some(program) = kit::sibling("ksetup.exe") else { return Vec::new() };
+    let Some(program) = kit::sibling("ksetup.exe") else { return vec![no_updater()] };
     let comes_by_itself = kit::settings::Settings::load().text("updates") != "no";
     let is_busy = is_busy();
     if is_busy {
@@ -40,6 +40,12 @@ pub fn rows() -> Vec<Row> {
         })
         .note("Shows what Windows gets back, and asks before it begins"),
     ]
+}
+
+/// Virus protection can take the updater, and nobody would notice that nothing new comes any more.
+fn no_updater() -> Row {
+    Row::link("\u{E7BA}", format!("K Suite {OWN} gets no updates"), NEWS)
+        .note("Its updater, ksetup.exe, is missing. Most likely virus protection took it by mistake. Installing K Suite again brings it back, and your settings stay")
 }
 
 fn now(status: &str, is_busy: bool, comes_by_itself: bool, renew: impl Fn(&'static str) + Send + Sync + 'static) -> Row {

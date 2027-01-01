@@ -222,6 +222,28 @@ pub fn from_page(text: &str, get: &dyn Fn(&str) -> Option<Vec<u8>>) -> (Vec<Bloc
 mod tests {
     use super::*;
 
+    const MAIL: &str = "From: =?utf-8?q?J=C3=B6?= <j@x.y>\nTo: b@x.y, \"B, C\" <c@x.y>\nSubject: =?iso-8859-1?B?SGFsbPY=?= again\nDate: Tue, 3 Dec 2024 12:00:00 +0000\nContent-Type: multipart/mixed; boundary=m\n\n--m\nContent-Type: multipart/alternative; boundary=a\n\n--a\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: quoted-printable\n\nplain =E2=82=AC\n> quoted =\n--a\nContent-Type: text/html\n\n<html><head><style>p.x, td > b { color: #f80; margin: 1em 2px; font: bold 12px/1.4 'Arial' } @media print { p { color: red } }</style></head><body bgcolor=#fff><p class=x style='background:url(a.png); width:50%'>page &amp; &#8364; &nbsp;<img src='cid:pic' width=40 height=40><a href=\"mailto:x@y.z?subject=Hi%20there\">write</a><table border=1 width=90%><tr><td colspan=2 rowspan=3>a<td>b</tr><tr><th>c<table><tr><td>inner</table></table><ul><li>one<ol start=3><li>two</ol></ul><pre>  kept\n\tso</pre><!-- note --></body></html>\n--a--\n--m\nContent-Type: application/pdf\nContent-Disposition: attachment; filename*0*=utf-8''a%20; filename*1=\"b.pdf\"\nContent-Transfer-Encoding: base64\n\nAAEC\n--m\nContent-Type: message/rfc822\n\nSubject: Inner\n\nx\n--m--\n";
+    const CARD: &str = "BEGIN:VCARD\nVERSION:3.0\nN:Lee;Ann;M;Dr;\nFN:Ann Lee\nORG:Tea;Shop\nTEL;TYPE=CELL,VOICE:+1 555\nEMAIL;TYPE=work:a@b.c\nADR;TYPE=HOME:;;1 Way;Town;;123;Land\nBDAY:1990-02-30\nNOTE:one\\ntwo\\, three\nPHOTO;ENCODING=b;TYPE=PNG:iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\nitem1.URL;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:https=3A//x.y=\n/z\nEND:VCARD\nBEGIN:VCARD\nFN:Bo\nEND:VCARD\n";
+    const DATES: &str = "BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VTIMEZONE\nTZID:Europe/Berlin\nBEGIN:DAYLIGHT\nTZOFFSETFROM:+0100\nTZOFFSETTO:+0200\nDTSTART:19700329T020000\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\nEND:DAYLIGHT\nEND:VTIMEZONE\nBEGIN:VEVENT\nSUMMARY:Tea\nDTSTART;TZID=Europe/Berlin:20260701T150000\nDURATION:P1DT2H30M\nRRULE:FREQ=MONTHLY;INTERVAL=2;BYDAY=2TU,-1FR;COUNT=5\nEXDATE:20260801\nLOCATION:Here\\, there\nORGANIZER;CN=\"Bo\":mailto:b@x.y\nATTENDEE;PARTSTAT=ACCEPTED;CN=Cy:mailto:c@x.y\nBEGIN:VALARM\nTRIGGER:-PT15M\nEND:VALARM\nEND:VEVENT\nBEGIN:VTODO\nSUMMARY:Cups\nDUE;VALUE=DATE:20260230\nPERCENT-COMPLETE:40\nEND:VTODO\nEND:VCALENDAR\n";
+    const PERSON: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><c:contact xmlns:c=\"http://schemas.microsoft.com/Contact\"><c:NameCollection><c:Name><c:GivenName>Ann</c:GivenName></c:Name></c:NameCollection><c:PhoneNumberCollection><c:PhoneNumber><c:Number>1</c:Number><c:LabelCollection><c:Label>Cellular</c:Label></c:LabelCollection></c:PhoneNumber></c:PhoneNumberCollection></c:contact>";
+
+    /// The round is in the message, so that it can be looked at again.
+    #[test]
+    fn spoilt_files_bring_nothing_down() {
+        for (whole, ending) in [(MAIL, "eml"), (CARD, "vcf"), (DATES, "ics"), (PERSON, "contact")] {
+            assert!(understand(whole.into(), ending, "name").is_some(), "{ending}");
+            let mut read_anyway = 0;
+            for round in 0..4000 {
+                let start = std::time::Instant::now();
+                let file = kit::spoil::spoilt(whole.as_bytes(), round);
+                let read = std::panic::catch_unwind(|| understand(file, ending, "name").map(|book| book.show(&book.home(), &HashMap::new())).is_some());
+                assert!(read.is_ok() && start.elapsed().as_secs() < 2, "{ending}, round {round}, {:?}", start.elapsed());
+                read_anyway += read.unwrap() as u32;
+            }
+            assert!(read_anyway > 50, "{ending}: only {read_anyway} were still read");
+        }
+    }
+
     #[test]
     fn files_are_known_by_what_they_are() {
         let what = |bytes: &[u8], ending: &str| understand(bytes.to_vec(), ending, "name").map(|book| (book.title, book.entries.len()));
