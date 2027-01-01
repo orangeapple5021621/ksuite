@@ -76,12 +76,27 @@ pub use shelf::{Icon, Shelf};
 pub use text::{Align, Style, Text};
 pub use window::{Button, Event, Glass, Hit, View, Win};
 
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
+
 /// Another program of the suite, if it is installed.
 pub fn sibling(name: &str) -> Option<String> {
     let beside = std::env::current_exe().ok()?.with_file_name(name);
     // Task Manager and Notepad also have a copy in Program Files, for Windows to start.
     let path = [beside, settings::folder().join(name)].into_iter().find(|path| path.exists())?;
     Some(path.to_string_lossy().into_owned())
+}
+
+/// Asks about all of these at the same time and answers in their order. None stands for what has not said anything by
+/// `limit`: a folder on a network drive that is switched off can take 20 seconds.
+pub fn in_time<T: Send + 'static, R: Send + 'static>(limit: Duration, all: impl IntoIterator<Item = T>, work: fn(T) -> R) -> impl Iterator<Item = Option<R>> {
+    let until = Instant::now() + limit;
+    let asked: Vec<Receiver<R>> = all.into_iter().map(|one| {
+        let (say, heard) = channel();
+        std::thread::spawn(move || say.send(work(one)));
+        heard
+    }).collect();
+    asked.into_iter().map(move |heard| heard.recv_timeout(until.saturating_duration_since(Instant::now())).ok())
 }
 
 /// How much that is, such as "1.46 KB".
@@ -133,6 +148,20 @@ pub fn show_in_folder(path: &std::path::Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn nobody_waits_for_the_slow_ones() {
+        let start = Instant::now();
+        let slow = |wait: u64| {
+            std::thread::sleep(Duration::from_millis(wait));
+            wait
+        };
+        let heard: Vec<_> = super::in_time(Duration::from_millis(400), [0, 5000, 30, 6000, 1], slow).collect();
+        assert_eq!(heard, [Some(0), None, Some(30), None, Some(1)]);
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
     #[test]
     fn amounts_read_well() {
         assert_eq!([512, 1500, 20 << 30].map(super::amount), ["512 bytes", "1.46 KB", "20.0 GB"]);

@@ -424,6 +424,12 @@ stay on. It is off after installing.
   only, and starts `kfiles --pick`. Older programs, and those that were open before the suite was installed, still make
   Windows' own window; the bar keeps that one invisible, shows Files and hands the choice to it (`kshell/src/dialogs.rs`). The
   same goes for "Browse For Folder".
+- None of that may ever end in nothing at all. `kpick.dll` falls back to Windows' own window if Files is missing, breaks down or shows
+  no window within a few seconds. Folders and drives that do not answer are not waited for (`kit::in_time`).
+- If virus protection takes the bar away, the desktop gives everything back to Explorer, at the next sign-in too, and says so
+  (`kfiles/src/alone.rs`). Nothing of the suite is ever put back by force.
+- `kfiles --with FILE` asks what opens a file (`kfiles/src/chooser.rs`). "Always" is only offered where nobody has chosen a
+  program yet: Windows guards such a choice, and the suite leaves it alone.
 - `ksettings --file PATH…` is the window with the properties of files, which Files opens. Other programs still get Windows' own, as that
   one runs inside of them.
 - Without Explorer nobody tells Windows' screen capture which screens and windows there are. Our desktop does (`kfiles/src/screens.rs`).

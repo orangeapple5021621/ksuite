@@ -427,6 +427,11 @@ pub fn show(place: &Path) {
     }
 }
 
+/// None if what it is on does not answer, such as another PC that is switched off.
+pub fn is_folder(path: &Path) -> Option<bool> {
+    kit::in_time(Duration::from_secs(2), [path.to_path_buf()], |path| path.is_dir()).next().flatten()
+}
+
 /// A folder gets a window of ours, a file its program.
 pub fn show_or_open(win: Win, path: &Path) {
     let is_place = path.is_dir() || path.to_string_lossy().starts_with("::") || archive::opens(path);
@@ -829,24 +834,29 @@ pub struct Drive {
     pub path: PathBuf,
     pub name: String,
     pub free: u64,
+    /// Zero for a network drive that does not answer.
     pub total: u64,
 }
 
 pub fn drives() -> Vec<Drive> {
+    const PATIENCE: Duration = Duration::from_secs(1);
     let letters = unsafe { GetLogicalDrives() };
-    (0..26).filter(|i| letters >> i & 1 == 1).filter_map(|i| {
-        let root = format!("{}:\\", (b'A' + i as u8) as char);
-        let (path, mut label) = (HSTRING::from(&root), [0u16; 64]);
-        let (mut free, mut total) = (0, 0);
-        unsafe {
-            // Leaves out empty card readers and disc drives.
-            GetDiskFreeSpaceExW(&path, None, Some(&mut total), Some(&mut free)).ok()?;
-            let _ = GetVolumeInformationW(&path, Some(&mut label), None, None, None, None);
-        }
-        let label = String::from_utf16_lossy(&label).trim_end_matches('\0').to_string();
-        let name = if label.is_empty() { "Disk".into() } else { label };
-        Some(Drive { path: PathBuf::from(&root), name: format!("{name} ({})", &root[..2]), free, total })
-    }).collect()
+    let roots: Vec<String> = (0..26).filter(|i| letters >> i & 1 == 1).map(|i| format!("{}:\\", (b'A' + i as u8) as char)).collect();
+    let silent = |root: String| Drive { path: PathBuf::from(&root), name: format!("Disk ({})", &root[..2]), free: 0, total: 0 };
+    kit::in_time(PATIENCE, roots.clone(), drive_at).zip(roots).filter_map(|(drive, root)| drive.unwrap_or_else(|| Some(silent(root)))).collect()
+}
+
+fn drive_at(root: String) -> Option<Drive> {
+    let (path, mut label) = (HSTRING::from(&root), [0u16; 64]);
+    let (mut free, mut total) = (0, 0);
+    unsafe {
+        // Leaves out empty card readers and disc drives.
+        GetDiskFreeSpaceExW(&path, None, Some(&mut total), Some(&mut free)).ok()?;
+        let _ = GetVolumeInformationW(&path, Some(&mut label), None, None, None, None);
+    }
+    let label = String::from_utf16_lossy(&label).trim_end_matches('\0').to_string();
+    let name = if label.is_empty() { "Disk".into() } else { label };
+    Some(Drive { path: PathBuf::from(&root), name: format!("{name} ({})", &root[..2]), free, total })
 }
 
 #[cfg(test)]

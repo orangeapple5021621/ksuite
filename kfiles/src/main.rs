@@ -1,9 +1,11 @@
 #![windows_subsystem = "windows"]
 
+mod alone;
 mod archive;
 mod ask;
 mod bin;
 mod board;
+mod chooser;
 mod desk;
 mod entries;
 mod folder;
@@ -30,9 +32,13 @@ use ask::Ask;
 use kit::{Event, Win};
 use kpick::place::Place;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::Arc;
+use std::time::Duration;
 use view::{Files, Taste};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// The size of the window in which files are chosen for another program.
@@ -56,6 +62,10 @@ fn main() {
             start();
             board::run();
         }
+        ["--alone"] => {
+            start();
+            alone::make_room();
+        }
         ["--learn-desktop"] => {
             start();
             board::learn();
@@ -64,6 +74,14 @@ fn main() {
         ["--desk-shot", out] => {
             start();
             desk::shot(out);
+        }
+        ["--with", file] => {
+            start();
+            chooser::show(std::path::absolute(file).unwrap_or(file.into()));
+        }
+        ["--with-shot", file, out] => {
+            start();
+            chooser::shot(file.into(), out);
         }
         // Windows adds a word of its own.
         ["--host", ..] => host(),
@@ -86,6 +104,7 @@ fn folder_named(text: &str) -> PathBuf {
 
 /// Lets the user choose files for another program, which reads the answer when this one ends.
 fn pick() {
+    let has_come_up = come_up_or_leave();
     let settings = start();
     let mut request = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut request);
@@ -106,8 +125,23 @@ fn pick() {
     win.tell(Event::User(view::START, 0, 0));
     shell::accept_drops(win, drops);
     win.show(SW_SHOWNORMAL);
+    has_come_up.store(true, Relaxed);
     win.focus();
     kit::window::run();
+}
+
+/// Whatever may hold the window up, whoever asked for it gets Windows' own once this one has ended.
+fn come_up_or_leave() -> Arc<AtomicBool> {
+    const PATIENCE: Duration = Duration::from_secs(6);
+    let has_come_up = Arc::new(AtomicBool::new(false));
+    let has = has_come_up.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PATIENCE);
+        if !has.load(Relaxed) {
+            let _ = unsafe { TerminateProcess(GetCurrentProcess(), 1) };
+        }
+    });
+    has_come_up
 }
 
 /// Windows starts this for a program that wants a folder window.

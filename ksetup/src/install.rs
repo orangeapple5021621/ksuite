@@ -58,6 +58,8 @@ pub const TUNED_KEPT: &str = "tuned kept.txt";
 /// Where new versions are fetched to, and in it the files that one has replaced until it runs.
 pub const UPDATE: &str = "update";
 pub const BEFORE: &str = "before";
+/// Says there what was in the way of the last update.
+const PROBLEM: &str = "problem.txt";
 const CLEARING: &str = "Clearing out what nobody needs";
 const RETURNING: &str = "Giving Windows its own versions back";
 
@@ -284,9 +286,13 @@ pub fn has_the_engine_ended(home: &Path) -> bool {
 fn swap_files(bundle: &Bundle, home: &Path, fresh: &Path) -> Outcome {
     let before = home.join(UPDATE).join(BEFORE);
     stop_the_bar(home);
-    let Ok(exchange) = files::exchange(fresh, home, &before, &names(bundle)) else {
-        start(&home.join(BAR));
-        return Outcome::Failed;
+    let exchange = match files::exchange(fresh, home, &before, &names(bundle)) {
+        Ok(exchange) => exchange,
+        Err(problem) => {
+            let _ = std::fs::write(home.join(UPDATE).join(PROBLEM), problem.to_string());
+            start(&home.join(BAR));
+            return Outcome::Failed;
+        }
     };
     introduce(home);
     start(&home.join(BAR));

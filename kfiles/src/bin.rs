@@ -195,7 +195,7 @@ pub fn watch(win: Win, message: u32) -> Vec<Watch> {
         // It appears with the first file that is thrown away on that disk.
         Watch::new(&all.join(&user), win, message).or_else(|| Watch::new(&all, win, message))
     };
-    shell::drives().into_iter().filter_map(own).collect()
+    shell::drives().into_iter().filter(|drive| drive.total > 0).filter_map(own).collect()
 }
 
 #[cfg(test)]

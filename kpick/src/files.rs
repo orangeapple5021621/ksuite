@@ -5,6 +5,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
@@ -14,6 +15,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// A window has this property while it shows Windows' own window on purpose.
+pub const WINDOWS_OWN: PCWSTR = w!("ksuite: Windows' own");
 
 pub enum Answer {
     /// The number of the chosen file type and the files.
@@ -135,8 +139,11 @@ fn start(request: &str) -> Option<Child> {
     Some(files)
 }
 
-/// Waits for the end of the answer and handles this thread's window messages meanwhile.
+/// Waits for the end of the answer and handles this thread's window messages meanwhile. Gives up if Files never shows:
+/// whoever asked would only see a program that no longer reacts.
 fn wait(files: &mut Child) -> Option<String> {
+    const PATIENCE: Duration = Duration::from_secs(8);
+    const LOOK_AGAIN: u32 = 200;
     let mut answers = files.stdout.take()?;
     let reading = std::thread::Builder::new().spawn(move || {
         let mut text = String::new();
@@ -147,8 +154,14 @@ fn wait(files: &mut Child) -> Option<String> {
         return None;
     };
     let done = [HANDLE(reading.as_raw_handle())];
+    let (start, mut is_shown) = (Instant::now(), false);
     unsafe {
-        while MsgWaitForMultipleObjectsEx(Some(&done), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0 {
+        while MsgWaitForMultipleObjectsEx(Some(&done), if is_shown { INFINITE } else { LOOK_AGAIN }, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0 {
+            is_shown = is_shown || has_window(files.id());
+            if !is_shown && start.elapsed() > PATIENCE {
+                let _ = files.kill();
+                return None;
+            }
             let mut message = MSG::default();
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                 if message.message == WM_QUIT {
@@ -165,6 +178,18 @@ fn wait(files: &mut Child) -> Option<String> {
     let text = reading.join().ok().flatten();
     let _ = files.wait();
     text
+}
+
+/// Whether this process shows a window.
+fn has_window(process: u32) -> bool {
+    unsafe extern "system" fn look(window: HWND, wanted: LPARAM) -> BOOL {
+        let mut process = 0;
+        unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+        let is_it = process as isize == wanted.0 && unsafe { IsWindowVisible(window) }.as_bool();
+        (!is_it).into()
+    }
+    // It stops at the first one and calls that a failure.
+    unsafe { EnumWindows(Some(look), LPARAM(process as isize)) }.is_err()
 }
 
 fn read(text: &str) -> Answer {

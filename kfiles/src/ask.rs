@@ -5,6 +5,7 @@ use crate::folder::Entry;
 use crate::shell::known_folder;
 use kit::Input;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use windows::Win32::Foundation::{HWND, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
@@ -12,6 +13,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::Shell::FOLDERID_Downloads;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// The window only shows once it is clear where it starts, and until then it looks as if nothing happened.
+const PATIENCE: Duration = Duration::from_secs(2);
 const CANCELLED: &str = "cancelled\n";
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -107,7 +110,9 @@ impl Ask {
         let is_kept = |folder: &PathBuf| !folder.starts_with(std::env::temp_dir());
         let last = memory().into_iter().find(|(program, _)| *program == self.program).map(|(_, folder)| folder).filter(is_kept);
         let folders = [Some(self.folder.clone()), last, Some(self.usual.clone()), known_folder(&FOLDERID_Downloads)];
-        folders.into_iter().flatten().find(|folder| folder.is_dir()).unwrap_or_else(|| "C:\\".into())
+        let folders: Vec<PathBuf> = folders.into_iter().flatten().collect();
+        let mut there = kit::in_time(PATIENCE, folders.clone(), |folder| folder.is_dir()).zip(folders);
+        there.find_map(|(is_there, folder)| is_there?.then_some(folder)).unwrap_or_else(|| "C:\\".into())
     }
 
     /// What the folder is for, if the program says so.

@@ -10,6 +10,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::Common::{COMDLG_FILTERSPEC, ITEMIDLIST};
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, RemovePropW, SetPropW, GA_ROOT};
 
 #[implement(IFileOpenDialog, IFileDialog2, IFileDialogCustomize)]
 pub struct Opener(pub State);
@@ -93,7 +94,7 @@ impl State {
         self.chosen.take();
         let options = unsafe { self.windows.GetOptions() }.unwrap_or_default();
         if self.custom.get() {
-            return unsafe { self.windows.Show(Some(owner)) };
+            return self.show_windows(owner);
         }
         loop {
             match files::ask(owner, &self.request(owner, options)) {
@@ -111,9 +112,18 @@ impl State {
                     self.chosen.take();
                 }
                 Answer::Cancelled => return Err(HRESULT::from_win32(ERROR_CANCELLED.0).into()),
-                Answer::None => return unsafe { self.windows.Show(Some(owner)) },
+                Answer::None => return self.show_windows(owner),
             }
         }
+    }
+
+    /// The bar would put Files in the place of this one as well, if the window that asks did not say otherwise.
+    fn show_windows(&self, owner: HWND) -> Result<()> {
+        let asks = unsafe { GetAncestor(owner, GA_ROOT) };
+        let _ = unsafe { SetPropW(asks, files::WINDOWS_OWN, Some(HANDLE(1 as *mut _))) };
+        let result = unsafe { self.windows.Show(Some(owner)) };
+        let _ = unsafe { RemovePropW(asks, files::WINDOWS_OWN) };
+        result
     }
 
     /// Programs may look at the choice and send the user back for another.

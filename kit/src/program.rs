@@ -1,7 +1,8 @@
 //! What a program file says about itself.
 
+use std::path::Path;
 use windows::core::*;
-use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
+use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_VIRUS_DELETED, ERROR_VIRUS_INFECTED, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::Storage::FileSystem::*;
@@ -16,6 +17,13 @@ pub fn path_of(id: u32) -> String {
         let _ = CloseHandle(process);
         read.map_or(String::new(), |_| String::from_utf16_lossy(&path[..length as usize]))
     }
+}
+
+/// Virus protection has removed this file or lets nobody have it. Somebody who only has it open at the moment does not count.
+pub fn is_taken(file: &Path) -> bool {
+    let is_about_a_virus = |code: i32| [ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED].iter().any(|known| known.0 as i32 == code);
+    let read = std::fs::File::open(file).and_then(|mut file| std::io::Read::read(&mut file, &mut [0]));
+    read.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error().is_some_and(is_about_a_virus))
 }
 
 /// The id of the user this program runs for, as Windows writes it.

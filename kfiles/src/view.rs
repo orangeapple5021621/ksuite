@@ -261,7 +261,7 @@ pub fn first_folder() -> PathBuf {
     let wanted = settings.text("files start");
     let named = places::all().into_iter().find(|p| p.name.eq_ignore_ascii_case(wanted)).map(|p| p.path);
     let path = named.unwrap_or_else(|| PathBuf::from(wanted));
-    if path.is_dir() { path } else { std::env::var("USERPROFILE").unwrap_or_default().into() }
+    if shell::is_folder(&path) == Some(true) { path } else { std::env::var("USERPROFILE").unwrap_or_default().into() }
 }
 
 fn name_of(folder: &Path) -> String {
@@ -1130,7 +1130,8 @@ impl Files {
         let text = expand(text.trim().trim_matches('"'));
         let path = PathBuf::from(if text.ends_with(':') { format!("{text}\\") } else { text });
         self.field = None;
-        if path.is_dir() || self.ask.is_none() && (bin::is(&path) || phone::is(&path) || archive::split(&path).is_some_and(|(archive, inside)| !inside.is_empty() || archive::opens(&archive))) {
+        let Some(is_folder) = shell::is_folder(&path) else { return self.problem = Some(format!("{} does not answer", path.display())) };
+        if is_folder || self.ask.is_none() && (bin::is(&path) || phone::is(&path) || archive::split(&path).is_some_and(|(archive, inside)| !inside.is_empty() || archive::opens(&archive))) {
             self.go(win, tidy(&path));
         } else if self.ask.is_some() {
             self.go_near(win, &path);
@@ -1332,7 +1333,7 @@ impl Files {
                 }
                 return;
             }
-            (Some(Field::Path(input)), Some(Hot::Path)) => return input.click(&mut self.text, PLAIN, path_area(0.0).x + 14.0, x),
+            (Some(Field::Path(input)), Some(Hot::Path)) => return input.click(&mut self.text, PLAIN, SIDE + 96.0, x),
             (Some(Field::Name(..)), _) => self.finish_rename(win),
             _ => self.field = None,
         }
@@ -1489,8 +1490,20 @@ fn look_for_phones(win: Win) {
     });
 }
 
-fn path_area(w: f32) -> Rect {
-    Rect::new(SIDE + 82.0, HEADER / 2.0 - 16.0, (w - SIDE - 82.0 - 386.0).max(60.0), 32.0)
+/// Where the path is, and where the search. In a narrow window that one is only a sign until it is wanted, and then
+/// it takes the room of the path.
+fn head_areas(w: f32, is_searching: bool) -> (Rect, Rect) {
+    const FIELD: f32 = 196.0;
+    const PATH: f32 = 150.0;
+    let (left, right, y) = (SIDE + 82.0, w - 176.0, HEADER / 2.0 - 16.0);
+    let is_narrow = right - left < FIELD + PATH;
+    let wide = match is_narrow {
+        true if is_searching => right - left,
+        true => 36.0,
+        false => FIELD,
+    };
+    let search = Rect::new(right - wide, y, wide, 32.0);
+    (Rect::new(left, y, (search.x - 14.0 - left).max(0.0), 32.0), search)
 }
 
 impl View for Files {
@@ -1773,8 +1786,11 @@ impl Files {
         c.fill(Rect::new(SIDE, 0.0, w - SIDE, HEADER - 2.0), 0.0, theme::sheet());
         self.icon_button(c, SIDE + 28.0, "\u{E76B}", 13.0, Hot::Back, !self.past.is_empty());
         self.icon_button(c, SIDE + 60.0, "\u{E76C}", 13.0, Hot::Forward, !self.future.is_empty());
-        self.crumbs(c, path_area(w));
-        self.finder(c, Rect::new(w - 372.0, HEADER / 2.0 - 16.0, 196.0, 32.0));
+        let (path, search) = head_areas(w, matches!(self.field, Some(Field::Find)) || !self.find.is_empty());
+        if path.w > 0.0 {
+            self.crumbs(c, path);
+        }
+        self.finder(c, search);
         self.icon_button(c, w - 152.0, if self.taste.grid { "\u{E8FD}" } else { "\u{F0E2}" }, 15.0, Hot::Layout, true);
         match self.ask {
             Some(_) => self.icon_button(c, w - 102.0, "\u{E8F4}", 14.0, Hot::NewFolder, true),
@@ -1797,7 +1813,7 @@ impl Files {
         let mut room = area.w - 24.0;
         for (i, name) in names.iter().enumerate() {
             let style = if i == 0 { TITLE } else { PLAIN };
-            let each = self.text.width(name, style).min(220.0) + 16.0;
+            let each = (self.text.width(name, style).min(220.0) + 16.0).min(area.w);
             if i > 0 && each + 12.0 > room {
                 break;
             }
@@ -1836,7 +1852,7 @@ impl Files {
             } else {
                 text.draw_fit(c, find.text(), PLAIN, (inner.x, inner.centre().1 - 0.5), inner.w, theme::ink());
             }
-        } else {
+        } else if inner.w > 0.0 {
             self.text.draw(c, "Search", PLAIN, (inner.x, inner.centre().1 - 0.5), Align::Left, theme::faint());
         }
         if !self.find.is_empty() {
@@ -2224,7 +2240,7 @@ pub fn draw_band(c: &mut Canvas, band: Option<Rect>) {
     }
 }
 
-/// `--shot FOLDER grid|list|save|open|find:TEXT FILE`: draws the window without showing it.
+/// `--shot FOLDER grid|list|narrow|save|open|find:TEXT FILE`: draws the window without showing it.
 pub fn shot(folder: &Path, layout: &str, out: &str) {
     kit::settings::Settings::load();
     let win = Win { hwnd: HWND::default() };
@@ -2243,7 +2259,8 @@ pub fn shot(folder: &Path, layout: &str, out: &str) {
         std::thread::sleep(Duration::from_millis(1500));
         files.event(win, Event::User(FOUND, 0, 0));
     }
-    let mut canvas = Canvas::new(1060, 660);
+    let (w, h) = if layout == "narrow" { (620, 420) } else { (1060, 660) };
+    let mut canvas = Canvas::new(w, h);
     let start = Instant::now();
     files.draw(&mut canvas, 0.0, false);
     files.choose_only(1);
@@ -2679,6 +2696,16 @@ mod tests {
         let [first, second] = files.label("a very long name that never fits on two lines of a tile (final) v2.blend");
         assert!(first.starts_with("a very") && second.ends_with("2.blend") && second.contains('\u{2026}'), "{first} / {second}");
         assert!(files.text.width(&first, LABEL) < TILE.0 && files.text.width(&second, LABEL) < TILE.0);
+    }
+
+    #[test]
+    fn the_path_and_the_search_never_lie_over_each_other() {
+        for w in [620.0, 700.0, 808.0, 900.0, 1400.0] {
+            for is_searching in [false, true] {
+                let (path, search) = head_areas(w, is_searching);
+                assert!(path.right() <= search.x && search.right() <= w - 176.0 && (path.w > 90.0 || is_searching), "{w}: {path:?} {search:?}");
+            }
+        }
     }
 
     #[test]

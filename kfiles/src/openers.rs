@@ -2,10 +2,12 @@
 
 use crate::shell::data_of;
 use kit::popup::{Item, More};
-use kit::registry::{self, CLASSES};
+use kit::registry::{self, CLASSES, USER};
 use kit::{Sprite, Win};
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use windows::core::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::*;
@@ -13,21 +15,22 @@ use windows::Win32::UI::Shell::*;
 /// The numbers of the menu's entries.
 const FIRST: u32 = 60;
 const MOST: usize = 16;
+const OTHER: u32 = FIRST + MOST as u32;
 const PICTURE: i32 = 16;
+/// Where programs and endings of this user are written down for everybody to read.
+const OWN: &str = r"Software\Classes";
 
 thread_local!(static FOUND: RefCell<Vec<IAssocHandler>> = const { RefCell::new(Vec::new()) });
 
-/// Turns Windows' entry that asks for a program into a menu of those that fit. Windows' own question comes last, as
-/// it is the only way to say what opens such files from now on.
+/// Turns Windows' entry that asks for a program into a menu of those that fit, and our question for any other.
 pub fn dress(asks: &mut Item, files: &[PathBuf]) {
     let [file] = files else { return };
     let Some(kind) = file.extension().map(|kind| format!(".{}", kind.to_string_lossy())) else { return };
-    let (id, name) = (asks.id, "Something else\u{2026}");
     asks.name = "Open with".into();
     asks.more = More::Later(Box::new(move || {
         let found = fitting(&kind);
-        let programs = found.iter().zip(FIRST..).map(|(program, id)| Item { picture: picture(program), ..Item::new(id, called(program)) });
-        let items = programs.chain((!found.is_empty()).then(Item::line)).chain([Item::new(id, name).glyph("\u{E712}")]).collect();
+        let programs = found.iter().zip(FIRST..).map(|(program, id)| Item { picture: picture(program, PICTURE), ..Item::new(id, called(program)) });
+        let items = programs.chain((!found.is_empty()).then(Item::line)).chain([Item::new(OTHER, "Something else\u{2026}").glyph("\u{E712}")]).collect();
         FOUND.set(found);
         items
     }));
@@ -35,8 +38,17 @@ pub fn dress(asks: &mut Item, files: &[PathBuf]) {
 
 /// Opens the files with the program behind this entry. Returns false if it is none of these.
 pub fn picked(win: Win, id: u32, files: &[PathBuf]) -> bool {
+    if let (OTHER, [file]) = (id, files) {
+        let _ = std::env::current_exe().and_then(|own| Command::new(own).arg("--with").arg(file).spawn());
+        return true;
+    }
     let program = FOUND.with_borrow(|found| id.checked_sub(FIRST).and_then(|at| found.get(at as usize)).cloned());
     let Some(program) = program else { return false };
+    open(win, &program, files);
+    true
+}
+
+fn open(win: Win, program: &IAssocHandler, files: &[PathBuf]) {
     // Windows starts packaged apps through Explorer here, too.
     let app = Some(unsafe { taken(program.GetName()) }).filter(|name| name.contains('!') && kit::sight::is_desktop_ours());
     if let Some((app, file)) = app.zip(files.first()) {
@@ -44,32 +56,154 @@ pub fn picked(win: Win, id: u32, files: &[PathBuf]) -> bool {
     } else if let Ok(files) = data_of(win, files) {
         let _ = unsafe { program.Invoke(&files) };
     }
-    true
 }
 
-/// Those that Windows recommends, and those that say they can. Without any, those that take whatever they get.
-fn fitting(kind: &str) -> Vec<IAssocHandler> {
-    let mut all = listed(kind, ASSOC_FILTER_RECOMMENDED);
-    let (mut able, mut general) = (Vec::new(), Vec::new());
-    for program in listed(kind, ASSOC_FILTER_NONE) {
-        match supports(&program, kind) {
-            Some(true) => able.push(program),
-            None => general.push(program),
-            _ => {}
+/// A program to open a file with.
+#[derive(Clone)]
+pub enum Program {
+    Known(IAssocHandler),
+    /// Somebody picked its file, and nobody else knows it.
+    File(PathBuf),
+}
+
+impl Program {
+    pub fn called(&self) -> String {
+        match self {
+            Self::Known(program) => called(program),
+            Self::File(file) => {
+                let name = || file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                kit::program::description(&file.to_string_lossy()).filter(|name| !name.trim().is_empty()).unwrap_or_else(name)
+            }
         }
     }
-    all.extend(able);
-    let mut all = if all.is_empty() { general } else { all };
-    // Some are known under several classes.
-    let mut names = Vec::new();
-    all.retain(|program| {
+
+    pub fn picture(&self, size: i32) -> Option<Sprite> {
+        match self {
+            Self::Known(program) => picture(program, size),
+            Self::File(file) => kit::icon::of_program(&file.to_string_lossy(), size),
+        }
+    }
+
+    pub fn open(&self, win: Win, file: &Path) -> bool {
+        match self {
+            Self::Known(program) => {
+                open(win, program, &[file.into()]);
+                true
+            }
+            Self::File(program) => {
+                let folder = file.parent().unwrap_or(file);
+                Command::new(program).raw_arg(format!("\"{}\"", file.display())).current_dir(folder).spawn().is_ok()
+            }
+        }
+    }
+
+    /// The name under which Windows keeps how this program opens files.
+    fn class(&self) -> Option<String> {
+        match self {
+            Self::Known(program) => {
+                let named: IObjectWithProgID = program.cast().ok()?;
+                let class = Some(unsafe { taken(named.GetProgID()) }).filter(|class| !class.is_empty());
+                // It has none if Windows knows the program only by its file.
+                class.or_else(|| Self::File(unsafe { taken(program.GetName()) }.into()).class())
+            }
+            Self::File(file) => {
+                let class = format!(r"Applications\{}", file.file_name().filter(|_| file.is_absolute())?.to_string_lossy());
+                let command = format!(r"{class}\shell\open\command");
+                if registry::text(CLASSES, &command, "").is_none() {
+                    registry::set_text(&format!(r"{OWN}\{command}"), "", &format!("\"{}\" \"%1\"", file.display()));
+                }
+                Some(class)
+            }
+        }
+    }
+
+    /// Has files of this kind opened by this program from now on. Only for those that nobody has chosen a
+    /// program for so far, as Windows guards such a choice. Returns whether it holds.
+    pub fn always(&self, kind: &str) -> bool {
+        let Some(class) = self.class().filter(|_| !is_chosen(kind)) else { return false };
+        let key = format!(r"{OWN}\{kind}");
+        let before = registry::string(USER, &key, "");
+        registry::set_text(&key, "", &class);
+        tell_windows();
+        let holds = asked(ASSOCSTR_PROGID, kind).is_some_and(|now| now.eq_ignore_ascii_case(&class));
+        if !holds {
+            match before {
+                Some(before) => registry::set_text(&key, "", &before),
+                None => registry::forget(&key, ""),
+            }
+            tell_windows();
+        }
+        holds
+    }
+}
+
+fn tell_windows() {
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+}
+
+/// Whether somebody has chosen what opens files of this kind. Windows lets no program change that.
+pub fn is_chosen(kind: &str) -> bool {
+    registry::has(USER, &format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{kind}\UserChoice"))
+}
+
+/// What Windows knows about a kind of file.
+fn asked(what: ASSOCSTR, kind: &str) -> Option<String> {
+    let (mut units, mut length) = ([0u16; 520], 520);
+    let asked = unsafe { AssocQueryStringW(ASSOCF_NONE, what, &HSTRING::from(kind), None, Some(PWSTR(units.as_mut_ptr())), &mut length) };
+    asked.is_ok().then(|| String::from_utf16_lossy(&units[..(length as usize).saturating_sub(1).min(520)]))
+}
+
+/// The programs of this PC, by what they say about a kind of file.
+#[derive(Default)]
+pub struct Programs {
+    pub able: Vec<Program>,
+    /// Those that say nothing.
+    pub others: Vec<Program>,
+    /// Those that name what they open, and this is not among it.
+    pub unable: Vec<Program>,
+}
+
+pub fn all(kind: &str) -> Programs {
+    let (mut able, mut names) = (able(kind), Vec::new());
+    keep_new(&mut able, &mut names);
+    let mut rest = listed(kind, ASSOC_FILTER_NONE);
+    keep_new(&mut rest, &mut names);
+    rest.sort_by_cached_key(|program| called(program).to_lowercase());
+    let (unable, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(|program| supports(program, kind).is_some());
+    let [able, others, unable] = [able, others, unable].map(|programs| programs.into_iter().map(Program::Known).collect());
+    Programs { able, others, unable }
+}
+
+/// The one that opens this kind now, those that Windows recommends, and those that say they can.
+fn able(kind: &str) -> Vec<IAssocHandler> {
+    let (now, mut all) = (asked(ASSOCSTR_EXECUTABLE, kind).unwrap_or_default(), listed(kind, ASSOC_FILTER_NONE));
+    let is_now = |program: &IAssocHandler| !now.is_empty() && unsafe { taken(program.GetName()) }.eq_ignore_ascii_case(&now);
+    all.retain(|program| is_now(program) || supports(program, kind) == Some(true));
+    all.splice(0..0, listed(kind, ASSOC_FILTER_RECOMMENDED));
+    all.sort_by_key(|program| !is_now(program));
+    all
+}
+
+/// Those that can open this kind. Without any, those that take whatever they get.
+fn fitting(kind: &str) -> Vec<IAssocHandler> {
+    let mut all = able(kind);
+    if all.is_empty() {
+        all = listed(kind, ASSOC_FILTER_NONE);
+        all.retain(|program| supports(program, kind).is_none());
+    }
+    keep_new(&mut all, &mut Vec::new());
+    all.truncate(MOST);
+    all
+}
+
+/// Some are known under several classes.
+fn keep_new(programs: &mut Vec<IAssocHandler>, names: &mut Vec<String>) {
+    programs.retain(|program| {
         let name = called(program);
-        let is_new = !name.is_empty() && !names.contains(&name);
+        let is_new = !name.is_empty() && !names.contains(&name) && !is_gone(program);
         names.push(name);
         is_new
     });
-    all.truncate(MOST);
-    all
 }
 
 fn listed(kind: &str, which: ASSOC_FILTER) -> Vec<IAssocHandler> {
@@ -81,6 +215,10 @@ fn listed(kind: &str, which: ASSOC_FILTER) -> Vec<IAssocHandler> {
             let Some(program) = next[0].take() else { break };
             all.push(program);
         }
+    }
+    // Files that nothing is known for come to us with the question what opens them, which looks as if we could.
+    if !crate::archive::opens(Path::new(&format!("a{kind}"))) {
+        all.retain(|program| !unsafe { taken(program.GetName()) }.to_lowercase().ends_with(r"\kfiles.exe"));
     }
     all
 }
@@ -103,15 +241,26 @@ fn called(program: &IAssocHandler) -> String {
     unsafe { taken(program.GetUIName()) }
 }
 
-fn picture(program: &IAssocHandler) -> Option<Sprite> {
+/// The file with its icon.
+fn place(program: &IAssocHandler) -> String {
     let (mut file, mut number) = (PWSTR::null(), 0);
-    let (place, name) = unsafe {
-        let place = program.GetIconLocation(&mut file, &mut number).and_then(|_| if file.is_null() { Err(Error::empty()) } else { Ok(file) });
-        (taken(place), taken(program.GetName()))
-    };
-    let own = |path: &str| kit::icon::of_program(path, PICTURE);
-    // Apps from the Store give a line that only Windows can read, and are known by their name instead.
-    own(&place).or_else(|| own(&name)).or_else(|| kit::icon::load(&format!(r"shell:AppsFolder\{name}"), PICTURE))
+    unsafe { taken(program.GetIconLocation(&mut file, &mut number).and_then(|_| if file.is_null() { Err(Error::empty()) } else { Ok(file) })) }
+}
+
+/// Some leave their entry behind when they are removed.
+fn is_gone(program: &IAssocHandler) -> bool {
+    let place = place(program);
+    let place = Path::new(&place);
+    place.is_absolute() && std::fs::symlink_metadata(place).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn picture(program: &IAssocHandler, size: i32) -> Option<Sprite> {
+    let (place, name) = (place(program), unsafe { taken(program.GetName()) });
+    let own = |path: &str| kit::icon::of_program(path, size);
+    let app = || Some(kit::app::find(&name).icon).filter(|icon| !icon.is_empty());
+    // Apps from the Store give a line that only Windows can read, and are known by their name instead. Some are
+    // named by a file that only leads to them.
+    own(&place).or_else(|| own(&name)).or_else(|| own(&kit::link::ahead(Path::new(&place))?)).or_else(|| kit::icon::load(&app()?, size))
 }
 
 #[cfg(test)]
@@ -125,7 +274,7 @@ mod tests {
         dress(&mut asks, &[r"C:\a.txt".into()]);
         let More::Later(find) = std::mem::take(&mut asks.more) else { panic!() };
         let items = find();
-        assert!(items.len() > 2 && items.last().unwrap().id == 500 && items[0].id == FIRST && !items[0].name.is_empty(), "{:?}", items.iter().map(|item| &item.name).collect::<Vec<_>>());
+        assert!(items.len() > 2 && items.last().unwrap().id == OTHER && items[0].id == FIRST && !items[0].name.is_empty(), "{:?}", items.iter().map(|item| &item.name).collect::<Vec<_>>());
         dress(&mut asks, &[r"C:\a.txt".into(), r"C:\b.txt".into()]);
         assert!(matches!(asks.more, More::None));
     }

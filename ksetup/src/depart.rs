@@ -3,10 +3,11 @@
 //! which leave everything about the files as it is.
 
 use crate::ban::claim_backup_rights;
+use kit::program::is_taken;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use windows::core::*;
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SHARING_VIOLATION, ERROR_VIRUS_DELETED, ERROR_VIRUS_INFECTED, HANDLE};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SHARING_VIOLATION, HANDLE};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -86,17 +87,7 @@ fn look(file: &Path, stand: Stand) -> There {
 }
 
 fn can_be_read(file: &Path) -> bool {
-    file.is_dir() || read_one(file).is_ok()
-}
-
-fn read_one(file: &Path) -> std::io::Result<usize> {
-    std::fs::File::open(file)?.read(&mut [0])
-}
-
-/// Virus protection has removed it or lets nobody have it. Somebody who only has it open at the moment does not count.
-pub fn is_taken(file: &Path) -> bool {
-    let is_about_a_virus = |code: i32| [ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED].iter().any(|known| known.0 as i32 == code);
-    read_one(file).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error().is_some_and(is_about_a_virus))
+    file.is_dir() || std::fs::File::open(file).and_then(|mut file| file.read(&mut [0])).is_ok()
 }
 
 /// Whether nothing of ours is under this name any more, although Windows' own had to leave it.

@@ -63,8 +63,10 @@ pub fn all() -> Vec<Place> {
     places.push(place("Recycle Bin".into(), crate::bin::PLACE.into(), "\u{E74D}", Kind::Bin));
     places.extend(crate::phone::names().into_iter().map(|(name, path)| place(name, path, "\u{E8EA}", Kind::Phone)));
     for drive in drives() {
-        let full = 1.0 - drive.free as f32 / drive.total.max(1) as f32;
-        let note = format!("{} free", kit::amount(drive.free));
+        let (full, note) = match drive.total {
+            0 => (0.0, "Does not answer".into()),
+            total => (1.0 - drive.free as f32 / total as f32, format!("{} free", kit::amount(drive.free))),
+        };
         places.push(Place { name: drive.name, path: drive.path, glyph: "\u{EDA2}", kind: Kind::Drive(full), note });
     }
     places

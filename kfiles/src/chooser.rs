@@ -1,0 +1,397 @@
+//! Asks which program should open a file, where Windows would ask itself.
+
+use crate::openers::{self, Program, Programs};
+use crate::shell;
+use kit::window::key_down;
+use kit::{theme, Align, Button, Canvas, Event, Hit, Rect, Scroll, Spring, Sprite, Style, Text, Win};
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use windows::core::*;
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+const WIDE: i32 = 440;
+const TALL: i32 = 560;
+const EDGE: f32 = 24.0;
+const HEAD: f32 = 92.0;
+const FOOT: f32 = 84.0;
+const ROW: f32 = 48.0;
+const PICTURE: f32 = 28.0;
+const TITLE: Style = Style::ui(18.0, 650);
+const PLAIN: Style = Style::ui(13.5, 450);
+const SMALL: Style = Style::ui(12.5, 450);
+const STRONG: Style = Style::ui(14.0, 600);
+const MARKS: [(usize, &[u8], &str, &str); 13] = [
+    (0, b"PK\x03\x04", "a zip archive", ".zip"),
+    (0, b"%PDF", "a PDF", ".pdf"),
+    (0, b"\x89PNG", "a picture", ".png"),
+    (0, b"\xFF\xD8\xFF", "a picture", ".jpg"),
+    (0, b"GIF8", "a picture", ".gif"),
+    (0, b"ID3", "music", ".mp3"),
+    (0, b"fLaC", "music", ".flac"),
+    (0, b"OggS", "sound", ".ogg"),
+    (0, b"Rar!", "an archive", ".rar"),
+    (0, b"7z\xBC\xAF", "an archive", ".7z"),
+    (0, b"\x1F\x8B", "an archive", ".gz"),
+    (4, b"ftyp", "a film", ".mp4"),
+    (0, b"MZ", "a program, so be careful with it", ""),
+];
+
+/// What a file really is, whatever it is called: words for it, and an ending whose programs open such files.
+fn inside(start: &[u8]) -> Option<(&'static str, &'static str)> {
+    if let Some((_, _, words, kind)) = MARKS.iter().find(|(at, mark, ..)| start.get(*at..).is_some_and(|rest| rest.starts_with(mark))) {
+        return Some((words, kind));
+    }
+    // The last letter may be cut in half.
+    let is_text = match std::str::from_utf8(start) {
+        Ok(_) => true,
+        Err(error) => error.error_len().is_none(),
+    };
+    (is_text && !start.is_empty() && !start.contains(&0)).then_some(("text", ".txt"))
+}
+
+fn start_of(file: &Path) -> Vec<u8> {
+    let mut start = Vec::new();
+    let _ = std::fs::File::open(file).and_then(|file| file.take(4096).read_to_end(&mut start));
+    start
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Hot {
+    Close,
+    Row(usize),
+    Tick,
+    Open,
+}
+
+enum Row {
+    Program(Program, String, Option<Sprite>),
+    /// Shows the programs that are made for something else.
+    More,
+    /// A program that Windows has not heard of.
+    Look,
+    /// Somewhere a program for it can be found.
+    Get(String),
+}
+
+impl Row {
+    fn of(program: Program) -> Self {
+        let (name, picture) = (program.called(), program.picture(PICTURE as i32 * 2));
+        Self::Program(program, name, picture)
+    }
+
+    fn words(&self) -> &str {
+        match self {
+            Self::Program(_, name, _) => name,
+            Self::More => "More programs",
+            Self::Look => "Look for a program on this PC",
+            Self::Get(_) => "Find a program in Get",
+        }
+    }
+}
+
+struct Chooser {
+    file: PathBuf,
+    name: String,
+    kind: String,
+    about: String,
+    rows: Vec<Row>,
+    unable: Vec<Program>,
+    at: usize,
+    always: bool,
+    /// Whether that can be kept for all files of this kind.
+    can_keep: bool,
+    scroll: Scroll,
+    most: f32,
+    over: Option<Hot>,
+    held: Option<Hot>,
+    hot: Vec<(Rect, Hot)>,
+    glow: HashMap<Hot, Spring>,
+    text: Text,
+}
+
+impl Chooser {
+    fn new(file: PathBuf) -> Self {
+        let kind = file.extension().map(|kind| format!(".{}", kind.to_string_lossy().to_lowercase())).unwrap_or_default();
+        let (mut programs, mut about) = (openers::all(&kind), String::new());
+        if let Some((words, like)) = inside(&start_of(&file)).filter(|_| programs.able.is_empty()) {
+            about = format!("Inside it is {words}.");
+            if !like.is_empty() {
+                programs = openers::all(like);
+            }
+        }
+        let Programs { able, others, unable } = programs;
+        let mut rows: Vec<Row> = able.into_iter().chain(others).map(Row::of).collect();
+        rows.extend((!unable.is_empty()).then_some(Row::More));
+        rows.push(Row::Look);
+        rows.extend(kit::sibling("kget.exe").map(Row::Get));
+        Self {
+            name: file.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            can_keep: !kind.is_empty() && !openers::is_chosen(&kind),
+            file,
+            kind,
+            about,
+            rows,
+            unable,
+            at: 0,
+            always: false,
+            scroll: Scroll::default(),
+            most: 0.0,
+            over: None,
+            held: None,
+            hot: Vec::new(),
+            glow: HashMap::new(),
+            text: Text::new(),
+        }
+    }
+
+    fn press(&mut self, win: Win, hot: Hot) {
+        match hot {
+            Hot::Close => kit::window::quit(),
+            Hot::Tick => self.always ^= true,
+            Hot::Open => self.open(win),
+            Hot::Row(at) => {
+                self.at = at;
+                match &self.rows[at] {
+                    Row::Program(..) => {}
+                    Row::More => {
+                        let more = std::mem::take(&mut self.unable);
+                        self.rows.splice(at..=at, more.into_iter().map(Row::of));
+                    }
+                    Row::Look => {
+                        if let Some(program) = look(win) {
+                            self.rows.insert(0, Row::of(Program::File(program)));
+                            self.at = 0;
+                            self.scroll.go(0.0);
+                        }
+                    }
+                    Row::Get(get) => {
+                        let _ = std::process::Command::new(get).spawn();
+                        kit::window::quit();
+                    }
+                }
+            }
+        }
+    }
+
+    fn open(&mut self, win: Win) {
+        let Some(Row::Program(program, name, _)) = self.rows.get(self.at) else { return self.press(win, Hot::Row(self.at)) };
+        let is_kept = !self.always || program.always(&self.kind);
+        if !program.open(win, &self.file) {
+            return shell::say("It does not start", &format!("{name} could not be started."));
+        }
+        if !is_kept {
+            shell::say("Only this once", &format!("Windows keeps to something else for {} files.", self.kind));
+        }
+        kit::window::quit();
+    }
+
+    /// Goes to a row and brings it into view.
+    fn go(&mut self, to: usize) {
+        self.at = to.min(self.rows.len() - 1);
+        let (top, room) = (self.at as f32 * ROW, TALL as f32 - HEAD - FOOT);
+        self.scroll.go(self.scroll.goal().clamp((top + ROW - room).max(0.0), top));
+    }
+
+    /// The next one that begins with this letter.
+    fn find(&mut self, letter: char) {
+        let begins = |row: &Row| row.words().to_lowercase().starts_with(letter.to_ascii_lowercase());
+        let after = (1..=self.rows.len()).map(|step| (self.at + step) % self.rows.len()).find(|at| begins(&self.rows[*at]));
+        if let Some(at) = after {
+            self.go(at);
+        }
+    }
+
+    fn at(&self, x: f32, y: f32) -> Option<Hot> {
+        self.hot.iter().rev().find(|(area, _)| area.has(x, y)).map(|(_, hot)| *hot)
+    }
+}
+
+/// Asks for the file of a program.
+fn look(win: Win) -> Option<PathBuf> {
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Programs"), pszSpec: w!("*.exe") }]).ok()?;
+        let start: IShellItem = SHGetKnownFolderItem(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None).ok()?;
+        dialog.SetDefaultFolder(&start).ok()?;
+        dialog.Show(Some(win.hwnd)).ok()?;
+        let path = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string();
+        CoTaskMemFree(Some(path.0.cast()));
+        text.ok().map(PathBuf::from)
+    }
+}
+
+impl kit::View for Chooser {
+    fn event(&mut self, win: Win, event: Event) {
+        match event {
+            Event::Move(x, y) => {
+                let over = self.at(x, y);
+                if over == self.over {
+                    return;
+                }
+                self.over = over;
+            }
+            Event::Leave => self.over = None,
+            Event::Down(Button::Left, x, y) => self.held = self.at(x, y),
+            Event::Double(x, y) => match self.at(x, y) {
+                Some(Hot::Row(at)) if matches!(self.rows[at], Row::Program(..)) => self.open(win),
+                other => self.held = other,
+            },
+            Event::Up(Button::Left, x, y) => {
+                if let Some(hot) = self.held.take().filter(|hot| self.at(x, y) == Some(*hot)) {
+                    self.press(win, hot);
+                }
+            }
+            Event::Wheel(by) => self.scroll.wheel(-by * 96.0, self.most),
+            Event::Key(key) => match VIRTUAL_KEY(key) {
+                VK_ESCAPE => self.press(win, Hot::Close),
+                VK_W if key_down(VK_CONTROL) => self.press(win, Hot::Close),
+                VK_RETURN => self.open(win),
+                VK_SPACE if self.can_keep => self.press(win, Hot::Tick),
+                VK_DOWN => self.go(self.at + 1),
+                VK_UP => self.go(self.at.saturating_sub(1)),
+                VK_NEXT => self.go(self.at + 7),
+                VK_PRIOR => self.go(self.at.saturating_sub(7)),
+                VK_HOME => self.go(0),
+                VK_END => self.go(usize::MAX),
+                _ => return,
+            },
+            Event::Char(letter) if letter.is_alphanumeric() => self.find(letter),
+            Event::Close => self.press(win, Hot::Close),
+            _ => {}
+        }
+        win.redraw();
+    }
+
+    fn frame(&mut self, _: Win, c: &mut Canvas, dt: f32) -> bool {
+        self.draw(c, dt)
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Hit {
+        if self.at(x, y).is_none() && y < HEAD { Hit::Drag } else { Hit::Client }
+    }
+}
+
+impl Chooser {
+    fn draw(&mut self, c: &mut Canvas, dt: f32) -> bool {
+        let (w, h) = (c.w as f32, c.h as f32);
+        let list = Rect::new(0.0, HEAD, w, h - HEAD - FOOT);
+        self.most = (self.rows.len() as f32 * ROW + 8.0 - list.h).max(0.0);
+        for hot in [self.over, self.held].into_iter().flatten() {
+            self.glow.entry(hot).or_default();
+        }
+        let (over, mut moving) = (self.over, self.scroll.step(dt, self.most));
+        self.glow.iter_mut().for_each(|(hot, glow)| {
+            glow.to = (over == Some(*hot)) as u8 as f32;
+            moving |= glow.step(dt, 0.14, 1.0);
+        });
+        c.clear(theme::page());
+        self.hot.clear();
+        c.clipped(list, |c| self.draw_rows(c, list));
+        c.fill(Rect::new(0.0, list.y - 1.0, w, 1.0), 0.0, theme::line().fade((self.scroll.x() / 12.0).clamp(0.0, 1.0)));
+        c.fill(Rect::new(0.0, list.bottom(), w, 1.0), 0.0, theme::line());
+
+        let close = Rect::around(w - 26.0, 26.0, 32.0, 32.0);
+        self.hover(c, close, 9.0, Hot::Close);
+        self.text.draw(c, "\u{E8BB}", Style::icon(10.5), close.centre(), Align::Centre, theme::ink());
+        self.text.draw(c, "Open with", TITLE, (EDGE, 34.0), Align::Left, theme::ink());
+        let about = if self.about.is_empty() { self.name.clone() } else { format!("{}  \u{B7}  {}", self.name, self.about) };
+        self.text.draw_fit(c, &about, SMALL, (EDGE, 60.0), w - 2.0 * EDGE, theme::muted());
+        self.draw_foot(c, Rect::new(EDGE, list.bottom(), w - 2.0 * EDGE, FOOT));
+        moving
+    }
+
+    fn draw_rows(&mut self, c: &mut Canvas, list: Rect) {
+        for at in 0..self.rows.len() {
+            let area = Rect::new(EDGE - 10.0, list.y + 4.0 + at as f32 * ROW - self.scroll.x(), list.w - 2.0 * EDGE + 20.0, ROW - 2.0);
+            if area.bottom() < list.y || area.y > list.bottom() {
+                continue;
+            }
+            if at == self.at {
+                c.fill(area, 12.0, theme::tint(0.2));
+            }
+            self.hover(c, area, 12.0, Hot::Row(at));
+            // What is hidden by the edges cannot be clicked there.
+            if let Some((hot, _)) = self.hot.last_mut() {
+                let (top, bottom) = (hot.y.max(list.y), hot.bottom().min(list.bottom()));
+                *hot = Rect { y: top, h: bottom - top, ..*hot };
+            }
+            let place = Rect::around(area.x + 28.0, area.centre().1, PICTURE, PICTURE);
+            let glyph = match &self.rows[at] {
+                Row::Program(_, _, Some(picture)) => {
+                    c.sprite(picture, place, 1.0);
+                    ""
+                }
+                Row::Program(..) => "\u{E7AC}",
+                Row::More => "\u{E70D}",
+                Row::Look => "\u{E8B7}",
+                Row::Get(_) => "\u{E896}",
+            };
+            self.text.draw(c, glyph, Style::icon(16.0), place.centre(), Align::Centre, theme::muted());
+            self.text.draw_fit(c, self.rows[at].words(), PLAIN, (area.x + 56.0, area.centre().1), area.w - 72.0, theme::ink());
+        }
+    }
+
+    fn draw_foot(&mut self, c: &mut Canvas, area: Rect) {
+        let middle = area.centre().1;
+        let button = Rect::new(area.right() - 96.0, middle - 20.0, 96.0, 40.0);
+        c.fill(button, 13.0, theme::accent());
+        self.hover(c, button, 13.0, Hot::Open);
+        self.text.draw(c, "Open", STRONG, button.centre(), Align::Centre, theme::WHITE);
+        if !self.can_keep {
+            return;
+        }
+        let room = Rect::new(area.x - 8.0, middle - 16.0, button.x - area.x - 8.0, 32.0);
+        self.hover(c, room, 9.0, Hot::Tick);
+        let square = Rect::around(area.x + 9.0, middle, 18.0, 18.0);
+        c.fill(square, 5.0, if self.always { theme::accent() } else { theme::raised() });
+        match self.always {
+            true => _ = self.text.draw(c, "\u{E73E}", Style::icon(11.0), square.centre(), Align::Centre, theme::WHITE),
+            false => c.stroke(square, 5.0, 1.0, theme::faint()),
+        }
+        self.text.draw_fit(c, &format!("Always for {} files", self.kind), PLAIN, (area.x + 28.0, middle), room.w - 44.0, theme::ink());
+    }
+
+    fn hover(&mut self, c: &mut Canvas, area: Rect, radius: f32, hot: Hot) {
+        let color = if self.held == Some(hot) && self.over == Some(hot) { theme::press() } else { theme::hover() };
+        c.fill(area, radius, color.fade(self.glow.get(&hot).map_or(0.0, |glow| glow.x)));
+        self.hot.push((area, hot));
+    }
+}
+
+pub fn show(file: PathBuf) {
+    let Ok(win) = Win::small("Open with", WIDE, TALL, None, Box::new(Chooser::new(file))) else { return };
+    win.lively(kit::act::HOME);
+    win.show(SW_SHOWNORMAL);
+    win.focus();
+    kit::window::run();
+    shell::finish_opening();
+}
+
+/// How it looks, for checks.
+pub fn shot(file: PathBuf, out: &str) {
+    let mut chooser = Chooser::new(file);
+    let mut c = kit::scale::at(1.0, || Canvas::new(WIDE, TALL));
+    (0..20).for_each(|_| _ = chooser.draw(&mut c, 0.05));
+    c.save(out).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_known_by_what_is_inside() {
+        assert_eq!(inside(b"PK\x03\x04rest"), Some(("a zip archive", ".zip")));
+        assert_eq!(inside(b"\0\0\0\x18ftypmp42"), Some(("a film", ".mp4")));
+        assert_eq!(inside("plain wörds".as_bytes()), Some(("text", ".txt")));
+        assert_eq!(inside(&"wö".as_bytes()[..2]), Some(("text", ".txt")));
+        assert_eq!((inside(b""), inside(b"\x01\x00\x02\xFF"), inside(b"\xFF\xFE\xFD")), (None, None, None));
+        assert!(inside(b"MZ\x90").is_some_and(|(words, like)| words.starts_with("a program") && like.is_empty()));
+    }
+}

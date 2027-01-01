@@ -159,6 +159,7 @@ pub fn run() {
     win.show(SW_SHOWNOACTIVATE);
     let _reception = Reception::new(win);
     let _sign = Sign::new();
+    crate::alone::watch();
     kit::window::trim_memory();
     kit::window::run();
 }

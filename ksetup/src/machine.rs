@@ -1,7 +1,7 @@
 //! What needs an administrator. It runs as a second copy of this program that Windows asks about once.
 
 use crate::change::{self, number, text, Change};
-use crate::{bloat, depart, protect, running, screens, sound, tune};
+use crate::{bloat, protect, running, screens, sound, tune};
 use kit::registry::{subkeys, MACHINE};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -305,7 +305,7 @@ pub fn watch(user: &str) {
 /// to it is taken back.
 pub fn give_way(user: &str) {
     for part in GUARDED.into_iter().filter(|part| *part != Part::Links && part.record().exists()) {
-        let is_short = part.copies().iter().any(|name| depart::is_taken(&folder().join(name)));
+        let is_short = part.copies().iter().any(|name| kit::program::is_taken(&folder().join(name)));
         if is_short || part == Part::Screens && change::has_lost_a_stand(&part.record()) {
             let _ = turn(part, "off", user, None);
         }
@@ -323,7 +323,7 @@ fn put(from: &Path, to: &Path) -> std::io::Result<()> {
     let fresh = to.with_extension("new");
     std::fs::copy(from, &fresh).inspect_err(|_| _ = std::fs::remove_file(&fresh))?;
     clear(to);
-    std::fs::rename(fresh, to)
+    crate::files::rename(&fresh, to)
 }
 
 fn clear(file: &Path) {
