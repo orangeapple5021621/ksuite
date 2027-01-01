@@ -5,6 +5,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -144,19 +145,34 @@ fn start(request: &str) -> Option<Child> {
 fn wait(files: &mut Child) -> Option<String> {
     const PATIENCE: Duration = Duration::from_secs(8);
     const LOOK_AGAIN: u32 = 200;
+    /// What Files has written arrives well within this.
+    const REST: u32 = 500;
     let mut answers = files.stdout.take()?;
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let hears = heard.clone();
     let reading = std::thread::Builder::new().spawn(move || {
-        let mut text = String::new();
-        answers.read_to_string(&mut text).ok().map(|_| text)
+        let mut part = [0; 4096];
+        while let Ok(length @ 1..) = answers.read(&mut part) {
+            hears.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(&part[..length]);
+        }
     });
     let Ok(reading) = reading else {
         let _ = files.kill();
         return None;
     };
-    let done = [HANDLE(reading.as_raw_handle())];
+    let done = [HANDLE(reading.as_raw_handle()), HANDLE(files.as_raw_handle())];
     let (start, mut is_shown) = (Instant::now(), false);
     unsafe {
-        while MsgWaitForMultipleObjectsEx(Some(&done), if is_shown { INFINITE } else { LOOK_AGAIN }, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0 {
+        loop {
+            match MsgWaitForMultipleObjectsEx(Some(&done), if is_shown { INFINITE } else { LOOK_AGAIN }, QS_ALLINPUT, MWMO_INPUTAVAILABLE).0 {
+                0 => break,
+                // Something that was started from there may hold the line open for hours.
+                1 => {
+                    WaitForSingleObject(done[0], REST);
+                    break;
+                }
+                _ => {}
+            }
             is_shown = is_shown || has_window(files.id());
             if !is_shown && start.elapsed() > PATIENCE {
                 let _ = files.kill();
@@ -175,9 +191,8 @@ fn wait(files: &mut Child) -> Option<String> {
             }
         }
     }
-    let text = reading.join().ok().flatten();
-    let _ = files.wait();
-    text
+    let text = std::mem::take(&mut *heard.lock().unwrap_or_else(PoisonError::into_inner));
+    String::from_utf8(text).ok()
 }
 
 /// Whether this process shows a window.
@@ -202,5 +217,20 @@ fn read(text: &str) -> Answer {
             if paths.is_empty() { Answer::None } else { Answer::Picked(kind, paths) }
         }
         _ => Answer::None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_waits_for_what_was_started_from_files() {
+        let mut command = Command::new("cmd.exe");
+        command.raw_arg(r#"/c echo cancelled&start "" /b cmd /c "ping -n 6 127.0.0.1 >nul""#).stdout(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0);
+        let (mut files, start) = (command.spawn().unwrap(), Instant::now());
+        let text = wait(&mut files).unwrap();
+        assert!(matches!(read(&text), Answer::Cancelled), "{text:?}");
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
     }
 }

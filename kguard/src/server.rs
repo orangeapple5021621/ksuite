@@ -14,8 +14,8 @@ use std::io::{BufRead, BufReader, Error, Read, Result, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -30,7 +30,10 @@ const MOST_TEXT: usize = 16 << 20;
 const PATIENCE: Duration = Duration::from_secs(50);
 /// More at the same time have to wait, or somebody could use up all the memory with questions.
 const MOST_TALKS: usize = 200;
-static TALKS: AtomicUsize = AtomicUsize::new(0);
+/// Of one program, or it could take every place and sit there in silence, and nobody would look at scripts any more.
+const MOST_OF_ONE: usize = 32;
+/// The processes at the other ends.
+static TALKS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 type Lines = Vec<Vec<String>>;
 
@@ -54,18 +57,30 @@ pub fn serve(guard: &Arc<Guard>) -> Result<()> {
             }
             line
         };
-        if TALKS.load(Relaxed) >= MOST_TALKS {
+        let mut who = 0;
+        let _ = unsafe { GetNamedPipeClientProcessId(HANDLE(line.as_raw_handle()), &mut who) };
+        let mut talks = TALKS.lock().unwrap();
+        if !has_room(&talks, who) {
+            drop(talks);
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
-        TALKS.fetch_add(1, Relaxed);
+        talks.push(who);
+        drop(talks);
         let guard = guard.clone();
         std::thread::spawn(move || {
             talk(&guard, line);
-            TALKS.fetch_sub(1, Relaxed);
+            let mut talks = TALKS.lock().unwrap();
+            if let Some(place) = talks.iter().position(|other| *other == who) {
+                talks.swap_remove(place);
+            }
         });
     }
     Ok(())
+}
+
+fn has_room(talks: &[u32], who: u32) -> bool {
+    talks.len() < MOST_TALKS && talks.iter().filter(|other| **other == who).count() < MOST_OF_ONE
 }
 
 fn talk(guard: &Arc<Guard>, line: File) {
@@ -299,6 +314,14 @@ fn walls(guard: &Guard) -> Lines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nobody_takes_every_place() {
+        let mut talks = vec![7; MOST_OF_ONE];
+        assert!(!has_room(&talks, 7) && has_room(&talks, 8));
+        talks.extend(100..100 + (MOST_TALKS - MOST_OF_ONE) as u32);
+        assert!(!has_room(&talks, 8));
+    }
 
     #[test]
     fn only_stricter_is_for_everybody() {

@@ -1300,7 +1300,8 @@ impl Files {
                 }
             }
             Some(Field::Path(input)) => input.char(c),
-            Some(Field::Save) => {
+            // Enter also arrives as a letter, and must not take back what it has just asked.
+            Some(Field::Save) if !c.is_control() => {
                 if let (Some(ask), false) = (&mut self.ask, r#"/*?"<>|"#.contains(c)) {
                     ask.replaces = None;
                     ask.name.char(c);
@@ -2527,6 +2528,7 @@ mod tests {
         assert!(files.save_as(NOWHERE).is_none() && files.here == folder.0.join("Inner folder"));
         files.ask.as_mut().unwrap().call("..\\file 0.txt");
         files.event(NOWHERE, Event::Key(VK_RETURN.0));
+        files.event(NOWHERE, Event::Char('\r'));
         assert!(files.ask.as_ref().unwrap().replaces.is_some());
     }
 

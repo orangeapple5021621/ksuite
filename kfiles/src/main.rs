@@ -120,6 +120,7 @@ fn folder_named(text: &str) -> PathBuf {
 /// Lets the user choose files for another program, which reads the answer when this one ends.
 fn pick() {
     let has_come_up = come_up_or_leave();
+    ask::keep_line();
     let settings = start();
     let mut request = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut request);

@@ -48,12 +48,15 @@ pub fn set_text(key: &str, name: &str, value: &str) {
     set(key, name, REG_SZ, &bytes);
 }
 
+/// Programs that want to start with Windows open this key without making it first.
+const STAYS: &str = r"CurrentVersion\Run";
+
 /// Removes a value, and the keys above it that are left with nothing in them.
 pub fn forget(key: &str, name: &str) {
     let _ = unsafe { RegDeleteKeyValueW(USER, &HSTRING::from(key), &HSTRING::from(name)) };
     let mut key = key;
     // This refuses keys that hold other keys, so only values need a look.
-    while is_bare(key) && unsafe { RegDeleteKeyW(USER, &HSTRING::from(key)) }.is_ok() {
+    while !key.ends_with(STAYS) && is_bare(key) && unsafe { RegDeleteKeyW(USER, &HSTRING::from(key)) }.is_ok() {
         let Some((above, _)) = key.rsplit_once('\\') else { break };
         key = above;
     }
@@ -149,5 +152,15 @@ mod tests {
         forget(&key, "short");
         forget(&key, "long");
         assert_eq!(string(USER, &key, "long"), None);
+    }
+
+    #[test]
+    fn what_windows_needs_stays() {
+        let above = format!(r"Software\ksuite stays {}", std::process::id());
+        let key = format!(r"{above}\{STAYS}");
+        set_text(&key, "one", "words");
+        forget(&key, "one");
+        assert!(is_bare(&key));
+        unsafe { RegDeleteTreeW(USER, &HSTRING::from(above.as_str())) }.ok().unwrap();
     }
 }

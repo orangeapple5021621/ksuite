@@ -4,7 +4,7 @@ use kit::window::{key_down, pointer, screen_at};
 use kit::{rgba, theme, Align, Button, Canvas, Event, Hit, Input, Rect, Spring, Style, Text, View, Win};
 use std::path::Path;
 use windows::core::*;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
@@ -155,7 +155,8 @@ impl View for Command {
                     }
                 }
             },
-            Event::Char(c) => {
+            // Enter also arrives as a letter, and must not wipe away the answer to it.
+            Event::Char(c) if !c.is_control() => {
                 self.line.char(c);
                 (self.chosen, self.said) = (None, String::new());
             }
@@ -226,7 +227,8 @@ fn run(line: &str, as_administrator: bool) -> bool {
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
-        unsafe { ShellExecuteExW(&mut what) }.is_ok()
+        // Somebody who says no to Windows' question for more rights knows that it is there.
+        unsafe { ShellExecuteExW(&mut what) }.map_or_else(|problem| problem.code() == ERROR_CANCELLED.to_hresult(), |()| true)
     };
     if crate::apps::page(&target).is_some() {
         crate::apps::open(&target, "open");
@@ -298,5 +300,15 @@ mod tests {
         assert_eq!(command.fitting().len(), 3, "the last line is only a suggestion");
         "reg".chars().for_each(|c| command.line.char(c));
         assert_eq!((command.line.text(), command.fitting()), ("reg", vec!["regedit"]));
+    }
+
+    #[test]
+    fn the_answer_to_enter_stays_until_something_is_typed() {
+        let (mut command, nowhere) = (Command::new(Vec::new()), Win { hwnd: HWND::default() });
+        command.said = "Nothing".into();
+        command.event(nowhere, Event::Char('\r'));
+        assert_eq!(command.said, "Nothing");
+        command.event(nowhere, Event::Char('a'));
+        assert_eq!((command.said.as_str(), command.line.text()), ("", "a"));
     }
 }

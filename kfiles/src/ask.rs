@@ -4,10 +4,15 @@
 use crate::folder::Entry;
 use crate::shell::known_folder;
 use kit::Input;
+use std::fs::File;
+use std::io::Write;
+use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
-use windows::Win32::Foundation::{HWND, WAIT_TIMEOUT};
+use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, HWND, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::System::Console::{GetStdHandle, SetStdHandle, STD_OUTPUT_HANDLE};
 use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::Shell::FOLDERID_Downloads;
@@ -16,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// The window only shows once it is clear where it starts, and until then it looks as if nothing happened.
 const PATIENCE: Duration = Duration::from_secs(2);
 const CANCELLED: &str = "cancelled\n";
+static LINE: Mutex<Option<File>> = Mutex::new(None);
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Mode {
@@ -220,7 +226,6 @@ impl Ask {
     pub fn answer(&self, paths: &[PathBuf]) {
         let lines: String = paths.iter().map(|p| format!("{}\n", p.display())).collect();
         let answer = if paths.is_empty() { CANCELLED.into() } else { format!("picked\n{}\n{lines}", self.kind) };
-        say(&answer);
         if !paths.is_empty() {
             let folder = if self.mode == Mode::Folder { Some(paths[0].as_path()) } else { paths[0].parent() };
             folder.into_iter().for_each(|folder| self.remember(folder));
@@ -232,6 +237,8 @@ impl Ask {
                 let _ = SetForegroundWindow(HWND(self.owner as *mut _));
             }
         }
+        // The program goes on at once, and may switch its window off again for a question of its own.
+        say(&answer);
     }
 
     fn remember(&self, folder: &Path) {
@@ -245,9 +252,22 @@ impl Ask {
     }
 }
 
-/// The program that asked may be gone, and then nobody listens.
+/// Keeps the line to the program that asked away from everything that is started from here. Otherwise that would hold
+/// it open, and the program would wait for the end of the answer until all of it is closed.
+pub fn keep_line() {
+    unsafe {
+        let Some(line) = GetStdHandle(STD_OUTPUT_HANDLE).ok().filter(|line| !line.is_invalid()) else { return };
+        let _ = SetHandleInformation(line, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
+        let _ = SetStdHandle(STD_OUTPUT_HANDLE, HANDLE::default());
+        *LINE.lock().unwrap() = Some(File::from_raw_handle(line.0));
+    }
+}
+
+/// Only the first answer counts. The program that asked may be gone, and then nobody listens.
 fn say(answer: &str) {
-    let _ = std::io::Write::write_all(&mut std::io::stdout(), answer.as_bytes());
+    if let Some(mut line) = LINE.lock().unwrap().take() {
+        let _ = line.write_all(answer.as_bytes());
+    }
 }
 
 impl Type {
