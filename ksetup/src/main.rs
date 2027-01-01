@@ -68,6 +68,10 @@ fn main() {
             }
             true
         }
+        ["--give-way", user] => {
+            machine::give_way(user);
+            true
+        }
         // The bar and Settings ask for these.
         ["--renew", when] => {
             if when == "start" && !alone::is_installed() {

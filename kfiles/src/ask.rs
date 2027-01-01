@@ -120,6 +120,11 @@ impl Ask {
         entry.folder || self.mode != Mode::Folder && all()
     }
 
+    /// The type that leaves nothing out, unless it is the chosen one.
+    pub fn type_for_all(&self) -> Option<usize> {
+        self.types.iter().position(|t| t.endings.is_empty()).filter(|_| self.types.get(self.kind).is_some_and(|t| !t.endings.is_empty()))
+    }
+
     /// Another type also changes the ending of the suggested name.
     pub fn choose_type(&mut self, kind: usize) {
         self.kind = kind;

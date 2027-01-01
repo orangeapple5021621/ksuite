@@ -7,10 +7,10 @@ use kit::math::{work_out, Angle, Known};
 use kit::number::Number;
 use std::path::Path;
 
-/// The most lines under the one to type in.
-pub const ROWS: usize = 7;
+/// The most that is shown for what was typed.
+pub const MOST: usize = 10;
 /// Room that programs and settings leave for files, if there are some.
-const FILES: usize = 3;
+const FILES: usize = 4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -24,10 +24,11 @@ pub enum What {
 }
 
 impl What {
-    /// Whether both are the same thing, however well they fit.
+    /// Whether both are the same thing, however well they fit. Of sums, websites and the web there is only ever one.
     pub fn is(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::File(a), Self::File(b)) => a.path == b.path,
+            (Self::Sum(_), Self::Sum(_)) | (Self::Site(_), Self::Site(_)) | (Self::Web(_), Self::Web(_)) => true,
             _ => self == other,
         }
     }
@@ -86,7 +87,7 @@ pub fn find(library: &Library, files: Vec<Found>, query: &str) -> Vec<What> {
     let is_known = |link: &Path| link.file_stem().is_some_and(|name| library.apps.iter().any(|app| name.eq_ignore_ascii_case(&app.name)));
     let files: Vec<Found> = files.into_iter().filter(|found| !is_link(&found.path) || !is_known(&found.path)).collect();
     let (first, last) = (sum(query).map(What::Sum), if is_site(query) { What::Site(query.into()) } else { What::Web(query.into()) });
-    let room = ROWS - 1 - first.is_some() as usize;
+    let room = MOST - 1 - first.is_some() as usize;
     let apps = library.search(query, room - files.len().min(FILES));
     let left = room - apps.len();
     let mut both: Vec<(i32, What)> = apps.into_iter().map(|(score, app)| (score, What::App(app))).collect();
@@ -184,7 +185,7 @@ mod tests {
         let found = find(&library, files(), "night light");
         assert!(matches!(found[0], What::App(app) if library.apps[app].name == "Night light"), "{found:?}");
         assert_eq!(found.iter().filter(|what| matches!(what, What::File(_))).count(), 2);
-        assert!(found.len() <= ROWS && matches!(found.last(), Some(What::Web(_))));
+        assert!(found.len() <= MOST && matches!(found.last(), Some(What::Web(_))));
         assert_eq!(find(&library, files(), "zzqq").first().map(|what| what.words(&library)), Some(("night light.txt".into(), "me \u{203A} Documents".into())));
         assert!(find(&library, Vec::new(), " ").is_empty());
         let links = || vec![file(r"C:\Users\me\Desktop\Night light.lnk", 880), file(r"C:\Users\me\Desktop\night game.url", 500)];

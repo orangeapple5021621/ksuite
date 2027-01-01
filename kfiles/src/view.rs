@@ -140,6 +140,7 @@ enum Hot {
     /// The footer while files are chosen for another program.
     Name,
     Type,
+    Misfits,
     Cancel,
     Done,
     NewFolder,
@@ -211,6 +212,8 @@ pub struct Files {
     /// Everything in the folder, search results from below it, and what is shown of both.
     all: Vec<Entry>,
     found: Vec<Entry>,
+    /// How many files are left out because the program that asks wants another type.
+    misfits: usize,
     entries: Vec<Entry>,
     /// With whether that is all.
     loading: Option<Receiver<(std::io::Result<Vec<Entry>>, bool)>>,
@@ -286,6 +289,7 @@ impl Files {
             future: Vec::new(),
             all: Vec::new(),
             found: Vec::new(),
+            misfits: 0,
             entries: Vec::new(),
             loading: None,
             problem: None,
@@ -476,7 +480,7 @@ impl Files {
     /// Chooses the file that was announced, once it has arrived.
     fn expect(&mut self, win: Win) {
         let Some((path, rename)) = &self.expected else { return };
-        let Some(at) = self.entries.iter().position(|e| e.path == *path) else { return };
+        let Some(at) = self.entries.iter().position(|e| e.path.as_os_str().eq_ignore_ascii_case(path)) else { return };
         let rename = *rename;
         self.expected = None;
         self.choose_only(at);
@@ -495,10 +499,11 @@ impl Files {
     fn arrange(&mut self) {
         let find = self.find.text().trim().to_lowercase();
         let hidden = self.taste.hidden;
-        let fits = |e: &Entry| self.ask.as_ref().is_none_or(|ask| ask.fits(e));
-        let shown = |e: &&Entry| fits(e) && (hidden || !e.hidden()) && (find.is_empty() || e.name.to_lowercase().contains(&find));
-        let entries = self.all.iter().filter(shown).chain(self.found.iter().filter(|e| fits(e))).cloned().collect();
-        let entries = folder::sort(entries, self.taste.by, self.taste.down);
+        let fits = |e: &&Entry| self.ask.as_ref().is_none_or(|ask| ask.fits(e));
+        let shown = |e: &&Entry| (hidden || !e.hidden()) && (find.is_empty() || e.name.to_lowercase().contains(&find));
+        let (entries, misfits): (Vec<&Entry>, Vec<&Entry>) = self.all.iter().filter(shown).chain(&self.found).partition(fits);
+        self.misfits = misfits.len();
+        let entries = folder::sort(entries.into_iter().cloned().collect(), self.taste.by, self.taste.down);
         let before = self.visible();
         let before = std::mem::replace(&mut self.entries, entries).drain(before).collect::<Vec<_>>();
         self.shuffle.begin(0.0);
@@ -508,6 +513,14 @@ impl Files {
         self.part_with(before);
         self.cursor = self.cursor.min(self.entries.len().saturating_sub(1));
         self.anchor = self.anchor.min(self.cursor.max(self.anchor)).min(self.entries.len().saturating_sub(1));
+    }
+
+    fn choose_type(&mut self, kind: usize) {
+        if let Some(ask) = &mut self.ask {
+            ask.choose_type(kind);
+            ask.replaces = None;
+        }
+        self.arrange();
     }
 
     /// Files that were in sight and are gone now shrink away.
@@ -973,13 +986,7 @@ impl Files {
             (33, _) => self.start_rename(),
             (34, _) => self.paste(win),
             (35, _) => self.new_folder(win),
-            (100.., _) => {
-                if let Some(ask) = &mut self.ask {
-                    ask.choose_type(code - 100);
-                    ask.replaces = None;
-                }
-                self.arrange();
-            }
+            (100.., _) => self.choose_type(code - 100),
             (1, _) => self.open_chosen(win),
             (2, _) => self.start_rename(),
             (3, _) => {
@@ -1086,6 +1093,11 @@ impl Files {
             Hot::Unpack => self.unpack(win),
             Hot::Empty => later(|| modal(bin::empty)),
             Hot::Type => self.type_menu(win),
+            Hot::Misfits => {
+                if let Some(kind) = self.ask.as_ref().and_then(Ask::type_for_all) {
+                    self.choose_type(kind);
+                }
+            }
             Hot::Cancel => self.leave(win),
             Hot::Done => self.confirm(win),
             Hot::NewFolder => self.new_folder(win),
@@ -1918,6 +1930,7 @@ impl Files {
         let (label, back) = (ask.button().to_string(), if ask.replaces.is_some() { theme::danger() } else { theme::accent() });
         let (mode, asks) = (ask.mode, ask.replaces.is_some());
         let kinds = (ask.types.get(ask.kind).map(|t| t.label.clone()), ask.types.len());
+        let misfits = if matches!(mode, Mode::Open | Mode::Many) && ask.type_for_all().is_some() { self.misfits } else { 0 };
         let left = self.push_button(c, (w - EDGE - 2.0, y), &label, Hot::Done, Some(back));
         let mut right = self.push_button(c, (left - 8.0, y), "Cancel", Hot::Cancel, None) - 14.0;
         if let (Some(kind), count @ 1..) = kinds {
@@ -1949,6 +1962,17 @@ impl Files {
         }
         match (&self.ask, &self.field) {
             (Some(ask), Some(Field::Save)) => ask.name.draw(c, &mut self.text, PLAIN, inner, theme::ink()),
+            _ if misfits > 0 && self.chosen.is_empty() => {
+                let (said, offer) = (if misfits == 1 { "1 file of another type".to_string() } else { format!("{misfits} files of other types") }, "Show all");
+                let wide = self.text.width(offer, SMALL);
+                let x = area.x + 6.0 + self.text.draw_fit(c, &said, SMALL, (area.x + 6.0, y - 0.5), (inner.w - wide - 10.0).max(0.0), theme::muted()) + 10.0;
+                let button = Rect::new(x - 8.0, y - 14.0, wide + 16.0, 28.0);
+                if self.over == Some(Hot::Misfits) {
+                    c.fill(button, 8.0, theme::hover());
+                }
+                self.text.draw(c, offer, SMALL, (x, y - 0.5), Align::Left, theme::accent());
+                self.hot.push((button, Hot::Misfits));
+            }
             (Some(ask), _) if mode == Mode::Save => _ = self.text.draw_fit(c, ask.name.text(), PLAIN, (inner.x, y - 0.5), inner.w, theme::ink()),
             _ => {
                 let chosen: Vec<&Entry> = self.entries.iter().filter(|e| self.chosen.contains(&e.path)).collect();
@@ -2207,7 +2231,8 @@ pub fn shot(folder: &Path, layout: &str, out: &str) {
     let taste = Taste { grid: layout != "list", ..Taste::parse("") };
     let mut files = Files::new(taste, SharedDrops::default(), folder.into(), None);
     if let "save" | "open" | "folder" = layout {
-        let types = "type\tPNG picture\t*.png\ntype\tEverything\t*.*\nkind\t1\nending\tpng";
+        let kind = u8::from(layout != "open");
+        let types = format!("type\tPNG picture\t*.png\ntype\tEverything\t*.*\nkind\t{kind}\nending\tpng");
         files = files.asked(Ask::parse(&format!("mode\t{layout}\nname\tHoliday picture.png\noverwrite\tyes\n{types}")));
     }
     files.event(win, Event::User(START, 0, 0));
@@ -2428,6 +2453,22 @@ mod tests {
         let (x, y) = files.hot.iter().rev().find(|(_, h)| *h == hot).unwrap_or_else(|| panic!("no {hot:?}")).0.centre();
         files.event(NOWHERE, Event::Down(Button::Left, x, y));
         files.event(NOWHERE, Event::Up(Button::Left, x, y));
+    }
+
+    #[test]
+    fn files_of_other_types_are_one_click_away() {
+        let folder = Folder::new("misfits", 3);
+        std::fs::write(folder.0.join("pack.zip"), "").unwrap();
+        let names = |files: &Files| files.entries.iter().filter(|e| !e.folder).map(|e| e.name.clone()).collect::<Vec<_>>();
+        let mut files = choosing(&folder, "mode\topen\ntype\tPrograms\t*.exe;*.bin\ntype\tAll files\t*.*");
+        assert_eq!((names(&files).len(), files.misfits), (0, 4));
+        click_on(&mut files, Hot::Misfits);
+        assert_eq!((names(&files).len(), files.misfits), (4, 0));
+        settle(&mut files, 940, 600);
+        assert!(!files.hot.iter().any(|(_, hot)| *hot == Hot::Misfits));
+        let files = choosing(&folder, "mode\topen\ntype\tZips\t*.zip");
+        assert_eq!((names(&files), files.misfits), (vec!["pack.zip".to_string()], 3));
+        assert!(!files.hot.iter().any(|(_, hot)| *hot == Hot::Misfits), "a program that takes nothing else is not offered anything else");
     }
 
     #[test]

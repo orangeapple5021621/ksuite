@@ -23,9 +23,17 @@ pub type Wishes = Rc<RefCell<Vec<PathBuf>>>;
 
 type Place = Rc<RefCell<Option<Entry>>>;
 
-/// The entry of this window in Windows' list of open folders.
+/// The entries of this window in Windows' list of open folders. Programs look a folder up by its address, and some
+/// folders, such as Downloads, have more than one. So there is an entry for each.
 pub struct Listing {
     windows: IShellWindows,
+    lines: RefCell<Vec<Line>>,
+    win: Win,
+    message: u32,
+    wishes: Wishes,
+}
+
+struct Line {
     cookie: i32,
     place: Place,
 }
@@ -33,33 +41,75 @@ pub struct Listing {
 impl Listing {
     /// Posts `message` to `win` whenever there is a new wish.
     pub fn new(win: Win, folder: &Path, message: u32, wishes: Wishes) -> Result<Self> {
-        let place = Place::default();
-        let window: IWebBrowserApp = Window { win, message, wishes, place: place.clone() }.into();
-        unsafe {
-            let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
-            // A program that waits for this folder looks at the moment of registering, so the
-            // folder has to be known before that.
-            let item = Entry::new(folder)?;
-            let _ = windows.RegisterPending(GetCurrentThreadId() as i32, &item.location()?, &VARIANT::default(), SWC_BROWSER);
-            let cookie = windows.Register(&window, win.hwnd.0 as i32, SWC_BROWSER)?;
-            let listing = Self { windows, cookie, place };
-            listing.moved_to(folder);
-            Ok(listing)
-        }
+        let windows: IShellWindows = unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)? };
+        let listing = Self { windows, lines: RefCell::default(), win, message, wishes };
+        listing.moved_to(folder);
+        if listing.lines.borrow().is_empty() { Err(E_FAIL.into()) } else { Ok(listing) }
     }
 
     pub fn moved_to(&self, folder: &Path) {
-        let Ok(item) = Entry::new(folder) else { return };
-        unsafe {
-            if let Ok(place) = item.location() {
-                let _ = self.windows.OnNavigate(self.cookie, &place);
+        let mut lines = self.lines.borrow_mut();
+        let addresses = Entry::all(folder);
+        let left = addresses.len().min(lines.len());
+        for line in lines.drain(left..) {
+            let _ = unsafe { self.windows.Revoke(line.cookie) };
+        }
+        for (i, address) in addresses.into_iter().enumerate() {
+            match lines.get(i) {
+                Some(line) => self.point(line, address),
+                None => lines.extend(self.add(address)),
             }
         }
-        self.place.replace(Some(item));
+    }
+
+    fn add(&self, address: Entry) -> Result<Line> {
+        let place = Place::default();
+        let window: IWebBrowserApp = Window { win: self.win, message: self.message, wishes: self.wishes.clone(), place: place.clone() }.into();
+        let cookie = unsafe {
+            // A program that waits for this folder looks at the moment of registering, so the
+            // folder has to be known before that.
+            let _ = self.windows.RegisterPending(GetCurrentThreadId() as i32, &address.location()?, &VARIANT::default(), SWC_BROWSER);
+            self.windows.Register(&window, self.win.hwnd.0 as i32, SWC_BROWSER)?
+        };
+        let line = Line { cookie, place };
+        self.point(&line, address);
+        Ok(line)
+    }
+
+    fn point(&self, line: &Line, address: Entry) {
+        if let Ok(place) = unsafe { address.location() } {
+            let _ = unsafe { self.windows.OnNavigate(line.cookie, &place) };
+        }
+        line.place.replace(Some(address));
     }
 }
 
 impl Entry {
+    /// Every address of a folder. Windows gives a different one for the folders of the user, depending on how it is asked.
+    fn all(folder: &Path) -> Vec<Self> {
+        let path = HSTRING::from(folder.as_os_str());
+        let from_the_desktop = || unsafe {
+            let mut item = std::ptr::null_mut();
+            SHGetDesktopFolder()?.ParseDisplayName(HWND::default(), None, &path, None, &mut item, std::ptr::null_mut())?;
+            Ok(Self(item))
+        };
+        let as_known = || unsafe {
+            let known: IKnownFolderManager = CoCreateInstance(&KnownFolderManager, None, CLSCTX_INPROC_SERVER)?;
+            Ok(Self(known.FindFolderFromPath(&path, FFFP_EXACTMATCH)?.GetIDList(0)?))
+        };
+        let mut all: Vec<Self> = Vec::new();
+        for address in [Self::new(folder), from_the_desktop(), as_known()].into_iter().flatten() {
+            if !all.iter().any(|other| other.bytes() == address.bytes()) {
+                all.push(address);
+            }
+        }
+        all
+    }
+
+    fn bytes(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.0 as *const u8, ILGetSize(Some(self.0)) as usize) }
+    }
+
     /// The folder in the form Windows' list of open folders wants it.
     unsafe fn location(&self) -> Result<VARIANT> {
         InitVariantFromBuffer(self.0 as *const _, ILGetSize(Some(self.0)))
@@ -68,7 +118,9 @@ impl Entry {
 
 impl Drop for Listing {
     fn drop(&mut self) {
-        let _ = unsafe { self.windows.Revoke(self.cookie) };
+        for line in self.lines.borrow().iter() {
+            let _ = unsafe { self.windows.Revoke(line.cookie) };
+        }
     }
 }
 
@@ -227,6 +279,17 @@ mod tests {
         fn frame(&mut self, _: Win, _: &mut Canvas, _: f32) -> bool {
             false
         }
+    }
+
+    #[test]
+    fn folders_of_the_user_have_several_addresses() {
+        unsafe { windows::Win32::System::Ole::OleInitialize(None).unwrap() };
+        let downloads = crate::shell::known_folder(&FOLDERID_Downloads).unwrap();
+        let addresses = Entry::all(&downloads);
+        assert!(addresses.len() > 1);
+        let leads_there = |address: &Entry| unsafe { SHCreateItemFromIDList::<IShellItem>(address.0) }.is_ok_and(|item| unsafe { place_of(&item) } == Some(downloads.clone()));
+        assert!(addresses.iter().all(leads_there));
+        assert_eq!(Entry::all(Path::new("C:\\Windows")).len(), 1);
     }
 
     #[test]

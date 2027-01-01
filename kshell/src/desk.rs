@@ -56,9 +56,9 @@ fn view() -> Option<HWND> {
     (!found.is_invalid()).then_some(found)
 }
 
-unsafe fn is_background(window: HWND) -> bool {
+fn is_background(window: HWND) -> bool {
     let mut name = [0u16; 16];
-    let long = GetClassNameW(window, &mut name) as usize;
+    let long = unsafe { GetClassNameW(window, &mut name) } as usize;
     matches!(String::from_utf16_lossy(&name[..long]).as_str(), "Progman" | "WorkerW")
 }
 

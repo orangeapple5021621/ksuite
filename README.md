@@ -333,7 +333,7 @@ stay on. It is off after installing.
 
 ## Worth knowing
 
-- Start shows one line and the programs that you pinned. An update never pins anything. Files are found by walking through the
+- Start begins with Files, Settings, Kcord and Kify and shows what you pin. An update never pins anything. Files are found by walking through the
   folders while you type (`kshell/src/hunt.rs`): no index, nothing that runs in the background, and all of it is forgotten when
   Start closes. Your own folders come first. Hidden folders, Windows itself and what programs can make again are left out.
 

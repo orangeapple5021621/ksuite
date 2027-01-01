@@ -3,6 +3,7 @@
 use crate::change::{self, number, text, Change};
 use crate::{bloat, depart, protect, running, screens, sound, tune};
 use kit::registry::{subkeys, MACHINE};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
@@ -18,6 +19,9 @@ const OPTIONS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File 
 /// The apps that Windows did not let go, for the next try.
 const STAYED: &str = "apps stayed.txt";
 const GUARD: &str = "K Suite";
+const GIVES_WAY: &str = "K Suite gives way";
+/// Defender has found something, or has put it away.
+const FOUND: &str = r#"<QueryList><Query Path="Microsoft-Windows-Windows Defender/Operational"><Select>*[System[EventID=1116 or EventID=1117]]</Select></Query></QueryList>"#;
 /// What an update of Windows brings back, until `watch` runs.
 const GUARDED: [Part; 5] = [Part::Replace, Part::Screens, Part::Links, Part::Tune, Part::Protect];
 /// Programs that Windows itself starts. Those must lie where only administrators can change them.
@@ -258,6 +262,11 @@ fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::
     if part == Part::Apps && kit::program::own_user().is_ok_and(|own| own == user) {
         bloat::remove_one_drive(&kit::settings::folder());
     }
+    if part == Part::Screens {
+        // What an older version has sent away and this one leaves where it was. Windows is not always called the same.
+        let places: HashSet<String> = part.changes(user).iter().map(|change| change.place().to_lowercase()).collect();
+        change::undo_where(&part.record(), |place| place.starts_with("gone\t") && !places.contains(&place.to_lowercase()));
+    }
     let refused = match part {
         Part::Tune if how == "again" => Vec::new(),
         // It keeps a list of what Windows has refused.
@@ -282,12 +291,8 @@ fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::
 
 /// Runs at every sign-in: an update of Windows puts fresh files in place, which nothing is said about yet.
 pub fn watch(user: &str) {
+    give_way(user);
     for part in GUARDED.into_iter().filter(|part| *part != Part::Tune && part.record().exists()) {
-        if part != Part::Links && part.copies().iter().any(|name| depart::is_taken(&folder().join(name))) {
-            // Nobody should fight with virus protection, and Windows' own programs are better than none.
-            let _ = turn(part, "off", user, None);
-            continue;
-        }
         let _ = change::make(&part.changes(user), &part.record());
     }
     if Part::Replace.record().exists() {
@@ -296,9 +301,25 @@ pub fn watch(user: &str) {
     tune::keep_up(user);
 }
 
+/// Nobody should fight with virus protection, and Windows' own programs are better than none: what has lost a file
+/// to it is taken back.
+pub fn give_way(user: &str) {
+    for part in GUARDED.into_iter().filter(|part| *part != Part::Links && part.record().exists()) {
+        let is_short = part.copies().iter().any(|name| depart::is_taken(&folder().join(name)));
+        if is_short || part == Part::Screens && change::has_lost_a_stand(&part.record()) {
+            let _ = turn(part, "off", user, None);
+        }
+    }
+}
+
 /// A program that is running cannot be overwritten, but it can step aside.
-/// The file before stays until the new one is whole.
+/// The file before stays until the new one is whole, and for good if it is no other: dozens of files in Windows'
+/// folders can be further names of it.
 fn put(from: &Path, to: &Path) -> std::io::Result<()> {
+    let is_known = std::fs::read(to).is_ok_and(|there| std::fs::read(from).is_ok_and(|new| new == there));
+    if is_known {
+        return Ok(());
+    }
     let fresh = to.with_extension("new");
     std::fs::copy(from, &fresh).inspect_err(|_| _ = std::fs::remove_file(&fresh))?;
     clear(to);
@@ -318,28 +339,40 @@ fn remove_at_the_next_start(path: &Path) {
     let _ = unsafe { MoveFileExW(&HSTRING::from(path.as_os_str()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
 }
 
-/// Sets up `watch` for a user, or takes it away.
+/// Sets up `watch` and `give_way` for a user, or takes them away.
 fn guard(user: Option<&str>) -> Result<()> {
     unsafe {
         let tasks: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
         let nothing = VARIANT::default();
         tasks.Connect(&nothing, &nothing, &nothing, &nothing)?;
         let top = tasks.GetFolder(&BSTR::from("\\"))?;
-        let Some(user) = user else { return top.DeleteTask(&BSTR::from(GUARD), 0) };
-        let program = folder().join("ksetup.exe");
-        let task = format!(
-            r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-<RegistrationInfo><Description>Keeps K Suite as it was set up after an update of Windows, and brings its programs here up to date.</Description></RegistrationInfo>
-<Triggers><LogonTrigger><UserId>{user}</UserId></LogonTrigger></Triggers>
-<Principals><Principal id="own"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-<Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT1M</ExecutionTimeLimit></Settings>
-<Actions Context="own"><Exec><Command>"{}"</Command><Arguments>--guard {user}</Arguments></Exec></Actions>
-</Task>"#,
-            program.display()
-        );
-        top.RegisterTask(&BSTR::from(GUARD), &BSTR::from(task), TASK_CREATE_OR_UPDATE.0, &nothing, &nothing, TASK_LOGON_SERVICE_ACCOUNT, &nothing)?;
+        let Some(user) = user else {
+            let _ = top.DeleteTask(&BSTR::from(GIVES_WAY), 0);
+            return top.DeleteTask(&BSTR::from(GUARD), 0);
+        };
+        let set = |name: &str, task: String| top.RegisterTask(&BSTR::from(name), &BSTR::from(task), TASK_CREATE_OR_UPDATE.0, &nothing, &nothing, TASK_LOGON_SERVICE_ACCOUNT, &nothing);
+        // Defender tells of a file when it finds it and once more when it has put it away. Not every Windows has it.
+        let found = format!("<EventTrigger><Subscription>{}</Subscription><Delay>PT5S</Delay></EventTrigger>", FOUND.replace('<', "&lt;").replace('>', "&gt;"));
+        let _ = set(GIVES_WAY, task("Brings back Windows' own programs if virus protection has taken the ones of K Suite in their place.", &found, "--give-way", user));
+        let signs_in = format!("<LogonTrigger><UserId>{user}</UserId></LogonTrigger>");
+        set(GUARD, task("Keeps K Suite as it was set up after an update of Windows, and brings its programs here up to date.", &signs_in, "--guard", user))?;
         Ok(())
     }
+}
+
+/// One after the other, as `Queue` has it: what comes while it is running may be news.
+fn task(about: &str, trigger: &str, order: &str, user: &str) -> String {
+    let program = folder().join("ksetup.exe");
+    format!(
+        r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<RegistrationInfo><Description>{about}</Description></RegistrationInfo>
+<Triggers>{trigger}</Triggers>
+<Principals><Principal id="own"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+<Settings><MultipleInstancesPolicy>Queue</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT5M</ExecutionTimeLimit></Settings>
+<Actions Context="own"><Exec><Command>"{}"</Command><Arguments>{order} {user}</Arguments></Exec></Actions>
+</Task>"#,
+        program.display()
+    )
 }
 
 #[cfg(test)]
@@ -362,8 +395,24 @@ mod tests {
     }
 
     #[test]
+    fn what_has_not_changed_keeps_its_other_names() {
+        let home = std::env::temp_dir().join(format!("ksetup same {}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let [from, to, other] = ["from.exe", "to.exe", "other.exe"].map(|name| home.join(name));
+        std::fs::write(&from, "one").unwrap();
+        put(&from, &to).unwrap();
+        std::fs::hard_link(&to, &other).unwrap();
+        put(&from, &to).unwrap();
+        std::fs::write(&to, "two").unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), b"two", "still one file");
+        put(&from, &to).unwrap();
+        assert_eq!((std::fs::read(&to).unwrap(), std::fs::read(&other).unwrap()), (b"one".to_vec(), b"two".to_vec()));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn a_running_program_steps_aside() {
-        let folder = std::env::temp_dir().join(format!("ksetup put {}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("ksetup aside {}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let to = folder.join("a.exe");
         put(r"C:\Windows\System32\cmd.exe".as_ref(), &to).unwrap();

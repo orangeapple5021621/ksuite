@@ -23,6 +23,19 @@ for name in example template; do cp "$any/kcord_$name.dll" "$files/Kcord plugins
 # Programs with 32 bits need a library of their own kind.
 TARGET=i686-pc-windows-msvc sh "$root/release.sh" kpick kway kamsi
 for name in kpick kpanel kamsi; do cp "$root/target/ship/i686-pc-windows-msvc/release/$name.dll" "$files/${name}32.dll"; done
+# What has not changed stays the same file. These stand in the place of files of Windows, and to virus scanners a file
+# that nobody has seen before is suspicious in such a place.
+same="$root/this pc/same"
+if [ -d "$root/this pc" ]; then
+    now=$(cd "$root" && { cat kway/Cargo.toml kway/build.rs kway/src/* icons/kway.res; grep -A1 '^name = "windows' Cargo.lock; rustc --version; } | sha256sum | cut -d' ' -f1)
+    if [ "$(cat "$same/source.txt" 2>/dev/null)" = "$now" ]; then
+        cp "$same"/*.exe "$same"/*.dll "$files/"
+    else
+        mkdir -p "$same"
+        for name in kway.exe kpanel.dll kpanel32.dll; do cp "$files/$name" "$same/"; done
+        echo "$now" > "$same/source.txt"
+    fi
+fi
 SOURCE="$blur" sh "$root/release.sh" kblur
 cp "$root/target/ship-kblur/release/kblur.exe" "$files/"
 

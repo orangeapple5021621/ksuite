@@ -318,7 +318,7 @@ pub const SNIPPING: &str = "ksnip.exe";
 const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
 
 /// What Start shows before anybody has pinned something.
-const FIRST: [&str; 6] = ["Files", "Tangerine", "Kcord", "Kify", "Notepad", "Settings"];
+const BASICS: [&str; 4] = ["Files", "Settings", "Kcord", "Kify"];
 
 /// The suite's own programs: name, file, and the id of the program they replace.
 /// Those keep that id, so whatever was pinned before opens the new one.
@@ -418,31 +418,52 @@ pub fn suite_name(path: &str) -> Option<&'static str> {
     }).map(|(name, ..)| *name)
 }
 
-/// Gives Start its first row, once. Up to 1.14 every new program of the suite was pinned as well, so of those pins
-/// only the first row stays. Everything else is found by typing.
-pub fn pin_first(suite: &[(App, String)]) {
-    const TIDY: &str = "one row";
+/// Who has given Start its programs: nobody yet, one of the versions that pinned each new program of the suite (up to
+/// 1.14), or 1.15, which left the first `ROW_THEN` of all those.
+#[derive(Clone, Copy, PartialEq)]
+enum Pinned {
+    Nothing,
+    Everything,
+    OneRow,
+}
+
+const ROW_THEN: usize = 6;
+
+/// Gives Start the basics, once, and takes away what only an update has pinned. Everything else is found by typing.
+pub fn pin_basics(suite: &[(App, String)]) {
+    const DONE: &str = "basics";
     let record = file("offered.txt");
-    let offered = fs::read_to_string(&record).unwrap_or_default();
-    if offered == TIDY {
-        return;
-    }
-    let pins = first_row(pins(), offered.is_empty(), suite);
-    let lines: Vec<String> = pins.iter().map(|(path, name)| format!("{path}\t{name}")).collect();
+    let before = match fs::read_to_string(&record).unwrap_or_default().as_str() {
+        DONE => return,
+        "" => Pinned::Nothing,
+        "one row" => Pinned::OneRow,
+        _ => Pinned::Everything,
+    };
+    let lines: Vec<String> = basics(pins(), before, suite).iter().map(|(path, name)| format!("{path}\t{name}")).collect();
     let _ = fs::write(file("pins.txt"), lines.join("\n"));
-    let _ = fs::write(record, TIDY);
+    let _ = fs::write(record, DONE);
 }
 
 type Pins = Vec<(String, String)>;
 
-fn first_row(mut pins: Pins, is_first_time: bool, suite: &[(App, String)]) -> Pins {
-    let usual = FIRST.iter().filter(|_| is_first_time).filter_map(|name| suite.iter().find(|(app, _)| app.name == *name));
-    for (app, _) in usual {
-        if !pins.iter().any(|(path, _)| path.eq_ignore_ascii_case(&app.path)) {
+fn basics(pins: Pins, before: Pinned, suite: &[(App, String)]) -> Pins {
+    let is_basic = |app: &App| BASICS.contains(&app.name.as_str());
+    let from_an_update = |at: usize, path: &str| {
+        let could_be = match before {
+            Pinned::Nothing => false,
+            Pinned::Everything => true,
+            Pinned::OneRow => at < ROW_THEN,
+        };
+        could_be && suite.iter().any(|(app, _)| app.path.eq_ignore_ascii_case(path) && !is_basic(app))
+    };
+    let mut pins: Pins = pins.into_iter().enumerate().filter(|(at, (path, _))| !from_an_update(*at, path)).map(|(_, pin)| pin).collect();
+    // Up to 1.14 they had all been there, so whoever lacks one has unpinned it.
+    let missing = BASICS.iter().filter(|_| before != Pinned::Everything).filter_map(|name| suite.iter().find(|(app, _)| app.name == *name));
+    for (app, _) in missing {
+        if !pins.iter().any(|(path, name)| path.eq_ignore_ascii_case(&app.path) || *name == app.name) {
             pins.push((app.path.clone(), app.name.clone()));
         }
     }
-    pins.truncate(FIRST.len());
     pins
 }
 
@@ -523,15 +544,20 @@ mod tests {
     }
 
     #[test]
-    fn start_has_one_row_to_begin_with() {
-        let here = suite(|file| (file != "kcord.exe").then(|| format!(r"C:\k\{file}")));
-        assert_eq!(here.len(), SUITE.len() - 1);
-        let named = |pins: Pins| pins.into_iter().map(|(_, name)| name).collect::<Vec<_>>();
-        let fresh = first_row(vec![(EXPLORER.into(), "File Explorer".into())], true, &here);
-        assert_eq!(named(fresh), ["File Explorer", "Tangerine", "Kify", "Notepad", "Settings"], "what is pinned already stays where it is");
-        let many: Pins = here.iter().map(|(app, _)| (app.path.clone(), app.name.clone())).collect();
-        assert_eq!(first_row(many.clone(), false, &here), many[..6]);
-        assert_eq!(first_row(many[3..5].into(), false, &here), many[3..5], "unpinned is unpinned");
+    fn start_has_the_basics_and_what_people_pin() {
+        let here = suite(|file| Some(format!(r"C:\k\{file}")));
+        assert_eq!(here.len(), SUITE.len());
+        let pin = |name: &str| here.iter().find(|(app, _)| app.name == name).map_or((format!("x.{name}"), name.into()), |(app, _)| (app.path.clone(), name.into()));
+        let after = |names: &[&str], before| {
+            let pins = basics(names.iter().map(|name| pin(name)).collect(), before, &here);
+            pins.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
+        };
+        assert_eq!(after(&[], Pinned::Nothing), BASICS);
+        assert_eq!(after(&["Steam", "Kify", "Terminal"], Pinned::Nothing), ["Steam", "Kify", "Terminal", "Files", "Settings", "Kcord"]);
+        let many = ["Files", "Discord", "Settings", "Terminal", "Soundboard", "Task Manager", "Tangerine", "Kcord", "Get"];
+        assert_eq!(after(&many, Pinned::Everything), ["Files", "Discord", "Settings", "Kcord"], "unpinned is unpinned");
+        assert_eq!(after(&many[..6], Pinned::OneRow), ["Files", "Discord", "Settings", "Kcord", "Kify"]);
+        assert_eq!(after(&many[..7], Pinned::OneRow), ["Files", "Discord", "Settings", "Tangerine", "Kcord", "Kify"], "the seventh was pinned by hand");
     }
 
     #[test]

@@ -215,6 +215,12 @@ pub fn is_noted(change: &Change, record: &Path) -> bool {
     load(record).iter().any(|(place, _)| *place == change.place())
 }
 
+/// Whether something that stands under the name of a file of Windows was taken from there.
+pub fn has_lost_a_stand(record: &Path) -> bool {
+    let changes = load(record).into_iter().filter_map(|(place, _)| Change::parse(&place));
+    changes.into_iter().any(|change| matches!(change, Change::Gone { file, stand } if depart::is_lost(&file, stand)))
+}
+
 /// Everything that was changed.
 pub fn noted(record: &Path) -> HashSet<String> {
     load(record).into_iter().map(|(place, _)| place).collect()

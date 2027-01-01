@@ -99,6 +99,11 @@ pub fn is_taken(file: &Path) -> bool {
     read_one(file).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error().is_some_and(is_about_a_virus))
 }
 
+/// Whether nothing of ours is under this name any more, although Windows' own had to leave it.
+pub fn is_lost(file: &Path, stand: Stand) -> bool {
+    stand != Stand::Nothing && keep(file).exists() && is_taken(file)
+}
+
 fn is_ours(file: &Path) -> bool {
     match file.extension() {
         Some(ending) if ending == "msc" => std::fs::read(file).is_ok_and(|text| text.windows(MARK.len()).any(|part| part == MARK.as_bytes())),
@@ -239,6 +244,14 @@ mod tests {
         assert!(!can_be_read(&file) && !is_taken(&file));
         drop(used);
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn only_a_stand_that_is_gone_is_lost() {
+        let notepad = Path::new(r"C:\Windows\notepad.exe");
+        assert!(!is_lost(notepad, Stand::Program), "it is there, whoever it belongs to");
+        let nowhere = Path::new(r"C:\Windows\ksetup nowhere.exe");
+        assert!(!is_lost(nowhere, Stand::Program), "this Windows never had it");
     }
 
     #[test]

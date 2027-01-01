@@ -111,7 +111,7 @@ fn main() {
         ["--talk", what] => with_shell(|| talk::set(what == "on")),
         ["--shot-bar", cursor, path] => bar::shot(cursor, path).unwrap(),
         ["--shot-flyout", kind, path] => with_shell(|| flyout::shot(kind.parse().unwrap_or(0), bar::sample(), path).unwrap()),
-        ["--shot", scene, path] => start::shot(scene, path).unwrap(),
+        ["--shot", scene, over, path] => start::shot(scene, over == "window", path).unwrap(),
         ["--shot-switch", scene, path] => switch::shot(scene, path).unwrap(),
         ["--shot-index", folder] => std::process::exit(index::shot(folder).is_err() as i32),
         ["--shot-level", path] => level::shot(path).unwrap(),
