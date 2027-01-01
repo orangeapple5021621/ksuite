@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 kit.workspace = true
+kguard = { path = "../kguard", default-features = false }
 kpick = { path = "../kpick" }
 kway = { path = "../kway" }
 roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
@@ -61,6 +62,7 @@ features = [
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",
   "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
   "Win32_System_Time",
   "Win32_UI_Accessibility",
   "Win32_UI_Input_KeyboardAndMouse",

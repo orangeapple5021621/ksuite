@@ -13,6 +13,11 @@ pub fn screens() -> Option<Row> {
     row("\u{E713}", "Remove Windows' own Settings", "screens").map(|row| row.note("And its Control Panel, consoles and small tools. Whatever opens them comes here"))
 }
 
+/// Our own guard. It works beside what Windows has for the same, which stays as it is.
+pub fn guard() -> Option<Row> {
+    row("\u{EA18}", "K Suite's guard", "protect").map(|row| row.note("Works beside Windows' own protection and changes nothing about it"))
+}
+
 /// The suite's own desktop and all that belongs to it, now and after every sign-in.
 pub fn explorer() -> Option<Row> {
     let program = kit::sibling("kshell.exe")?;

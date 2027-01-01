@@ -18,7 +18,7 @@ const DOCUMENTS: [&str; 8] = [".txt", ".pdf", ".html", ".htm", ".chm", ".url", "
 
 pub fn build() -> Result<()> {
     let suite = apps::suite(kit::sibling);
-    apps::pin_new(&suite);
+    apps::pin_first(&suite);
     kit::settings::Settings::load();
     write(&apps::file("apps.idx"), gather(&suite)?)?;
     Ok(std::fs::write(apps::file(COLOUR), colour())?)

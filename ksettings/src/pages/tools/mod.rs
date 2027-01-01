@@ -184,6 +184,8 @@ pub fn run(arguments: &[&str]) -> bool {
         ["index again"] => indexing::start_again().is_ok(),
         ["encryption", letter, what, folder, secret] => encryption::set(letter, what, folder, secret).is_ok(),
         ["protection", ref words @ ..] => protection::run(words),
+        ["guard rules", file] => super::guard::add_rules(file).is_ok(),
+        ["guard", ref words @ ..] => super::guard::pass_on(words),
         ["repair", what] => repairs::run(what),
         ["pool", what, which, drives] => pools::set(what, which, drives).is_ok(),
         ["rule", what, to] => rules::set(what, to),

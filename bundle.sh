@@ -8,10 +8,10 @@ files="$root/dist/files"
 rm -rf "$files"
 mkdir -p "$files"
 
-sh "$root/release.sh" kshell ktask ksettings kapp kfiles kfont kget khelp knote kwrite kcam kcalc kclock kterm kmusic kpage kpaint kprint kread krec kremote ksend kview kplay kway ksnip ksound kwall kdesk kpick kmic
+sh "$root/release.sh" kshell ktask ksettings kapp kfiles kfont kget khelp knote kwrite kcam kcalc kclock kterm kmusic kpage kpaint kprint kread krec kremote ksend kview kplay kway ksnip ksound kwall kguard kscan kdesk kpick kmic kamsi
 built="$root/target/ship/release"
-for name in kshell ktask ksettings kcontrol kapp kfiles kfont kget khelp knote kwrite kstick kcam kcalc kclock kterm kmusic kpage kpaint kprint kread krec kremote ksend kview kplay kway ksnip ksound kwall; do cp "$built/$name.exe" "$files/"; done
-for name in kdesk kpick kmic kpanel; do cp "$built/$name.dll" "$files/"; done
+for name in kshell ktask ksettings kcontrol kapp kfiles kfont kget khelp knote kwrite kstick kcam kcalc kclock kterm kmusic kpage kpaint kprint kread krec kremote ksend kview kplay kway ksnip ksound kwall kguard kscan; do cp "$built/$name.exe" "$files/"; done
+for name in kdesk kpick kmic kpanel kamsi; do cp "$built/$name.dll" "$files/"; done
 cp "$root/kway/kway.msc" "$files/"
 # Windows 10 gets Kcord, and runs on processors that Windows 11 does not take. The installer has to start on
 # any PC, if only to say that it needs a newer one.
@@ -21,9 +21,8 @@ cp "$any/ksetup.exe" "$any/kcord.exe" "$files/"
 mkdir -p "$files/Kcord plugins"
 for name in example template; do cp "$any/kcord_$name.dll" "$files/Kcord plugins/$name.dll"; done
 # Programs with 32 bits need a library of their own kind.
-TARGET=i686-pc-windows-msvc sh "$root/release.sh" kpick kway
-cp "$root/target/ship/i686-pc-windows-msvc/release/kpick.dll" "$files/kpick32.dll"
-cp "$root/target/ship/i686-pc-windows-msvc/release/kpanel.dll" "$files/kpanel32.dll"
+TARGET=i686-pc-windows-msvc sh "$root/release.sh" kpick kway kamsi
+for name in kpick kpanel kamsi; do cp "$root/target/ship/i686-pc-windows-msvc/release/$name.dll" "$files/${name}32.dll"; done
 SOURCE="$blur" sh "$root/release.sh" kblur
 cp "$root/target/ship-kblur/release/kblur.exe" "$files/"
 

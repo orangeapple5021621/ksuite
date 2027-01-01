@@ -53,6 +53,7 @@ pub fn read() -> Vec<Group> {
         None => first.extend(unwatched(!first.is_empty())),
     }
     first.push(firewall());
+    first.push(Row::inside(SHIELD, "K Suite's guard", Page::Guard).note("Another pair of eyes beside it, if you like"));
     let mut groups = vec![Group::new("", first)];
     if is_on {
         groups.push(Group::new("Look for viruses", scans()));

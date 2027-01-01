@@ -16,6 +16,7 @@ mod machine;
 mod packages;
 mod pointers;
 mod notice;
+mod protect;
 mod renew;
 mod running;
 mod screens;
@@ -48,6 +49,7 @@ fn main() {
         ["--apps", on] => switch(Part::Apps, on == "on", clear),
         ["--signin", on] => switch(Part::SignIn, on == "on", |on| machine::ask(&[Part::SignIn], on, &|| ())),
         ["--sound", on] => switch(Part::Sound, on == "on", connect),
+        ["--protect", on] => switch(Part::Protect, on == "on", |on| machine::ask(&[Part::Protect], on, &|| ())),
         ["--pointers", on] => {
             install::want_pointers(on == "on");
             pointers::turn(on == "on")

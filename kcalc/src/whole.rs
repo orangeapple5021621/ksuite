@@ -1,7 +1,7 @@
 //! Whole numbers as a processor sees them: with a size, in several bases, and bit by bit.
 
-use crate::math::Trouble;
-use crate::number::{grouped, in_groups};
+use kit::math::Trouble;
+use kit::number::{grouped, in_groups};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Base {

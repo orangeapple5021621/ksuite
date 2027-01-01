@@ -4,14 +4,12 @@
 
 mod dates;
 mod graph;
-mod math;
-mod number;
 mod units;
 mod view;
 mod whole;
 
 use kit::{Event, Win};
-use math::Angle;
+use kit::math::Angle;
 use std::path::PathBuf;
 use view::{Calc, Mode, MODES};
 use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNORMAL, WM_APP};

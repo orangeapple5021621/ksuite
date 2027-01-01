@@ -569,6 +569,7 @@ impl View for Bar {
                     if !self.in_game {
                         crate::wallpaper::see_to_slides();
                     }
+                    crate::guarded::play(self.in_game);
                     crate::hush::keep(hub.settings.text("quiet wifi") == "yes" && hub.bars.iter().any(|bar| is_behind_a_game(*bar)));
                     if !self.in_game && self.renewed.elapsed() > RENEWAL {
                         self.renewed = Instant::now();

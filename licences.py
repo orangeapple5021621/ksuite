@@ -7,12 +7,13 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).parent
-SHIPPED = {'kshell', 'ktask', 'ksettings', 'kfiles', 'knote', 'kterm', 'kcord', 'kdesk', 'kmusic', 'kpaint', 'kpick', 'kprint', 'kway', 'ksnip', 'ksetup', 'kmic', 'ksound', 'kwall', 'tangerine'}
 NAMES = re.compile(r'^(licen[cs]e|copying|notice|copyright|unlicense)', re.I)
 
 metadata = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--filter-platform', 'x86_64-pc-windows-msvc'], cwd=ROOT, stdout=subprocess.PIPE, check=True)
 metadata = json.loads(metadata.stdout)
 packages = {package['id']: package for package in metadata['packages']}
+# The browser is built by itself, with the engine.
+SHIPPED = {packages[id]['name'] for id in metadata['workspace_default_members']} | {'tangerine'}
 needs = {node['id']: [d['pkg'] for d in node['deps'] if any(kind['kind'] is None for kind in d['dep_kinds'])] for node in metadata['resolve']['nodes']}
 
 # What only helps while building does not end up in the programs.

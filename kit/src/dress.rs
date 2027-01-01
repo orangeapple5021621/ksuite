@@ -1,5 +1,5 @@
 //! What the suite's programs look like: like the ones of Windows that do the same, in the highlight colour. The pictures are read from
-//! the PC. Kify, Kcord, Tangerine and what else Windows has nothing like keep the icon in their file.
+//! the PC. Files, Kify, Kcord, Tangerine and what else Windows has nothing like keep the icon in their file.
 
 use crate::art::{self, Art};
 use crate::canvas::Sprite;
@@ -12,9 +12,9 @@ const PICTURES: [(&str, Art); 28] = [
     ("kcam", ("imageres.dll", 57)),
     ("kclock", ("timedate.cpl", 50)),
     ("kcontrol", ("imageres.dll", 27)),
-    ("kfiles", ("imageres.dll", 5325)),
     ("kfont", ("fontview.exe", 150)),
     ("kget", ("shell32.dll", 231)),
+    ("kguard", ("imageres.dll", 195)),
     ("khelp", ("imageres.dll", 79)),
     ("knote", ("notepad.exe", 2)),
     ("kpage", ("imageres.dll", 95)),
@@ -24,6 +24,7 @@ const PICTURES: [(&str, Art); 28] = [
     ("kread", ("imageres.dll", 99)),
     ("krec", ("ddores.dll", 2014)),
     ("kremote", ("mstscax.dll", 13400)),
+    ("kscan", ("imageres.dll", 195)),
     ("ksend", ("ddores.dll", 2035)),
     ("ksettings", ("shell32.dll", 16826)),
     ("kshell", ("shell32.dll", 16759)),
@@ -33,7 +34,6 @@ const PICTURES: [(&str, Art); 28] = [
     ("kterm", ("imageres.dll", 5323)),
     ("kview", ("shell32.dll", 51586)),
     ("kwall", ("imageres.dll", 197)),
-    ("kway", ("shell32.dll", 16826)),
     ("kwrite", ("shell32.dll", 2)),
 ];
 
@@ -62,13 +62,8 @@ pub fn picture(program: &str, size: i32) -> Option<Sprite> {
         None => of(&STANDS_FOR).filter(|_| crate::program::maker(program).as_deref() == Some("K Suite")),
     }?;
     let is_plain = !settings::folder().join("icons").join(format!("{ours}.ico")).exists();
-    is_plain.then(|| named(ours, size))?
-}
-
-/// The same for the name of the program alone.
-pub fn named(name: &str, size: i32) -> Option<Sprite> {
-    let (_, picture) = PICTURES.iter().find(|(own, _)| own.eq_ignore_ascii_case(name))?;
-    art::drawn(*picture, size, theme::accent().rgb)
+    let (_, picture) = PICTURES.iter().find(|(own, _)| *own == ours)?;
+    is_plain.then(|| art::drawn(*picture, size, theme::accent().rgb))?
 }
 
 /// Others may have programs that are called the same.

@@ -4,6 +4,7 @@ use crate::pages::{display, file, is_file, is_panel, panel, sidebar, Page, INDEX
 use crate::rows::{Act, Change, Chart, Control, Group, Row, Shape};
 use crate::worker;
 use kit::canvas::Cut;
+use kit::pages::ROWS;
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Hit, Icon, Input, Rect, Scroll, Shelf, Spring, Stretch, Style, Text, Win};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -770,8 +771,9 @@ impl kit::View for View {
                 if let Some(page) = Page::all().find(|known| *known as usize == page) {
                     self.go_on(page);
                     // An item comes as its place among all of them, one higher, if another program sent it.
-                    let row = (item as usize).checked_sub(1).and_then(panel::row_of).filter(|row| !row.is_empty());
-                    self.sought = worker::sought().or(row);
+                    let sent = (item as usize).checked_sub(1);
+                    let row = if is_panel() { sent.and_then(panel::row_of) } else { sent.and_then(|at| ROWS.get(at)).map(|(row, ..)| *row) };
+                    self.sought = worker::sought().or(row.filter(|row| !row.is_empty()));
                 }
             }
             Event::Up(Button::Back, ..) => self.go_up(),

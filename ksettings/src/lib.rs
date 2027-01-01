@@ -96,6 +96,13 @@ pub fn main(program: Program) {
             pages::tools::themes::look_at(file);
             run(program, Some(Page::Themes), None, false);
         }
+        ["row", title] => {
+            let at = kit::pages::ROWS.iter().position(|(row, ..)| *row == title);
+            let (row, page) = at.map_or(("", None), |at| (kit::pages::ROWS[at].0, Page::named(kit::pages::ROWS[at].2)));
+            worker::seek(row);
+            run(program, page, at, true);
+        }
+        ["check", file] => run(program, Some(pages::guard::check(file)), None, false),
         ["shares", folder] => {
             pages::tools::shares::choose(folder);
             run(program, Some(Page::Shares), None, false);

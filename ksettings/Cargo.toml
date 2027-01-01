@@ -13,6 +13,7 @@ test = false
 
 [dependencies]
 kit = { workspace = true, features = ["fetch", "sound", "trust"] }
+kguard = { path = "../kguard", default-features = false }
 roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 windows-core = "0.62.2"
 windows-collections = "0.3.2"

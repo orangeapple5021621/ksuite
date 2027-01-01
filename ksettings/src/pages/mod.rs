@@ -9,6 +9,7 @@ mod devices;
 pub mod display;
 pub mod file;
 mod gaming;
+pub mod guard;
 mod hello;
 mod hotspot;
 mod look;
@@ -34,7 +35,9 @@ mod wallpaper;
 
 use crate::rows::Group;
 use crate::Program;
+use kit::pages::ROWS;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
@@ -54,6 +57,7 @@ pub enum Page {
     Access,
     Account,
     Privacy,
+    Guard,
     Updates,
     Tools,
     About,
@@ -90,6 +94,12 @@ pub enum Page {
     Policies,
     Lean,
     Leftovers,
+    Found,
+    Wall,
+    Starters,
+    Kept,
+    Inside,
+    Choices,
     Care,
     Internet,
     Remote,
@@ -147,7 +157,7 @@ pub fn sidebar() -> &'static [(Page, &'static str, &'static str)] {
     }
 }
 
-pub const PAGES: [(Page, &str, &str); 19] = [
+pub const PAGES: [(Page, &str, &str); 20] = [
     (Page::Display, "Display", "\u{E7F4}"),
     (Page::Sound, "Sound", "\u{E767}"),
     (Page::Notifications, "Notifications", "\u{EA8F}"),
@@ -164,6 +174,7 @@ pub const PAGES: [(Page, &str, &str); 19] = [
     (Page::Access, "Accessibility", "\u{E776}"),
     (Page::Account, "Account", "\u{E77B}"),
     (Page::Privacy, "Privacy", "\u{E72E}"),
+    (Page::Guard, "Guard", "\u{EA18}"),
     (Page::Updates, "Updates", "\u{E895}"),
     (Page::Tools, "Tools", "\u{E90F}"),
     (Page::About, "This PC", "\u{E977}"),
@@ -222,255 +233,23 @@ pub const TOOLS: [(Page, &str, &str, &str, &str); 49] = [
     (Page::Events, "Events", "\u{E7BA}", "Errors and warnings that were written down", "Windows"),
 ];
 
-/// Single settings for the search: the row's title, other words for it, and its page.
-pub const INDEX: &[(&str, &str, Page)] = &[
-    ("Resolution", "screen size pixels", Page::Display),
-    ("Refresh rate", "hertz hz fps monitor", Page::Display),
-    ("Size of text and apps", "scale zoom dpi", Page::Display),
-    ("Brightness", "screen dim light", Page::Display),
-    ("HDR", "high dynamic range colour", Page::Display),
-    ("Night light", "blue light warm evening", Page::Display),
-    ("Stands", "arrange screens monitors position second", Page::Display),
-    ("Speakers", "output headphones device", Page::Sound),
-    ("Volume", "loud output", Page::Sound),
-    ("Microphone", "input mic device", Page::Sound),
-    ("Microphone volume", "input mic gain", Page::Sound),
-    ("During a call, other sounds are", "ducking communications quieter", Page::Sound),
-    ("Notifications", "messages toasts banners apps", Page::Notifications),
-    ("Do not disturb", "quiet focus assist silence notifications", Page::Notifications),
-    ("They stay for", "notification time seconds", Page::Notifications),
-    ("Sound with a notification", "ding silent", Page::Notifications),
-    ("Mullvad VPN", "tunnel private lock", Page::Network),
-    ("Ethernet", "cable internet ip address dns", Page::Network),
-    ("Wi-Fi", "wireless internet wlan", Page::Network),
-    ("Send everything through a proxy", "proxy server", Page::Network),
-    ("Name servers", "dns cloudflare quad9", Page::Network),
-    ("Other devices can find this PC", "private public network sharing", Page::Network),
-    ("Bluetooth", "wireless headset controller", Page::Devices),
-    ("Something new", "add a device pair bluetooth", Page::Devices),
-    ("Add a printer", "printers", Page::Devices),
-    ("Add a scanner", "scanners scan paper", Page::Devices),
-    ("Light or dark mode", "theme black white colours", Page::Look),
-    ("Apps", "dark light mode theme", Page::Look),
-    ("Windows", "dark light mode theme taskbar", Page::Look),
-    ("See-through surfaces", "transparency blur", Page::Look),
-    ("Animations", "motion effects", Page::Look),
-    ("Highlight colour", "accent color", Page::Look),
-    ("Clock", "24 12 hour time", Page::Look),
-    ("Alt+Tab", "switcher windows", Page::Look),
-    ("Win+Tab", "overview all windows task view", Page::Look),
-    ("Hide Windows' taskbar", "bar", Page::Look),
-    ("Turn Explorer windows into Files", "folders explorer", Page::Look),
-    ("Open these Settings instead of Windows'", "ms-settings original", Page::Look),
-    ("Lock screen like your wallpaper", "sign in login password picture background", Page::Look),
-    ("Remove Windows' own Settings", "control panel original consoles restore", Page::Look),
-    ("Leave out Explorer", "own desktop shell file explorer taskbar tray icons sign-in remove", Page::Look),
-    ("Retire Windows' own versions", "remove notepad start task manager search original", Page::Look),
-    ("Background", "wallpaper desktop picture", Page::Wallpaper),
-    ("Changes by itself", "slideshow slide show background wallpaper shuffle rotate", Page::Wallpaper),
-    ("One colour instead", "plain solid background color desktop black", Page::Wallpaper),
-    ("Screen saver", "screensaver scr idle lock password", Page::Look),
-    ("Background fills the screen by", "wallpaper fit stretch position", Page::Wallpaper),
-    ("Your wallpapers", "pictures folder bar gallery", Page::Wallpaper),
-    ("Moving wallpaper", "live animated wallpaper engine", Page::Wallpaper),
-    ("Add a font", "fonts install", Page::Look),
-    ("Your fonts", "fonts installed", Page::Look),
-    ("Find more", "store install programs download winget get apps", Page::Apps),
-    ("Newer versions", "update programs upgrade winget apps", Page::Apps),
-    ("Startup apps", "autostart boot", Page::Apps),
-    ("Websites", "default apps browser open with", Page::Apps),
-    ("PDF files", "default apps reader open with", Page::Apps),
-    ("Pictures", "default apps photos viewer open with", Page::Apps),
-    ("Videos", "default apps player open with", Page::Apps),
-    ("Temporary files", "free up space clean storage", Page::Storage),
-    ("Recycle Bin", "free up space empty trash", Page::Storage),
-    ("Deleted files go to the bin first", "recycle nuke on delete at once", Page::Storage),
-    ("Room for the bin", "recycle size capacity maximum", Page::Storage),
-    ("Leftovers of Windows updates", "free up space clean storage component", Page::Storage),
-    ("Clean up when space runs low", "storage sense automatic", Page::Storage),
-    ("Game Mode", "fps performance", Page::Gaming),
-    ("Record games in the background", "dvr capture clips xbox", Page::Gaming),
-    ("Graphics card plans its own work", "hags hardware accelerated gpu scheduling", Page::Gaming),
-    ("Changing refresh rate in a window", "vrr g-sync freesync", Page::Gaming),
-    ("Add a program", "graphics card per app gpu preference", Page::Gaming),
-    ("Power plan", "performance balanced saver", Page::Power),
-    ("Turn off the screen", "sleep display timeout", Page::Power),
-    ("Go to sleep", "standby timeout", Page::Power),
-    ("The power button", "shut down sleep", Page::Power),
-    ("Start faster after shutting down", "fast startup boot hybrid", Page::Power),
-    ("K Suite's pointers", "cursor mouse arrow theme scheme look", Page::Mouse),
-    ("Pointer speed", "mouse sensitivity cursor dpi", Page::Mouse),
-    ("Pointer acceleration", "enhance pointer precision mouse", Page::Mouse),
-    ("Lines per scroll", "wheel mouse", Page::Mouse),
-    ("Main button", "swap left right handed mouse", Page::Mouse),
-    ("Repeat delay", "keyboard", Page::Mouse),
-    ("Repeat speed", "keyboard rate", Page::Mouse),
-    ("Sticky Keys shortcut", "shift five times accessibility", Page::Mouse),
-    ("Remember what you copied", "clipboard history win+v", Page::Mouse),
-    ("Suggest words while you type", "typing prediction autocomplete", Page::Mouse),
-    ("Correct words by itself", "typing autocorrect spelling", Page::Mouse),
-    ("Time zone", "clock region", Page::Time),
-    ("Set the clock by the internet", "time synchronise ntp", Page::Time),
-    ("Date", "format day month", Page::Time),
-    ("First day of the week", "calendar monday sunday", Page::Time),
-    ("Country", "region location", Page::Time),
-    ("Add a keyboard", "language layout input", Page::Time),
-    ("Size of text", "larger font accessibility", Page::Access),
-    ("Size of the pointer", "cursor larger mouse", Page::Access),
-    ("Colours", "colour blind filter greyscale invert", Page::Access),
-    ("Strong contrast", "high contrast theme", Page::Access),
-    ("Magnifier", "zoom", Page::Access),
-    ("Narrator", "screen reader", Page::Access),
-    ("Live captions", "subtitles hearing", Page::Access),
-    ("Same sound on both ears", "mono audio", Page::Access),
-    ("Sticky Keys", "shift ctrl alt", Page::Access),
-    ("Keyboard on the screen", "on-screen touch keyboard", Page::Access),
-    ("Picture", "account photo avatar", Page::Account),
-    ("Change the password", "sign in login", Page::Account),
-    ("PIN, fingerprint and face", "windows hello sign in options", Page::Account),
-    ("Other people on this PC", "users family accounts", Page::Account),
-    ("Camera", "webcam permission", Page::Privacy),
-    ("Microphone access", "mic permission", Page::Privacy),
-    ("Location", "gps permission", Page::Privacy),
-    ("Advertising ID", "ads tracking", Page::Privacy),
-    ("Tips and suggestions", "ads recommendations", Page::Privacy),
-    ("Remove Windows' extra apps", "debloat bloatware edge xbox onedrive preinstalled uninstall", Page::Apps),
-    ("Keep Windows lean", "optimise debloat telemetry tune faster ads clean", Page::Lean),
-    ("Reports to Microsoft", "telemetry diagnostic data tracking spying", Page::Lean),
-    ("Ads and suggestions", "advertising tips spotlight recommendations", Page::Lean),
-    ("Copilot, Recall and other AI", "click to do paint notepad artificial intelligence", Page::Lean),
-    ("Work in the background", "services tasks processes", Page::Lean),
-    ("Links to phones and other PCs", "phone link cross device resume shared experiences", Page::Lean),
-    ("Reports to other makers", "nvidia intel office visual studio telemetry", Page::Lean),
-    ("Old parts of Windows", "capabilities optional steps recorder wordpad vbscript media player ise wmic", Page::Lean),
-    ("What crashed in the last seven days", "security maintenance action center reliability problems", Page::Care),
-    ("Windows looks after itself", "automatic maintenance upkeep schedule", Page::Care),
-    ("TLS 1.3", "internet options encryption ssl tls secure protocols", Page::Internet),
-    ("TLS 1.2", "internet options encryption ssl tls secure protocols", Page::Internet),
-    ("Trusted sites", "internet options zones intranet blocked", Page::Internet),
-    ("Saved files, cookies and visited pages", "internet options cache temporary history", Page::Internet),
-    ("Work on another PC", "rdp mstsc remote desktop connection remoteapp", Page::Remote),
-    ("Add those of a company or school", "remoteapp workspace feed", Page::Remote),
-    ("Have files of other PCs also without them", "sync center offline files network", Page::Sync),
-    ("You are in", "phone modem dialing area code country", Page::Phone),
-    ("Voice", "text to speech read aloud tts", Page::Speech),
-    ("Use the PC with your voice", "speech recognition voice access dictation", Page::Speech),
-    ("Holding is a right click", "touch pen tablet stylus", Page::Touch),
-    ("Leftovers", "leftovers registry cleaner orphaned broken entries startup uninstall", Page::Leftovers),
-    ("K Suite", "version new update suite", Page::Updates),
-    ("Keep K Suite up to date", "automatic updates suite version", Page::Updates),
-    ("Remove K Suite", "uninstall delete suite back to windows", Page::Updates),
-    ("Windows Update", "updates patches", Page::Updates),
-    ("Pause updates", "stop windows update", Page::Updates),
-    ("Drivers too", "windows update drivers", Page::Updates),
-    ("Look for new devices", "device manager drivers hardware devmgmt", Page::Drivers),
-    ("Take drivers from a folder", "install driver inf device manager", Page::Drivers),
-    ("Services", "services.msc background", Page::Services),
-    ("Look for drivers that nobody has signed", "sigverif signature verification unsigned driver", Page::Checks),
-    ("Test drivers that are not from Microsoft", "verifier driver blue screen bsod crash", Page::Checks),
-    ("Packages", "component services com+ dcom dcomcnfg comexp", Page::Parts),
-    ("Kind of database", "odbc odbcad32 data source dsn sql access", Page::Sources),
-    ("Use drives of other machines", "iscsi initiator iscsicpl san nas target", Page::Distant),
-    ("A stick for the day when nothing starts", "recovery drive usb repair stick recoverydrive rescue boot", Page::Repairs),
-    ("Programs cannot read what is in this PC", "wmi winmgmt repository wmimgmt", Page::Repairs),
-    ("Letters on a flat screen", "cleartype cttune font smoothing blurry text", Page::Effects),
-    ("Keep the PC awake for a talk", "presentation settings mode caffeine awake sleep mobility center mblctr", Page::Mobile),
-    ("Middle tones", "calibrate display colour color calibration gamma dccw", Page::Calibrate),
-    ("Keep a program away from the network", "firewall block program app internet outbound rule wf.msc", Page::Firewall),
-    ("Let others reach a program", "firewall allow app through host server inbound", Page::Firewall),
-    ("Open a port", "firewall port forward server minecraft tcp udp inbound", Page::Firewall),
-    ("Rules", "firewall advanced security inbound outbound rules wf.msc", Page::Firewall),
-    ("Encrypt a folder", "efs encrypting file system cipher secret hide files", Page::Encryption),
-    ("Keep a copy of the key", "efs rekeywiz certificate encrypted files backup", Page::Encryption),
-    ("Keep what you have now", "save theme look personalization", Page::Themes),
-    ("Open a theme", "deskthemepack themepack .theme file personalization", Page::Themes),
-    ("Draw one", "private character editor eudcedit own letter symbol font signature", Page::Drawn),
-    ("Make one from a picture", "private character editor eudcedit logo signature font", Page::Drawn),
-    ("Scheduled tasks", "task scheduler taskschd", Page::Tasks),
-    ("Disks", "disk management diskmgmt format partition letter size volume drive usb stick", Page::Disks),
-    ("Network adapters and VPN", "ncpa.cpl network connections adapter ethernet fixed ip address", Page::Adapters),
-    ("A new VPN connection", "vpn l2tp ikev2 sstp company tunnel", Page::Adapters),
-    ("Sound devices", "mmsys.cpl playback recording quality format enhancements exclusive boost balance listen microphone", Page::Sounds),
-    ("Your screens show", "duplicate extend second screen only projector win+p displayswitch", Page::Display),
-    ("Turned", "rotate orientation portrait landscape", Page::Display),
-    ("Colour profile", "icc icm color management colorcpl", Page::Display),
-    ("Edges of letters", "cleartype font smoothing text tuner", Page::Display),
-    ("The processor works for", "performance options foreground background priority system properties sysdm", Page::System),
-    ("Memory on the drive", "page file virtual memory swap paging", Page::System),
-    ("Start again by itself", "crash blue screen bsod restart", Page::System),
-    ("Keep for finding out why", "crash dump minidump", Page::System),
-    ("Ask before Windows is changed", "uac user account control permission administrator", Page::System),
-    ("Use this PC from another one", "remote desktop rdp", Page::System),
-    ("Let somebody help you", "remote assistance quick assist support", Page::System),
-    ("Allow Windows' own Remote Assistance", "msra invitation", Page::System),
-    ("Help somebody on their PC", "remote assistance quick assist support", Page::Remote),
-    ("Send files to a phone", "share nearby airdrop phone link qr photos transfer", Page::Devices),
-    ("Write with your voice", "dictation voice typing speech recognition microphone", Page::Speech),
-    ("Keep them", "system restore point protection rstrui", Page::System),
-    ("Start safely", "safe mode msconfig boot", Page::System),
-    ("Sounds", "sound scheme windows beep start", Page::Sounds),
-    ("Events", "event viewer eventvwr errors warnings log crash", Page::Events),
-    ("Windows features", "optional features turn on off hyper-v telnet net framework", Page::Features),
-    ("Variables", "environment variables path system properties", Page::Variables),
-    ("Game controllers", "joy.cpl joystick gamepad xbox wheel test rumble", Page::Controllers),
-    ("Mouse pointers", "cursor main.cpl scheme trail size", Page::Pointers),
-    ("Network speed", "tcp optimizer ping lag latency bufferbloat jitter internet faster", Page::Speed),
-    ("Measure the way to the internet", "speed test ping bufferbloat packet loss jitter", Page::Speed),
-    ("Send small packets at once", "nagle tcpnodelay tcpackfrequency delayed ack", Page::Speed),
-    ("Hand on packets one by one", "rsc receive segment coalescing", Page::Speed),
-    ("No brake while sound plays", "networkthrottlingindex mmcss", Page::Speed),
-    ("Downloads speed up", "autotuning receive window tcp", Page::Speed),
-    ("Do not look for other networks during a game", "wifi background scan streaming mode roaming ping spikes", Page::Speed),
-    ("Wi-Fi at full power", "wireless power saving", Page::Speed),
-    ("Input delay", "input lag latency mouse response reflex", Page::Delay),
-    ("How often the mouse reports", "polling rate hz 1000 8000", Page::Delay),
-    ("Fewer mouse reports for programs behind the game", "raw mouse throttle polling", Page::Delay),
-    ("USB never sleeps", "selective suspend", Page::Delay),
-    ("Graphics card and drives never sleep", "pci express aspm link state", Page::Delay),
-    ("Every core stays awake", "core parking processor", Page::Delay),
-    ("One exact timer for every program", "timer resolution globaltimerresolutionrequests", Page::Delay),
-    ("Look for hiccups", "latencymon dpc isr latency stutter", Page::Delay),
-    ("Power plan in detail", "powercfg.cpl advanced processor usb pci sleep core parking", Page::Plan),
-    ("Saved passwords", "credential manager credentials network server sign in", Page::Secrets),
-    ("Certificates", "certmgr.msc root trusted authority pfx cer", Page::Certificates),
-    ("Encryption", "bitlocker device encryption encrypt drive recovery key password lock tpm.msc", Page::Encryption),
-    ("A chip that keeps keys", "tpm trusted platform module security processor", Page::Encryption),
-    ("Starts only what is signed", "secure boot uefi bios", Page::Encryption),
-    ("Shared folders", "fsmgmt.msc share network smb file sharing nas lan", Page::Shares),
-    ("When something is plugged in", "autoplay usb stick sd card cd dvd phone camera", Page::Plugged),
-    ("Files and folders", "folder options explorer options hidden files file extensions", Page::Folders),
-    ("Show hidden files", "invisible hidden appdata dot", Page::Folders),
-    ("Show the endings of names", "file extensions ending type exe txt", Page::Folders),
-    ("Search index", "indexing options windows search wsearch", Page::Indexing),
-    ("Repairs", "troubleshoot troubleshooter fix problem broken msdt", Page::Repairs),
-    ("The internet does not work", "no internet network reset dns ip renew offline wifi", Page::Repairs),
-    ("There is no sound", "audio broken silent speakers fix", Page::Repairs),
-    ("Updates fail again and again", "windows update error stuck download", Page::Repairs),
-    ("Windows itself is damaged", "sfc scannow dism restorehealth corrupt system files", Page::Repairs),
-    ("The PC crashes for no reason", "memory diagnostic mdsched ram test blue screen bsod", Page::Repairs),
-    ("Virus protection", "windows defender security antivirus malware scan firewall threats quarantine", Page::Protection),
-    ("Storage pools", "storage spaces raid mirror parity several drives one", Page::Pools),
-    ("Registry", "regedit registry editor hkey hklm hkcu reg file", Page::Registry),
-    ("Rules", "secpol local security policy managed by your organization", Page::Rules),
-    ("All rules", "group policy gpedit local policies administrative templates admx rsop", Page::Policies),
-    ("A password needs at least", "password length complexity age lockout policy", Page::Rules),
-    ("Backups", "file history backup copies restore versions old", Page::Backups),
-    ("Visual effects", "performance options animations shadows smooth fonts", Page::Effects),
-    ("More clocks", "time zone world additional other", Page::Time),
-    ("People", "netplwiz users accounts lusrmgr administrator family add remove", Page::People),
-    ("Name", "computer rename", Page::About),
-    ("Version", "windows build 11", Page::About),
-    ("Graphics", "gpu card", Page::About),
-    ("Memory", "ram", Page::About),
-    ("Restart into the repair tools", "recovery safe mode bios uefi advanced startup", Page::About),
-    ("Install Windows anew", "reset recovery factory", Page::About),
-    ("Developer mode", "programmers sideload", Page::About),
+/// The pages behind "Guard".
+pub const GUARDS: [(Page, &str, &str, &str); 6] = [
+    (Page::Found, "What it has seen", "\u{E7BA}", "Dangerous files and scripts, new starters, finished scans"),
+    (Page::Wall, "Who may go online", "\u{E774}", "A firewall for programs, who is online right now, and whom it turned away"),
+    (Page::Starters, "What starts by itself", "\u{E768}", "Programs, services, drivers and tasks, and who signed them"),
+    (Page::Kept, "Put away", "\u{E8B7}", "Dangerous files that cannot start any more"),
+    (Page::Inside, "Look inside a file", "\u{E8E5}", "What it can do, who made it and whom it talks to"),
+    (Page::Choices, "Options", "\u{E713}", "What happens with a find, daily scans, exceptions and your own rules"),
 ];
+
+/// The single settings that can be searched for, each with its page.
+pub static INDEX: LazyLock<Vec<(&str, &str, Page)>> = LazyLock::new(|| ROWS.iter().filter_map(|(title, others, page)| Some((*title, *others, Page::named(page)?))).collect());
 
 impl Page {
     /// A page by its name or by the address of Windows' own, as on the command line.
     pub fn named(name: &str) -> Option<Self> {
-        let name = kit::pages::own(name).unwrap_or(name);
+        let name = kit::pages::own(name).or_else(|| Some(name.strip_prefix("ksuite:")?.trim_end_matches('/'))).unwrap_or(name);
         Self::all().find(|page| page.is(name))
     }
 
@@ -481,7 +260,7 @@ impl Page {
     /// Every page that this program can show.
     pub fn all() -> impl Iterator<Item = Self> {
         let own = is_panel().then_some(&panel::PAGES).into_iter().flatten().map(|(page, ..)| *page);
-        own.chain(PAGES.iter().map(|(page, ..)| *page)).chain(TOOLS.iter().map(|(page, ..)| *page))
+        own.chain(PAGES.iter().map(|(page, ..)| *page)).chain(TOOLS.iter().map(|(page, ..)| *page)).chain(GUARDS.iter().map(|(page, ..)| *page))
     }
 
     /// The page that this one is behind.
@@ -489,7 +268,8 @@ impl Page {
         if is_panel() {
             return panel::above(self).or(Some(Self::Panel)).filter(|_| !panel::PAGES.iter().any(|(page, ..)| *page == self));
         }
-        TOOLS.iter().any(|(page, ..)| *page == self).then_some(Self::Tools)
+        let is_guard = || GUARDS.iter().any(|(page, ..)| *page == self).then_some(Self::Guard);
+        TOOLS.iter().any(|(page, ..)| *page == self).then_some(Self::Tools).or_else(is_guard)
     }
 
     /// Thousandths of a second until its values are old. None where they stay as they are.
@@ -500,6 +280,7 @@ impl Page {
             Self::Pools => Some(3000),
             // Paint may have saved a drawing meanwhile.
             Self::Drawn => Some(2000),
+            Self::Guard => guard::is_looking().then_some(700),
             Self::Speed | Self::Delay => tools::is_measuring().then_some(400),
             Self::File => file::is_busy().then_some(400),
             _ => None,
@@ -510,7 +291,8 @@ impl Page {
     pub fn looks(self) -> (&'static str, &'static str) {
         let own = PAGES.iter().map(|(page, name, glyph)| (*page, *name, *glyph));
         let tools = TOOLS.iter().map(|(page, name, glyph, ..)| (*page, *name, *glyph));
-        own.chain(tools).chain(panel::PAGES).chain([(Self::File, "Properties", "\u{E946}")]).find(|(page, ..)| *page == self).map_or(("", ""), |(_, name, glyph)| (name, glyph))
+        let guards = GUARDS.iter().map(|(page, name, glyph, _)| (*page, *name, *glyph));
+        own.chain(tools).chain(guards).chain(panel::PAGES).chain([(Self::File, "Properties", "\u{E946}")]).find(|(page, ..)| *page == self).map_or(("", ""), |(_, name, glyph)| (name, glyph))
     }
 
     /// Asks Windows how everything on the page is set. Can take a while.
@@ -533,10 +315,12 @@ impl Page {
             Page::Access => access::read(),
             Page::Account => account::read(),
             Page::Privacy => privacy::read(),
+            Page::Guard => guard::read(),
             Page::Updates => updates::read(),
             Page::Tools => tools::read(),
             Page::About => about::read(),
             panel if panel::PAGES.iter().any(|(page, ..)| *page == panel) => panel::read(panel),
+            page if GUARDS.iter().any(|(guard, ..)| *guard == page) => guard::read_one(page),
             tool => tools::read_one(tool),
         };
         groups.retain(|group| !group.rows.is_empty());
@@ -547,6 +331,15 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_knows_every_page() {
+        let guards = GUARDS.iter().map(|(page, name, ..)| (*page, *name));
+        let here: Vec<_> = [(Page::Guard, Page::Guard.looks().0)].into_iter().chain(guards).chain(TOOLS.iter().map(|(page, name, ..)| (*page, *name))).collect();
+        let there: Vec<_> = kit::pages::OURS.iter().map(|(own, name, _)| (Page::named(own).expect(own), *name)).collect();
+        assert!(here == there && kit::pages::GUARD == GUARDS.len() + 1);
+        assert_eq!(INDEX.len(), ROWS.len(), "every setting stands on a page that is there");
+    }
     use crate::rows::Control;
 
     #[test]

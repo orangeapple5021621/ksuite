@@ -1,0 +1,53 @@
+[package]
+name = "kguard"
+version.workspace = true
+edition = "2021"
+
+[lib]
+name = "kguard"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kguard"
+path = "src/main.rs"
+required-features = ["service"]
+
+[features]
+default = ["service"]
+# Everything but speaking with the guard, which is all that others need.
+service = ["dep:kit"]
+# With another name for the pipe and a folder of its own.
+rehearse = []
+
+[dependencies]
+kit = { workspace = true, optional = true, features = ["fetch"] }
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_WindowsFilteringPlatform",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_Etw",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Environment",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Registry",
+  "Win32_System_Rpc",
+  "Win32_System_Services",
+  "Win32_System_SystemServices",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_System_Time",
+]

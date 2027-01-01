@@ -336,7 +336,7 @@ pub fn refresh(user: &str) -> Option<()> {
     let fresh = machine::folder().join("new");
     let _ = fs::remove_dir_all(&fresh);
     Bundle::read_from(program)?.unpack(&|name| machine::is_copied(name), &fresh, &AtomicU64::new(0)).ok()?;
-    let parts: Vec<_> = [machine::Part::Replace, machine::Part::Sound, machine::Part::Screens, machine::Part::Links, machine::Part::Tune].iter().filter(|part| part.record().exists()).map(|part| part.name()).collect();
+    let parts: Vec<_> = [machine::Part::Replace, machine::Part::Sound, machine::Part::Protect, machine::Part::Screens, machine::Part::Links, machine::Part::Tune].iter().filter(|part| part.record().exists()).map(|part| part.name()).collect();
     let done = Command::new(fresh.join("ksetup.exe")).args(["--machine", &parts.join(","), "again", user]).creation_flags(CREATE_NO_WINDOW.0).status();
     let _ = fs::remove_dir_all(&fresh);
     done.is_ok_and(|status| status.success()).then_some(())

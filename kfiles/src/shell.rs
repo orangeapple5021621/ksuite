@@ -261,6 +261,7 @@ pub enum Picked {
 const TERMINAL: u32 = 90;
 const PASTE: u32 = 91;
 const SEND: u32 = 96;
+const CHECK: u32 = 97;
 
 /// The entry that hands files to a phone or another PC nearby.
 fn sends(paths: &[PathBuf]) -> Option<Item> {
@@ -269,6 +270,11 @@ fn sends(paths: &[PathBuf]) -> Option<Item> {
 }
 
 const SENDER: &str = "ksend.exe";
+
+/// The entry that has the guard look at a file or a folder, if there is one.
+fn checks(paths: &[PathBuf]) -> Option<Item> {
+    (paths.len() == 1 && kguard::talk::is_there()).then(|| Item::new(CHECK, "Check for danger").glyph("\u{EA18}"))
+}
 
 /// Windows' menu for `paths`, or for the folder when empty.
 fn windows_menu(win: Win, folder: &Path, paths: &[PathBuf], everything: bool) -> Result<(IContextMenu, HMENU)> {
@@ -297,7 +303,7 @@ fn entries_for(found: Vec<Found>, folder: &Path, paths: &[PathBuf], mut own: Vec
     // Windows shares single files as well, by sharing everything around them.
     let mut found: Vec<Found> = found.into_iter().filter(|found| place.is_some() || !found.verb.eq_ignore_ascii_case(entries::SHARES)).collect();
     found.iter_mut().filter(|found| found.verb == "openas").for_each(|found| openers::dress(&mut found.item, paths));
-    entries::arranged(found, own, unpack::packs(paths).into_iter().chain(sends(paths)).collect())
+    entries::arranged(found, own, unpack::packs(paths).into_iter().chain(sends(paths)).chain(checks(paths)).collect())
 }
 
 /// Shows the menu and carries out what is picked, unless that is for the window to do. `before` runs in between.
@@ -329,6 +335,10 @@ pub fn menu(win: Win, folder: &Path, paths: &[PathBuf], at: POINT, own: Vec<Item
         }
         Some(SEND) => {
             let _ = kit::sibling(SENDER).map(|sender| Command::new(sender).args(paths).spawn());
+            Picked::Nothing
+        }
+        Some(CHECK) => {
+            let _ = kit::sibling("ksettings.exe").map(|settings| Command::new(settings).arg("check").args(paths).spawn());
             Picked::Nothing
         }
         Some(NEW_FOLDER) => new_folder(folder).map_or(Picked::Nothing, Picked::Made),

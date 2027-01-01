@@ -1,6 +1,8 @@
 //! The app list: reading the index, searching it and opening what was chosen.
 
 use kit::art::Art;
+use kit::pages::{GUARD, OURS};
+use kit::panel::To;
 use kit::Sprite;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -29,6 +31,13 @@ pub const POWER: [(&str, &str, &str, Art); 5] = [
     ("Lock", "power:lock", "\u{E72E}", ("imageres.dll", 59)),
     ("Sign out", "power:signout", "\u{F3B1}", ("shell32.dll", 45)),
 ];
+
+/// The sign and the picture of a page that only the suite has. Most are also in the Control Panel.
+fn looks(own: &str) -> (&'static str, Art) {
+    let leads_there = |item: &&kit::panel::Item| matches!(item.to, To::Page(page, _) if page == own);
+    let others = || if OURS[..GUARD].iter().any(|(page, ..)| *page == own) { ("\u{EA18}", ("imageres.dll", 78)) } else { ("\u{E713}", ("shell32.dll", 16826)) };
+    items().find(leads_there).map_or_else(others, |item| (item.glyph, item.art))
+}
 
 pub fn file(name: &str) -> PathBuf {
     let folder = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ksuite");
@@ -61,28 +70,59 @@ fn count_run(path: &str) {
     let _ = fs::write(file("runs.txt"), lines.join("\n"));
 }
 
+/// What Windows' own pictures show, and a few things people call it by.
+struct Extra {
+    words: &'static str,
+    glyph: &'static str,
+    art: Art,
+    /// Where it belongs, for the list of what was found.
+    place: &'static str,
+}
+
 /// The app list as read from disk. Icons stay in the file until they are shown.
 #[derive(Default)]
 pub struct Library {
+    /// The installed ones, and then one for each of `extras`.
     pub apps: Vec<App>,
-    installed: usize,
+    extras: Vec<Extra>,
     icons: Option<(File, u64)>,
 }
 
 /// The items of the Control Panel that no page of Settings has the name of.
 fn items() -> impl Iterator<Item = &'static kit::panel::Item> {
     let is_a_page = |name: &str| kit::pages::PAGES.iter().any(|page| page.name.eq_ignore_ascii_case(name));
-    kit::panel::items().filter(move |item| matches!(item.to, kit::panel::To::Page(..)) && !is_a_page(item.name))
+    kit::panel::items().filter(move |item| matches!(item.to, To::Page(..)) && !is_a_page(item.name))
 }
 
 impl Library {
     pub fn load() -> Self {
         let mut library = Self::read().unwrap_or_default();
-        library.installed = library.apps.len();
-        let entry = |name: &str, path: String| App { name: name.into(), path, runs: 0 };
-        library.apps.extend(kit::pages::PAGES.iter().map(|page| entry(page.name, format!("ms-settings:{}", page.windows))));
-        library.apps.extend(items().map(|item| entry(item.name, format!("{ITEM}{}", item.name))));
-        library.apps.extend(POWER.iter().map(|(name, path, ..)| entry(name, path.to_string())));
+        let mut add = |name: &str, path: String, words, glyph, art, place| {
+            library.apps.push(App { name: name.into(), path, runs: 0 });
+            library.extras.push(Extra { words, glyph, art, place });
+        };
+        for page in kit::pages::PAGES {
+            add(page.name, format!("ms-settings:{}", page.windows), "", page.glyph, page.art, "Settings");
+        }
+        items().for_each(|item| add(item.name, format!("{ITEM}{}", item.name), item.words, item.glyph, item.art, "Control Panel"));
+        for (at, (own, name, words)) in OURS.iter().enumerate() {
+            let place = match at {
+                0 => "Settings",
+                at if at < GUARD => "Guard",
+                _ => "Tools",
+            };
+            let (glyph, art) = looks(own);
+            add(name, format!("{PAGE}{own}"), words, glyph, art, place);
+        }
+        POWER.iter().for_each(|(name, path, glyph, art)| add(name, path.to_string(), "", glyph, *art, ""));
+        for (title, words, page) in kit::pages::ROWS {
+            let windows = kit::pages::PAGES.iter().find(|known| known.own == *page);
+            let ours = || OURS.iter().find(|(own, ..)| own == page).map_or("Settings", |(_, name, _)| name);
+            let ((glyph, art), place) = windows.map_or_else(|| (looks(page), ours()), |page| ((page.glyph, page.art), page.name));
+            if !place.eq_ignore_ascii_case(title) {
+                add(title, format!("{ROW}{title}"), words, glyph, art, place);
+            }
+        }
         library
     }
 
@@ -105,7 +145,7 @@ impl Library {
             let runs = u32::from_le_bytes(take(&mut rest, 4)?.try_into().ok()?);
             apps.push(App { name, path, runs });
         }
-        Some(Self { apps, installed: 0, icons: Some((file, 12 + length as u64)) })
+        Some(Self { apps, extras: Vec::new(), icons: Some((file, 12 + length as u64)) })
     }
 
     pub fn pinned(&self) -> Vec<usize> {
@@ -116,20 +156,31 @@ impl Library {
         pins().iter().filter_map(find).collect()
     }
 
-    /// Stands for a page or what turns the PC off if there is no picture of it.
-    pub fn sign(&self, app: usize) -> Option<&'static str> {
-        let mut signs = kit::pages::PAGES.iter().map(|page| page.glyph).chain(items().map(|item| item.glyph)).chain(POWER.iter().map(|power| power.2));
-        signs.nth(app.checked_sub(self.installed)?)
+    fn installed(&self) -> usize {
+        self.apps.len() - self.extras.len()
     }
 
-    /// Pages, the items of the Control Panel and what turns the PC off have Windows' own pictures.
+    fn extra(&self, app: usize) -> Option<&Extra> {
+        self.extras.get(app.checked_sub(self.installed())?)
+    }
+
+    /// Stands for what has Windows' own picture, if that one is not there.
+    pub fn sign(&self, app: usize) -> Option<&'static str> {
+        self.extra(app).map(|extra| extra.glyph)
+    }
+
+    /// Settings, the items of the Control Panel and what turns the PC off have Windows' own pictures.
     pub fn art(&self, app: usize) -> Option<Sprite> {
-        let art = kit::pages::PAGES.iter().map(|page| page.art).chain(items().map(|item| item.art)).chain(POWER.iter().map(|power| power.3)).nth(app.checked_sub(self.installed)?)?;
-        kit::art::load(&kit::art::name(art, ICON as f32 / kit::scale::largest()))
+        kit::art::load(&kit::art::name(self.extra(app)?.art, ICON as f32 / kit::scale::largest()))
+    }
+
+    /// Where something belongs that is not a program.
+    pub fn place(&self, app: usize) -> &'static str {
+        self.extra(app).map_or("", |extra| extra.place)
     }
 
     pub fn icon(&self, app: usize) -> Option<Sprite> {
-        let (file, start) = self.icons.as_ref().filter(|_| app < self.installed)?;
+        let (file, start) = self.icons.as_ref().filter(|_| app < self.installed())?;
         let mut bytes = vec![0u8; ICON * ICON * 4];
         let offset = start + (app * bytes.len()) as u64;
         file.seek_read(&mut bytes, offset).ok()?;
@@ -137,12 +188,17 @@ impl Library {
         Some(Sprite::new(ICON, px).with_shadow())
     }
 
-    pub fn search(&self, query: &str, limit: usize) -> Vec<usize> {
+    /// The best first, each with how well it fits.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<(i32, usize)> {
         let query = query.trim().to_lowercase();
-        let mut hits: Vec<(i32, usize)> =
-            self.apps.iter().enumerate().filter_map(|(i, app)| Some((score(&query, app)?, i))).collect();
+        let fits = |(i, app): (usize, &App)| Some((score(&query, app).or_else(|| by_other_words(&query, self.extra(i)?))?, i));
+        let mut hits: Vec<(i32, usize)> = self.apps.iter().enumerate().filter_map(fits).collect();
         hits.sort_by_key(|(score, i)| (-score, *i));
-        hits.into_iter().take(limit).map(|(_, i)| i).collect()
+        // Some pages have a setting of the same name.
+        let mut seen = std::collections::HashSet::new();
+        hits.retain(|(_, i)| seen.insert((self.apps[*i].name.to_lowercase(), self.place(*i).is_empty())));
+        hits.truncate(limit);
+        hits
     }
 }
 
@@ -182,8 +238,18 @@ fn score(query: &str, app: &App) -> Option<i32> {
         return (query.len() >= 4 || name == query).then_some(quality - 150);
     }
     let habit = (app.runs.min(200) as f32).sqrt() as i32 * 12;
-    let page = if app.path.starts_with("ms-settings:") || app.path.starts_with(ITEM) { 120 } else { 0 };
+    let page = match () {
+        _ if app.path.starts_with(ROW) => 160,
+        _ if ["ms-settings:", ITEM, PAGE].iter().any(|kind| app.path.starts_with(kind)) => 120,
+        _ => 0,
+    };
     Some(quality + habit - page - name.len() as i32)
+}
+
+/// Every word begins one of those that people also use for it.
+fn by_other_words(query: &str, extra: &Extra) -> Option<i32> {
+    let begins = |part: &str| extra.words.split(' ').any(|word| word.starts_with(part));
+    (query.chars().count() > 2 && query.split_whitespace().all(begins)).then_some(200)
 }
 
 /// The name of a program's file, which some people know better than the name it goes by.
@@ -194,7 +260,7 @@ fn program(path: &str) -> String {
 
 /// What the shell needs to show or open an entry.
 pub fn shell_path(path: &str) -> String {
-    let direct = path.starts_with("ms-") || path.starts_with(ITEM) || path.starts_with("shell:") || path.get(1..3) == Some(":\\") || path.starts_with("\\\\");
+    let direct = ["ms-", ITEM, ROW, PAGE, "shell:"].iter().any(|kind| path.starts_with(kind)) || path.get(1..3) == Some(":\\") || path.starts_with("\\\\");
     if direct { path.into() } else { format!("shell:AppsFolder\\{path}") }
 }
 
@@ -207,6 +273,10 @@ const CONTROL_PANEL: &str = "Microsoft.Windows.ControlPanel";
 const WINDOWS_TOOLS: &str = "Microsoft.Windows.AdministrativeTools";
 /// Stands before the name of an item of the Control Panel.
 const ITEM: &str = "item:";
+/// Stands before the name of a single setting.
+const ROW: &str = "row:";
+/// Stands before a page that only the suite has.
+const PAGE: &str = "page:";
 const EXPLORER: &str = "Microsoft.Windows.Explorer";
 pub const TASK_MANAGER: &str = "{F38BF404-1D43-42F2-9305-67DE0B28FC23}\\Taskmgr.exe";
 
@@ -247,7 +317,10 @@ pub const PLAYER: &str = "kplay.exe";
 pub const SNIPPING: &str = "ksnip.exe";
 const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
 
-/// The suite's own programs in the order they are first pinned: name, file, and the id of the program they replace.
+/// What Start shows before anybody has pinned something.
+const FIRST: [&str; 6] = ["Files", "Tangerine", "Kcord", "Kify", "Notepad", "Settings"];
+
+/// The suite's own programs: name, file, and the id of the program they replace.
 /// Those keep that id, so whatever was pinned before opens the new one.
 const SUITE: [(&str, &str, &str); 28] = [
     ("Files", "kfiles.exe", EXPLORER),
@@ -345,32 +418,32 @@ pub fn suite_name(path: &str) -> Option<&'static str> {
     }).map(|(name, ..)| *name)
 }
 
-/// Pins what the suite brings along, once each: what someone unpins stays unpinned.
-pub fn pin_new(suite: &[(App, String)]) {
+/// Gives Start its first row, once. Up to 1.14 every new program of the suite was pinned as well, so of those pins
+/// only the first row stays. Everything else is found by typing.
+pub fn pin_first(suite: &[(App, String)]) {
+    const TIDY: &str = "one row";
     let record = file("offered.txt");
     let offered = fs::read_to_string(&record).unwrap_or_default();
-    let (pins, offered) = with_new_pins(pins(), offered, suite);
-    if let Some(pins) = pins {
-        let lines: Vec<String> = pins.iter().map(|(path, name)| format!("{path}\t{name}")).collect();
-        let _ = fs::write(file("pins.txt"), lines.join("\n"));
+    if offered == TIDY {
+        return;
     }
-    let _ = fs::write(record, offered);
+    let pins = first_row(pins(), offered.is_empty(), suite);
+    let lines: Vec<String> = pins.iter().map(|(path, name)| format!("{path}\t{name}")).collect();
+    let _ = fs::write(file("pins.txt"), lines.join("\n"));
+    let _ = fs::write(record, TIDY);
 }
 
 type Pins = Vec<(String, String)>;
 
-fn with_new_pins(mut pins: Pins, mut offered: String, suite: &[(App, String)]) -> (Option<Pins>, String) {
-    let before = pins.len();
-    for (app, _) in suite {
-        if !offered.lines().any(|name| name == app.name) {
-            offered.push_str(&app.name);
-            offered.push('\n');
-            if !pins.iter().any(|(path, _)| path.eq_ignore_ascii_case(&app.path)) {
-                pins.push((app.path.clone(), app.name.clone()));
-            }
+fn first_row(mut pins: Pins, is_first_time: bool, suite: &[(App, String)]) -> Pins {
+    let usual = FIRST.iter().filter(|_| is_first_time).filter_map(|name| suite.iter().find(|(app, _)| app.name == *name));
+    for (app, _) in usual {
+        if !pins.iter().any(|(path, _)| path.eq_ignore_ascii_case(&app.path)) {
+            pins.push((app.path.clone(), app.name.clone()));
         }
     }
-    ((pins.len() > before).then_some(pins), offered)
+    pins.truncate(FIRST.len());
+    pins
 }
 
 /// Opens an entry, or with `windows:` a page of Windows' own Settings that ours cannot stand in for. Runs in a child process, so nothing it loads stays with the shell.
@@ -382,6 +455,12 @@ pub fn open(path: &str, verb: &str) {
     let part = path.strip_prefix(ITEM).or((path == WINDOWS_TOOLS).then_some("paneltools"));
     if let Some((part, own)) = part.zip(kit::sibling(CONTROL)) {
         return execute_with(&own, &format!("\"{part}\""), "open");
+    }
+    if let Some((row, own)) = path.strip_prefix(ROW).zip(kit::sibling("ksettings.exe")) {
+        return execute_with(&own, &format!("row \"{row}\""), "open");
+    }
+    if let Some((page, own)) = path.strip_prefix(PAGE).zip(kit::sibling("ksettings.exe")) {
+        return execute_with(&own, page, "open");
     }
     let address = if path.starts_with(WINDOWS_SETTINGS) { "ms-settings:" } else { path };
     if page(address).is_some() {
@@ -430,11 +509,11 @@ mod tests {
 
     fn library(names: &[(&str, &str, u32)]) -> Library {
         let apps = names.iter().map(|(n, p, r)| App { name: n.to_string(), path: p.to_string(), runs: *r }).collect();
-        Library { apps, installed: names.len(), icons: None }
+        Library { apps, extras: Vec::new(), icons: None }
     }
 
     fn best(library: &Library, query: &str) -> Option<String> {
-        library.search(query, 5).first().map(|i| library.apps[*i].name.clone())
+        library.search(query, 5).first().map(|(_, i)| library.apps[*i].name.clone())
     }
 
     #[test]
@@ -444,16 +523,25 @@ mod tests {
     }
 
     #[test]
-    fn the_suite_is_pinned_once() {
-        let here = suite(|file| (file != "kblur.exe").then(|| format!(r"C:\k\{file}")));
+    fn start_has_one_row_to_begin_with() {
+        let here = suite(|file| (file != "kcord.exe").then(|| format!(r"C:\k\{file}")));
         assert_eq!(here.len(), SUITE.len() - 1);
-        let (pins, offered) = with_new_pins(vec![(EXPLORER.into(), "File Explorer".into())], String::new(), &here);
-        let pins = pins.unwrap();
-        assert_eq!(pins.len(), here.len(), "what is pinned already stays where it is");
-        assert_eq!(pins.last().unwrap(), &(r"C:\k\kwall.exe".into(), "Live Wallpaper".into()));
-        assert_eq!(with_new_pins(Vec::new(), offered.clone(), &here), (None, offered.clone()), "unpinned is unpinned");
-        let all = suite(|file| Some(format!(r"C:\k\{file}")));
-        assert_eq!(with_new_pins(Vec::new(), offered, &all).0.unwrap(), [(r"C:\k\kblur.exe".into(), "Cursor Blur".into())]);
+        let named = |pins: Pins| pins.into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+        let fresh = first_row(vec![(EXPLORER.into(), "File Explorer".into())], true, &here);
+        assert_eq!(named(fresh), ["File Explorer", "Tangerine", "Kify", "Notepad", "Settings"], "what is pinned already stays where it is");
+        let many: Pins = here.iter().map(|(app, _)| (app.path.clone(), app.name.clone())).collect();
+        assert_eq!(first_row(many.clone(), false, &here), many[..6]);
+        assert_eq!(first_row(many[3..5].into(), false, &here), many[3..5], "unpinned is unpinned");
+    }
+
+    #[test]
+    fn single_settings_are_found() {
+        let library = Library::load();
+        let best = |query| library.search(query, 3).into_iter().map(|(_, i)| (library.apps[i].name.as_str(), library.place(i))).collect::<Vec<_>>();
+        assert_eq!(best("night light"), [("Night light", "Settings")], "the page is there only once");
+        assert_eq!(best("room for the bin"), [("Room for the bin", "Storage settings")]);
+        assert!(best("dns").iter().any(|(_, place)| *place == "Network & internet"), "{:?}", best("dns"));
+        assert_eq!(best("refresh rate")[0].0, "Refresh rate");
     }
 
     #[test]
@@ -483,9 +571,8 @@ mod tests {
         let library = Library::load();
         let at = library.apps.iter().position(|app| app.name == "Device Manager" && app.path.starts_with(ITEM)).unwrap();
         assert_eq!(library.sign(at), kit::panel::items().find(|item| item.name == "Device Manager").map(|item| item.glyph));
-        let last = library.apps.len() - 1;
-        assert_eq!((library.sign(last), library.sign(last + 1)), (POWER.last().map(|power| power.2), None));
-        assert!((library.apps.len() - POWER.len()..library.apps.len()).all(|app| library.art(app).is_some()) && library.art(last + 1).is_none());
+        assert!((library.installed()..library.apps.len()).all(|app| library.art(app).is_some() && library.sign(app).is_some()));
+        assert!(library.art(library.apps.len()).is_none() && library.sign(library.apps.len()).is_none());
         assert!(!items().any(|item| ["Fonts", "Task Manager"].contains(&item.name)));
     }
 

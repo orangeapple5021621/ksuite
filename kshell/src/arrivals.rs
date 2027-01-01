@@ -99,19 +99,24 @@ fn start(id: &str, root: &str) -> Result<()> {
 }
 
 fn say(letter: char, title: &str, words: &str, leads: &str, button: &str) -> Result<()> {
+    // A drive that comes back takes the place of its last notice.
+    tell(&format!("drive {letter}"), title, words, leads, button)
+}
+
+/// Shows a notice of the suite. The next one with the same `tag` takes its place, and `leads` is where it and its button go.
+pub fn tell(tag: &str, title: &str, words: &str, leads: &str, button: &str) -> Result<()> {
     let entry = format!(r"Software\Classes\AppUserModelId\{SUITE}");
     set_text(&entry, "DisplayName", "K Suite");
     set_text(&entry, "IconUri", &kit::settings::folder().join("ksetup.exe").to_string_lossy());
     let notice = XmlDocument::new()?;
     notice.LoadXml(&HSTRING::from(card(title, words, leads, button)))?;
     let notice = ToastNotification::CreateToastNotification(&notice)?;
-    // A drive that comes back takes the place of its last notice.
-    notice.SetTag(&HSTRING::from(format!("drive {letter}")))?;
+    notice.SetTag(&HSTRING::from(tag))?;
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(SUITE))?.Show(&notice)
 }
 
 fn card(title: &str, words: &str, leads: &str, button: &str) -> String {
-    let title = title.replace('&', "&amp;").replace('<', "&lt;");
+    let [title, words] = [title, words].map(|text| text.replace('&', "&amp;").replace('<', "&lt;"));
     format!(
         "<toast activationType='protocol' launch='{leads}'><visual><binding template='ToastGeneric'><text>{title}</text><text>{words}</text></binding></visual>\
         <actions><action content='{button}' activationType='protocol' arguments='{leads}'/></actions></toast>"
@@ -132,7 +137,7 @@ mod tests {
 
     #[test]
     fn any_name_fits_on_a_card() {
-        let text = card("R&B <mix> (E:)", "Words.", "file:///E:/", "Open");
+        let text = card("R&B <mix> (E:)", "To <everybody> & all.", "file:///E:/", "Open");
         XmlDocument::new().unwrap().LoadXml(&HSTRING::from(&text)).unwrap();
         assert!(text.contains("R&amp;B &lt;mix> (E:)"));
     }

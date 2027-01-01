@@ -5,6 +5,8 @@ use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 
+pub const ALL: (PCWSTR, PCWSTR) = (w!("Files"), w!("*.*"));
+pub const RULES: (PCWSTR, PCWSTR) = (w!("Rules"), w!("*.yar;*.yara"));
 pub const PROGRAMS: (PCWSTR, PCWSTR) = (w!("Programs"), w!("*.exe"));
 pub const PICTURES: (PCWSTR, PCWSTR) = (w!("Pictures"), w!("*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.gif"));
 pub const POINTERS: (PCWSTR, PCWSTR) = (w!("Pointers"), w!("*.cur;*.ani"));

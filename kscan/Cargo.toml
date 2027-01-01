@@ -1,0 +1,39 @@
+[package]
+name = "kscan"
+version.workspace = true
+edition = "2021"
+
+[build-dependencies]
+miniz_oxide = "0.8"
+
+[dependencies]
+miniz_oxide = "0.8"
+yara-x = { version = "1.25", default-features = false, features = [
+  "constant-folding",
+  "dotnet-module",
+  "elf-module",
+  "exact-atoms",
+  "fast-regexp",
+  "generate-proto-code",
+  "hash-module",
+  "lnk-module",
+  "math-module",
+  "olecf-module",
+  "pe-module",
+  "string-module",
+  "time-module",
+  "vba-module",
+] }
+
+[dependencies.windows]
+workspace = true
+features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Memory",
+]

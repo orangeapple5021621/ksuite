@@ -1,7 +1,7 @@
 //! Curves of what depends on x, on a sheet that can be moved and zoomed.
 
-use crate::math::{self, Angle, Known};
-use crate::number::Number;
+use kit::math::{self, Angle, Known};
+use kit::number::Number;
 use kit::{rgb, theme, Align, Canvas, Color, Rect, Style, Text};
 
 const SMALL: Style = Style::ui(10.5, 400);

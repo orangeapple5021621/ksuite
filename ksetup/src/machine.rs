@@ -1,7 +1,7 @@
 //! What needs an administrator. It runs as a second copy of this program that Windows asks about once.
 
 use crate::change::{self, number, text, Change};
-use crate::{bloat, running, screens, sound, tune};
+use crate::{bloat, depart, protect, running, screens, sound, tune};
 use kit::registry::{subkeys, MACHINE};
 use std::path::{Path, PathBuf};
 use windows::core::*;
@@ -19,7 +19,7 @@ const OPTIONS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File 
 const STAYED: &str = "apps stayed.txt";
 const GUARD: &str = "K Suite";
 /// What an update of Windows brings back, until `watch` runs.
-const GUARDED: [Part; 4] = [Part::Replace, Part::Screens, Part::Links, Part::Tune];
+const GUARDED: [Part; 5] = [Part::Replace, Part::Screens, Part::Links, Part::Tune, Part::Protect];
 /// Programs that Windows itself starts. Those must lie where only administrators can change them.
 const REPLACING: [&str; 4] = ["ktask.exe", "knote.exe", "kfiles.exe", "ksetup.exe"];
 
@@ -42,6 +42,8 @@ pub enum Part {
     SignIn,
     /// What the Soundboard needs to reach the microphone.
     Sound,
+    /// Our own guard, beside what Windows has for the same.
+    Protect,
     /// Windows' own Settings, Control Panel, consoles and small tools leave.
     Screens,
     /// Addresses of Windows' own Settings open ours. Goes with leaving out Explorer: without it Windows' own cannot
@@ -51,12 +53,12 @@ pub enum Part {
 
 impl Part {
     /// Taking `Screens` back may leave `Links`, so that one comes last.
-    pub const ALL: [Self; 7] = [Self::Replace, Self::Tune, Self::Apps, Self::SignIn, Self::Sound, Self::Screens, Self::Links];
+    pub const ALL: [Self; 8] = [Self::Replace, Self::Tune, Self::Apps, Self::SignIn, Self::Sound, Self::Protect, Self::Screens, Self::Links];
 
-    /// Not part of installing. Files in the place of Windows' own are what virus scanners look for, so this only
-    /// happens where somebody wants it.
+    /// Not part of installing. Files in the place of Windows' own are what virus scanners look for, and a guard may
+    /// take away what somebody needs, so these only happen where somebody wants them.
     pub fn is_asked_for(self) -> bool {
-        matches!(self, Self::Screens | Self::Links)
+        matches!(self, Self::Protect | Self::Screens | Self::Links)
     }
 
     /// Reads names with commas between them.
@@ -71,6 +73,7 @@ impl Part {
             Self::Apps => "apps",
             Self::SignIn => "signin",
             Self::Sound => "sound",
+            Self::Protect => "protect",
             Self::Screens => "screens",
             Self::Links => "links",
         }
@@ -89,6 +92,7 @@ impl Part {
             }
             Self::SignIn => SIGN_IN.map(|(key, name)| number(true, &format!(r"SOFTWARE\Policies\Microsoft\{key}"), name, 1)).into(),
             Self::Sound => sound::changes(&folder().join(sound::FILE)),
+            Self::Protect => protect::changes(),
             Self::Screens => screens::changes(user),
             Self::Links => screens::links(),
         }
@@ -100,6 +104,7 @@ impl Part {
             Self::Replace => &REPLACING,
             Self::Tune => &["ksetup.exe"],
             Self::Sound => &[sound::FILE],
+            Self::Protect => &protect::COPIES,
             Self::Screens => &screens::COPIES,
             Self::Links => &screens::LINK_COPIES,
             _ => &[],
@@ -189,6 +194,10 @@ pub fn run(parts: &[Part], how: &str, user: &str, topics: Option<&[&str]>) -> st
     let owed = (how == "again" && !parts.contains(&Part::Links) && needs_links(user)).then_some(Part::Links);
     for part in parts.iter().copied().chain(owed) {
         left.extend(turn(part, how, user, topics)?);
+        if part == Part::Protect && how == "off" {
+            // Whoever only switches it off may want back what it has put away.
+            protect::forget(parts.len() == Part::ALL.len());
+        }
     }
     if !left.is_empty() {
         std::fs::write(refused, left.concat())?;
@@ -204,6 +213,9 @@ pub fn needs_links(user: &str) -> bool {
 
 fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::Result<Vec<String>> {
     let folder = folder();
+    if part == Part::Protect {
+        if how == "off" { protect::end() } else { protect::halt() }
+    }
     if how == "off" {
         if part == Part::Apps {
             let _ = std::fs::remove_file(folder.join(STAYED));
@@ -234,7 +246,15 @@ fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::
     }
     std::fs::create_dir_all(&folder)?;
     let from = std::env::current_exe()?;
-    part.copies().iter().try_for_each(|name| put(&from.with_file_name(name), &folder.join(name)))?;
+    let copied = part.copies().iter().try_for_each(|name| put(&from.with_file_name(name), &folder.join(name)));
+    if part == Part::Protect && copied.is_err() {
+        // Better the version before than nobody.
+        let _ = protect::start();
+    }
+    // Without Explorer, Windows' own would wait forever. An address that leads nowhere at least says so at once.
+    if part != Part::Links {
+        copied?;
+    }
     if part == Part::Apps && kit::program::own_user().is_ok_and(|own| own == user) {
         bloat::remove_one_drive(&kit::settings::folder());
     }
@@ -251,6 +271,9 @@ fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::
     if part == Part::Replace {
         running::end(&system_apps());
     }
+    if part == Part::Protect {
+        left.extend(protect::start().err().map(|error| format!("protect: {error}\n")));
+    }
     if GUARDED.contains(&part) {
         left.extend(guard(Some(user)).err().map(|error| format!("guard: {error}\n")));
     }
@@ -260,6 +283,11 @@ fn turn(part: Part, how: &str, user: &str, topics: Option<&[&str]>) -> std::io::
 /// Runs at every sign-in: an update of Windows puts fresh files in place, which nothing is said about yet.
 pub fn watch(user: &str) {
     for part in GUARDED.into_iter().filter(|part| *part != Part::Tune && part.record().exists()) {
+        if part != Part::Links && part.copies().iter().any(|name| depart::is_taken(&folder().join(name))) {
+            // Nobody should fight with virus protection, and Windows' own programs are better than none.
+            let _ = turn(part, "off", user, None);
+            continue;
+        }
         let _ = change::make(&part.changes(user), &part.record());
     }
     if Part::Replace.record().exists() {
@@ -269,9 +297,12 @@ pub fn watch(user: &str) {
 }
 
 /// A program that is running cannot be overwritten, but it can step aside.
+/// The file before stays until the new one is whole.
 fn put(from: &Path, to: &Path) -> std::io::Result<()> {
+    let fresh = to.with_extension("new");
+    std::fs::copy(from, &fresh).inspect_err(|_| _ = std::fs::remove_file(&fresh))?;
     clear(to);
-    std::fs::copy(from, to).map(|_| ())
+    std::fs::rename(fresh, to)
 }
 
 fn clear(file: &Path) {
@@ -298,7 +329,7 @@ fn guard(user: Option<&str>) -> Result<()> {
         let program = folder().join("ksetup.exe");
         let task = format!(
             r#"<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-<RegistrationInfo><Description>Keeps Windows' own Start menu, search and notifications away after an update of Windows.</Description></RegistrationInfo>
+<RegistrationInfo><Description>Keeps K Suite as it was set up after an update of Windows, and brings its programs here up to date.</Description></RegistrationInfo>
 <Triggers><LogonTrigger><UserId>{user}</UserId></LogonTrigger></Triggers>
 <Principals><Principal id="own"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
 <Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT1M</ExecutionTimeLimit></Settings>
@@ -314,6 +345,21 @@ fn guard(user: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_that_fails_leaves_the_file_before() {
+        let home = std::env::temp_dir().join(format!("ksetup put {}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let (from, to) = (home.join("from.exe"), home.join("to.exe"));
+        std::fs::write(&to, "before").unwrap();
+        assert!(put(&from, &to).is_err() && std::fs::read(&to).unwrap() == b"before");
+        std::fs::write(&from, "after").unwrap();
+        let open = std::fs::File::open(&to).unwrap();
+        put(&from, &to).unwrap();
+        drop(open);
+        assert_eq!((std::fs::read(&to).unwrap(), home.join("to.new").exists()), (b"after".to_vec(), false));
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn a_running_program_steps_aside() {

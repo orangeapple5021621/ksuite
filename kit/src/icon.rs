@@ -41,12 +41,7 @@ pub fn thumbnail(path: &str, size: i32) -> Option<Sprite> {
 
 /// The icon stored inside a program file, read without the shell to stay light.
 pub fn of_program(path: &str, size: i32) -> Option<Sprite> {
-    dress::picture(path, size).or_else(|| first_in(path, size))
-}
-
-/// The first icon in a file, also in one of the suite's programs that shows itself with another.
-pub fn first_in(path: &str, size: i32) -> Option<Sprite> {
-    extracted(path, 0, size)
+    dress::picture(path, size).or_else(|| extracted(path, 0, size))
 }
 
 /// The icon with this number in a file of Windows.

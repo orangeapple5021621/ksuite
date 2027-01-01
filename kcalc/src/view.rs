@@ -2,8 +2,8 @@
 
 use crate::dates::{days_in, Date, MONTHS};
 use crate::graph::Graph;
-use crate::math::{self, Angle, Known, Trouble};
-use crate::number::Number;
+use kit::math::{self, Angle, Known, Trouble};
+use kit::number::Number;
 use crate::units::{self, Fetched, FETCHED, KINDS};
 use crate::whole::{self, Base, BASES, WIDTHS};
 use kit::popup::{self, Item, Mark};

@@ -456,6 +456,7 @@ impl Setup {
             (_, Way::Install) => "Replaces the Start menu, taskbar, Files, Settings and more, adds a browser, removes Edge, Xbox and other extras, and turns off Windows' ads and reports.".into(),
             (_, Way::Update) if self.clears => "Brings everything up to date, and removes Edge, Xbox and other extras of Windows. Your settings, notes and tabs stay as they are.".into(),
             (_, Way::Update) => "Brings everything up to date. Your settings, notes and tabs stay as they are.".into(),
+            (_, Way::Remove) if kguard::talk::is_there() => "Windows gets back everything that K Suite replaced or turned off. The guard goes too, and deletes the dangerous files that it has put away.".into(),
             (_, Way::Remove) => "Windows gets back everything that K Suite replaced or turned off. Other apps that it removed are in the Store.".into(),
         }
     }

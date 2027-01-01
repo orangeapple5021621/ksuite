@@ -313,6 +313,7 @@ fn wanted(folder: &Path, classes: &[(String, &Opener)]) -> Vec<Value> {
         (crate::alarms::CLOCK, "Clock", &["ms-clock"], " \"%1\""),
         (apps::PHOTO_VIEWER, "Photos", &["ms-photos"], " \"%1\""),
         (apps::HELP, "Quick Help", &["ms-quick-assist"], " \"%1\""),
+        ("ksettings.exe", "K Suite's Settings", &["ksuite"], " \"%1\""),
         (apps::PLAYER, "Player", &["ms-media-player", "mswindowsmusic", "mswindowsvideo"], " \"%1\""),
     ];
     for (path, name, links, words) in links.into_iter().filter_map(|(file, name, links, words)| Some((program(file)?, name, links, words))) {

@@ -51,6 +51,9 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `kwall`  | the moving wallpaper behind the desktop's icons                   | see below      |
 | `kmusic` | Kify: looks for the Spotify that is installed, with pictures, GIFs and films behind it | about 11 MB, only while its window is open |
 | `ksetup` | the installer, and what turns Windows' own versions off and on    |                |
+| `kguard` | the guard: a service that looks at new files, starting programs and scripts. Off until it is switched on, see below | about 10 MB |
+| `kscan`  | reads the files for the guard, without rights and without a network | about 25 MB, while the guard is on |
+| `kamsi`  | hands the guard every script before it runs                       |                |
 | `kpick`  | puts Files in place of other programs' save and open windows      |                |
 | `kdesk`  | hands the desktop's right-click to Files                          |                |
 | `kmic`   | the sound effect that adds the Soundboard to the microphone       |                |
@@ -83,8 +86,9 @@ cursor blur, whose source it looks for in `kblur` here and then in the folder of
   the whole PC; it comes with "Leave out Explorer" and has a switch of its own there ("Let programs open Settings"). Windows
   Security does not open without Explorer either: Settings > Tools > "Virus protection" shows what it says, looks for viruses and
   has no way to switch anything off.
-- Most programs look like what Windows has for the same thing, in the highlight colour. The installer draws these icons from the
-  files of the PC (`kit/src/dress.rs`), so none of Windows' pictures are in here. What programs look like before that is in `icons`.
+- Most programs look like what Windows has for the same thing, in the highlight colour; Files has a white folder. The suite draws
+  these icons from the files of the PC wherever it shows its programs (`kit/src/dress.rs`), so none of Windows' pictures are in here,
+  and the program files stay byte for byte the way they were published. What they look like to others is in `icons`.
 - `kget` has a feature `rehearse`: with it, `KGET_FROM` names another place for the list, which then needs no signature. What ships
   is built without it.
 - Icons of your own: `kcord.ico` in `%LOCALAPPDATA%\ksuite\icons` takes the place of Kcord's icon at the next update, and so on
@@ -175,7 +179,7 @@ follows straight away. The file is `%LOCALAPPDATA%\ksuite\settings.txt`; every l
 
 | Keys                          | What happens                          |
 |-------------------------------|---------------------------------------|
-| Win, Ctrl+Esc, Win+S          | Start menu, where typing searches     |
+| Win, Ctrl+Esc, Win+S          | Start: type, and it finds programs, settings, files, sums and websites |
 | Win+1 to Win+9                | the first nine programs pinned in Start: opens them, goes to them, puts them away |
 | Win+X                         | a menu of what has to do with the PC itself |
 | Win+U, Win+Pause              | Accessibility, This PC                |
@@ -302,7 +306,36 @@ how Discord should be shown, and nothing is sent to Discord before that.
   `127.0.0.1:8765`; other builds don't know that variable. `kcord --shot LAYOUT W H OUT` draws the window with made-up people.
 - The looks, the interface for plugins and the two examples come from Akeno (`kcord/plugins/LICENSE-Akeno`). The rest is written from scratch.
 
+## Guard
+
+Settings > Guard switches it on. It works beside Windows' own virus protection and firewall and changes nothing about them; both
+stay on. It is off after installing.
+
+- It looks at every file that is saved, fetched or unpacked, at every program that starts, and at scripts before they run, in
+  PowerShell and in whatever else lets Windows check its scripts. What is dangerous is put away: packed so that it cannot start, and brought back with one
+  click. What is only odd is told. A program that renames or overwrites one of your files after the other is stopped, and what
+  starts to start by itself is told with the name of whoever signed it.
+- What counts as dangerous are patterns (YARA, with the `yara-x` library) and the way a program is built, not a list of
+  fingerprints. Its own rules (`kscan/rules/own.yar`) are few, and about what goes around among players: programs that take sign-ins
+  of Discord, browsers and Roblox or empty wallets, hidden PowerShell, and back doors in Roblox models. "Fetch" adds the free collection of
+  [YARA Forge](https://github.com/YARAHQ/yara-forge), straight from GitHub. It does not ship with the suite, and nothing is
+  fetched before that. Rules of your own can be added as a file.
+- Nothing is ever sent anywhere. There is no account and no cloud, so it also knows less than a virus protection that asks one.
+- "Who may go online" is a firewall for programs, off as well: ask for each unknown one, let only chosen ones out, or cut the PC
+  off at once. Signed programs may go online from the start, if you leave that on. One that does so within its first tenth of a
+  second can fail once.
+- "Look inside a file" and "Check for danger" in the right-click menu say what a program can do, who signed it and whom it talks to.
+- Everybody on the PC can ask it and make it stricter. Making it less strict takes an administrator.
+- It hears of a program when that has just started, and holds it until it was looked at. Stopping it earlier needs a driver that
+  Microsoft has signed. Sticks are not watched, because they could not be taken out then, but what starts from them is. And an
+  administrator, or a program that has become one, can always end it. It is a second pair of eyes and no reason to open
+  everything.
+
 ## Worth knowing
+
+- Start shows one line and the programs that you pinned. An update never pins anything. Files are found by walking through the
+  folders while you type (`kshell/src/hunt.rs`): no index, nothing that runs in the background, and all of it is forgotten when
+  Start closes. Your own folders come first. Hidden folders, Windows itself and what programs can make again are left out.
 
 - `kmusic` (Kify) gives the Spotify that is installed another look, the way Spicetify does, but written from scratch: colours, glass,
   letters, motion, and a picture, GIF or film (MP4, WebM) behind everything. Spotify reads its pages from a package or a folder, so Kify

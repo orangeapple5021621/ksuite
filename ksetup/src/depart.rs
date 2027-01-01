@@ -6,7 +6,7 @@ use crate::ban::claim_backup_rights;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use windows::core::*;
-use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, HANDLE};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SHARING_VIOLATION, ERROR_VIRUS_DELETED, ERROR_VIRUS_INFECTED, HANDLE};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -86,7 +86,17 @@ fn look(file: &Path, stand: Stand) -> There {
 }
 
 fn can_be_read(file: &Path) -> bool {
-    file.is_dir() || std::fs::File::open(file).and_then(|mut file| file.read(&mut [0])).is_ok()
+    file.is_dir() || read_one(file).is_ok()
+}
+
+fn read_one(file: &Path) -> std::io::Result<usize> {
+    std::fs::File::open(file)?.read(&mut [0])
+}
+
+/// Virus protection has removed it or lets nobody have it. Somebody who only has it open at the moment does not count.
+pub fn is_taken(file: &Path) -> bool {
+    let is_about_a_virus = |code: i32| [ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED].iter().any(|known| known.0 as i32 == code);
+    read_one(file).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error().is_some_and(is_about_a_virus))
 }
 
 fn is_ours(file: &Path) -> bool {
@@ -110,6 +120,10 @@ fn is_same(one: &Path, other: &Path) -> bool {
 
 pub fn leave(file: &Path, stand: Stand) -> Result<()> {
     claim_backup_rights()?;
+    let ours = stand.file();
+    if ours.as_ref().is_some_and(|ours| !can_be_read(ours)) {
+        return Err(ERROR_FILE_NOT_FOUND.into());
+    }
     match look(file, stand) {
         There::Ours => return Ok(()),
         There::Theirs => carry(file, &keep(file))?,
@@ -118,8 +132,12 @@ pub fn leave(file: &Path, stand: Stand) -> Result<()> {
         There::Blocked => return Err(ERROR_SHARING_VIOLATION.into()),
         There::Nothing => {}
     }
-    let Some(ours) = stand.file() else { return Ok(()) };
-    std::fs::hard_link(&ours, file).or_else(|_| std::fs::copy(&ours, file).map(|_| ())).map_err(Error::from)
+    let Some(ours) = ours else { return Ok(()) };
+    let put = std::fs::hard_link(&ours, file).or_else(|_| std::fs::copy(&ours, file).map(|_| ())).map_err(Error::from);
+    if put.is_err() {
+        let _ = carry(&keep(file), file);
+    }
+    put
 }
 
 pub fn come_back(file: &Path) -> Result<()> {
@@ -209,6 +227,19 @@ unsafe fn open(path: &Path, rights: u32) -> Result<Owned<HANDLE>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_in_use_is_not_taken() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = std::env::temp_dir().join(format!("ksetup taken {}", std::process::id()));
+        assert!(is_taken(&file));
+        std::fs::write(&file, "x").unwrap();
+        assert!(!is_taken(&file));
+        let used = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        assert!(!can_be_read(&file) && !is_taken(&file));
+        drop(used);
+        std::fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn files_and_folders_move_and_join() {

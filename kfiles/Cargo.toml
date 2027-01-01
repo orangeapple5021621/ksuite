@@ -9,6 +9,7 @@ rehearse = []
 
 [dependencies]
 kit.workspace = true
+kguard = { path = "../kguard", default-features = false }
 kpick = { path = "../kpick" }
 windows-core = "0.62.2"
 
