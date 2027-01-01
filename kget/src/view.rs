@@ -4,10 +4,11 @@ mod draw;
 
 use crate::catalogue::{self, Catalogue, Entry};
 use crate::jobs::{self, Job, What, Worker};
-use crate::{keeps, portable};
 use crate::offer::{Installer, Offer};
+use crate::store::{self, Wish};
 use crate::there::{self, There};
 use crate::work::State;
+use crate::{keeps, portable};
 use kit::motion::Scroll;
 use kit::window::{key_down, Pointer};
 use kit::{Button, Canvas, Event, Hit, Input, Rect, Shelf, Spring, Style, Text, Win};
@@ -76,7 +77,16 @@ enum News {
     /// The list, what of it is on this PC, and why the list is not the newest.
     List(Result<(Arc<Catalogue>, Vec<There>, Option<String>), String>),
     About(String, Result<About, String>),
+    /// What a product of the Store is called.
+    Product(String, Option<String>),
     Job(jobs::News),
+}
+
+/// What somebody followed a link to the Store for.
+struct Product {
+    id: String,
+    name: Option<String>,
+    is_coming: bool,
 }
 
 /// A program and what this PC would get.
@@ -126,9 +136,10 @@ pub struct View {
     page: Page,
     before: Vec<(Page, f32)>,
     field: Input,
-    /// What the words in the field have found, and the one the keys are at.
+    /// What the words in the field have found, and the line the keys are at. What a link was for has the first one.
     found: Vec<Entry>,
     at: usize,
+    product: Option<Product>,
     about: HashMap<String, Result<About, String>>,
     icons: Shelf,
     scroll: Scroll,
@@ -144,8 +155,8 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(page: Page) -> Self {
-        Self {
+    pub fn new(wish: Wish) -> Self {
+        let mut new = Self {
             list: List::Coming,
             is_looking: false,
             stale: None,
@@ -154,11 +165,12 @@ impl View {
             jobs: Vec::new(),
             worker: None,
             news: channel(),
-            page,
+            page: Page::Front,
             before: Vec::new(),
             field: Input::new("", 0),
             found: Vec::new(),
             at: 0,
+            product: None,
             about: HashMap::new(),
             icons: Shelf::new(56),
             scroll: Scroll::default(),
@@ -170,7 +182,41 @@ impl View {
             glow: HashMap::new(),
             turn: 0.0,
             text: Text::new(),
+        };
+        new.fulfil(wish);
+        new
+    }
+
+    fn fulfil(&mut self, wish: Wish) {
+        match wish {
+            Wish::Page(page) => self.go_to(page),
+            Wish::Words(words) => {
+                self.go_to(Page::Front);
+                self.write(&words);
+            }
+            Wish::Product(id) => {
+                self.go_to(Page::Front);
+                self.found.clear();
+                self.go(Page::Found);
+                self.product = Some(Product { id, name: None, is_coming: true });
+            }
         }
+    }
+
+    /// As if somebody had typed it.
+    fn write(&mut self, words: &str) {
+        self.field = Input::new(words, words.len());
+        self.typed();
+    }
+
+    /// Asks what the product is called that a link named by its number.
+    fn learn(&self, win: Win) {
+        let Some(product) = self.product.as_ref().filter(|product| product.is_coming) else { return };
+        let (id, tell) = (product.id.clone(), self.teller(win));
+        std::thread::spawn(move || {
+            let name = store::name(&id);
+            tell(News::Product(id, name));
+        });
     }
 
     /// Something that other threads can tell the window with.
@@ -237,6 +283,14 @@ impl View {
                     self.list = List::Missing(problem);
                 }
                 News::About(id, about) => _ = self.about.insert(id, about),
+                News::Product(id, name) => {
+                    let Some(mut product) = self.product.take_if(|product| product.id == id) else { continue };
+                    if let Some(name) = &name {
+                        self.write(name);
+                    }
+                    (product.name, product.is_coming) = (name, false);
+                    self.product = Some(product);
+                }
                 News::Job(jobs::News::There(there)) => {
                     self.there = there;
                     // What an installer would do depends on what is there.
@@ -302,6 +356,7 @@ impl View {
 
     /// The words in the field are others now.
     fn typed(&mut self) {
+        self.product = None;
         self.search();
         if self.field.text().trim().is_empty() {
             if self.page == Page::Found {
@@ -341,6 +396,7 @@ impl View {
     fn go_to(&mut self, page: Page) {
         self.field.clear();
         self.before.clear();
+        self.product = None;
         self.page = page;
         self.scroll.go(0.0);
         self.scroll.arrive();
@@ -427,8 +483,10 @@ impl View {
             VK_LEFT if key_down(VK_MENU) => _ = self.go_back(),
             VK_F5 => self.press(win, Hot::Again),
             VK_RETURN if self.page == Page::Found => {
-                if let Some(id) = self.found.get(self.at).map(|one| one.id.clone()) {
-                    self.press(win, Hot::Entry(id));
+                let site = self.product.as_ref().filter(|_| self.at == 0).map(|product| Hot::Site(store::site(&product.id)));
+                let found = || self.found.get(self.at - self.lead()).map(|one| Hot::Entry(one.id.clone()));
+                if let Some(hot) = site.or_else(found) {
+                    self.press(win, hot);
                 }
             }
             VK_DOWN if self.page == Page::Found => self.step(1),
@@ -448,8 +506,13 @@ impl View {
     }
 
     fn step(&mut self, by: isize) {
-        self.at = self.at.saturating_add_signed(by).min(self.found.len().saturating_sub(1));
+        self.at = self.at.saturating_add_signed(by).min((self.found.len() + self.lead()).saturating_sub(1));
         self.follow();
+    }
+
+    /// How many lines stand before what was found.
+    fn lead(&self) -> usize {
+        self.product.is_some() as usize
     }
 
     fn field_area(&self) -> Option<Rect> {
@@ -497,13 +560,17 @@ impl kit::View for View {
                 self.field.char(c);
                 self.typed();
             }
-            Event::User(START, 0, _) => self.load(win, false),
+            Event::User(START, 0, _) => {
+                self.load(win, false);
+                self.learn(win);
+            }
             Event::User(START, ..) => self.hear(win),
             Event::User(WM_COPYDATA, ..) => {
-                let Some(page) = win.handed().map(|name| Page::named(&name)) else { return };
-                if page != Page::Front {
-                    self.go_to(page);
+                let Some(wish) = win.handed().map(|text| store::read(&text)) else { return };
+                if wish != Wish::Page(Page::Front) {
+                    self.fulfil(wish);
                     self.look(win);
+                    self.learn(win);
                 }
                 kit::window::switch_to(win.hwnd);
             }

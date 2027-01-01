@@ -1,4 +1,4 @@
-//! Get: finds programs, installs them and keeps them new. `kget [updates | installed | PROGRAM]`
+//! Get: finds programs, installs them and keeps them new. `kget [updates | installed | PROGRAM | LINK TO THE STORE]`
 #![windows_subsystem = "windows"]
 
 mod catalogue;
@@ -8,6 +8,7 @@ mod known;
 mod names;
 mod offer;
 mod portable;
+mod store;
 mod there;
 mod version;
 mod view;
@@ -16,7 +17,7 @@ mod yaml;
 
 use kit::{Dialog, Event, Win};
 use std::path::Path;
-use view::{Page, View};
+use view::View;
 use windows::core::w;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -57,7 +58,7 @@ fn show(page: &str) {
     if kit::window::hand_over(WINDOW, page) {
         return;
     }
-    let Ok(win) = Win::framed("Get", 980, 700, Box::new(View::new(Page::named(page)))) else { return };
+    let Ok(win) = Win::framed("Get", 980, 700, Box::new(View::new(store::read(page)))) else { return };
     win.sign(WINDOW);
     win.tell(Event::User(view::START, 0, 0));
     win.lively(kit::act::HOME);

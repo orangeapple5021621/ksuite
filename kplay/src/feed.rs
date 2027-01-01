@@ -1,6 +1,6 @@
 //! Hands sound that is made here to Windows' player, piece by piece, so that it plays like any other song.
 
-use crate::{disc, files, midi, synth};
+use crate::{disc, files, midi, sun, synth};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,6 +25,9 @@ pub fn sound_of(path: &Path) -> Option<Result<Box<dyn Sound>>> {
     let written = || Some(Box::new(synth::Synth::new(synth::Band::of_windows()?, midi::read(&std::fs::read(path).ok()?)?)) as Box<dyn Sound>);
     if files::is_written(path) {
         return Some(written().ok_or(Error::from(E_FAIL)));
+    }
+    if files::is_from_sun(path) {
+        return Some(sun::Song::open(path).map(|song| Box::new(song) as Box<dyn Sound>).ok_or(Error::from(E_FAIL)));
     }
     files::is_on_disc(path).then(|| Ok(Box::new(disc::Song::open(path)?) as Box<dyn Sound>))
 }

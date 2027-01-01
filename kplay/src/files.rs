@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 const FILMS: [&str; 28] = [
     "mp4", "m4v", "mp4v", "mov", "mkv", "mk3d", "webm", "avi", "divx", "xvid", "wmv", "wm", "asf", "mpg", "mpeg", "mpe", "m1v", "m2v", "m2t", "m2ts", "mts", "vob", "3gp", "3gpp", "3g2", "3gp2", "ogv", "ogm",
 ];
-const SONGS: [&str; 27] =
-    ["mp3", "mp2", "mpa", "m4a", "m4b", "m4r", "aac", "adt", "adts", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "aifc", "mka", "amr", "ac3", "ec3", "mid", "midi", "rmi", "kar", "cda"];
+const SONGS: [&str; 29] =
+    ["mp3", "mp2", "mpa", "m4a", "m4b", "m4r", "aac", "adt", "adts", "flac", "wav", "ogg", "oga", "opus", "wma", "aif", "aiff", "aifc", "mka", "amr", "ac3", "ec3", "mid", "midi", "rmi", "kar", "cda", "au", "snd"];
 /// What Windows' player cannot play, so that ours does it.
 const WRITTEN: [&str; 4] = ["mid", "midi", "rmi", "kar"];
-const LISTS: [&str; 5] = ["m3u", "m3u8", "pls", "wpl", "zpl"];
+const LISTS: [&str; 9] = ["m3u", "m3u8", "pls", "wpl", "zpl", "asx", "wax", "wvx", "wmx"];
 /// How other programs ask for Windows' player.
 const LINKS: [&str; 3] = ["ms-media-player:", "mswindowsmusic:", "mswindowsvideo:"];
 
@@ -28,6 +28,10 @@ pub fn is_song(path: &Path) -> bool {
 /// Whether it only says which notes there are.
 pub fn is_written(path: &Path) -> bool {
     is_of(path, &WRITTEN)
+}
+
+pub fn is_from_sun(path: &Path) -> bool {
+    is_of(path, &["au", "snd"])
 }
 
 /// Whether it is a song on a CD.
@@ -82,13 +86,30 @@ fn entries(text: &str) -> Vec<String> {
     let start = text.trim_start();
     if start.starts_with('<') {
         let plain = |text: &str| text.replace("&apos;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
-        return text.split("<media ").skip(1).filter_map(|entry| Some(plain(entry.split_once("src=\"")?.1.split_once('"')?.0))).collect();
+        return named(text).into_iter().map(plain).collect();
     }
-    if start.get(..10).is_some_and(|start| start.eq_ignore_ascii_case("[playlist]")) {
-        let file = |line: &str| line.split_once('=').filter(|(name, _)| name.trim().to_lowercase().starts_with("file")).map(|(_, file)| file.trim().to_string());
+    if ["[playlist]", "[reference]"].iter().any(|head| start.get(..head.len()).is_some_and(|start| start.eq_ignore_ascii_case(head))) {
+        let is_file = |name: &str| ["file", "ref"].iter().any(|start| name.trim().to_lowercase().starts_with(start));
+        let file = |line: &str| line.split_once('=').filter(|(name, _)| is_file(name)).map(|(_, file)| file.trim().to_string());
         return text.lines().filter_map(file).collect();
     }
     text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(String::from).collect()
+}
+
+/// What lists of Windows' players name: each entry as `<media src="…">` or, in the oldest ones and in any letters, `<ref href = "…">`.
+fn named(text: &str) -> Vec<&str> {
+    let small = text.to_ascii_lowercase();
+    let mark = |tag: &str, field: &str| {
+        let starts = small.match_indices(tag).map(|(at, _)| at + tag.len()).filter(|at| small[*at..].starts_with(char::is_whitespace));
+        let inside = starts.filter_map(|at| Some((at, at + small[at..].find('>')?)));
+        inside.filter_map(|(from, to)| {
+            let after = text[from + small[from..to].find(field)? + field.len()..to].trim_start().strip_prefix('=')?.trim_start();
+            let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            after[1..].split(quote).next()
+        }).collect::<Vec<_>>()
+    };
+    let media = mark("<media", "src");
+    if media.is_empty() { mark("<ref", "href") } else { media }
 }
 
 #[cfg(test)]
@@ -115,5 +136,7 @@ mod tests {
         assert_eq!(entries("#EXTM3U\r\n#EXTINF:3,A\r\na b.mp3\r\n\r\nhttp://x/y\r\n"), ["a b.mp3", "http://x/y"]);
         assert_eq!(entries("[playlist]\nNumberOfEntries=2\nFile1=one.mp3\nTitle1=One\nFile2=two.mp3"), ["one.mp3", "two.mp3"]);
         assert_eq!(entries(r#"<?wpl?><smil><seq><media src="..\M &amp; N.mp3" cid="{1}"/><media tid="2" src="b.mp3"/></seq></smil>"#), [r"..\M & N.mp3", "b.mp3"]);
+        assert_eq!(entries("<ASX version = \"3.0\">\n<Title>T</Title><Entry><Ref HREF = \"http://a/b?c&amp;d\" /></Entry><entry><ref\nhref='e f.wma'/></entry><reference href=\"no\"/></ASX>"), ["http://a/b?c&d", "e f.wma"]);
+        assert_eq!(entries("[Reference]\r\nRef1=http://a/b\r\nRef2=http://c/d"), ["http://a/b", "http://c/d"]);
     }
 }

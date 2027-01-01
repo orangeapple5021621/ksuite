@@ -9,6 +9,7 @@ mod look;
 mod midi;
 mod queue;
 mod stops;
+mod sun;
 mod synth;
 mod tags;
 mod view;

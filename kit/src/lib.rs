@@ -2,6 +2,7 @@
 //! CPU, so no process has to load a graphics driver.
 
 pub mod act;
+pub mod address;
 pub mod app;
 pub mod art;
 pub mod base64;

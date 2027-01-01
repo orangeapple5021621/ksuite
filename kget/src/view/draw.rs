@@ -182,10 +182,22 @@ impl View {
 
     fn draw_found(&mut self, c: &mut Canvas, area: Rect) -> f32 {
         let found = std::mem::take(&mut self.found);
+        let site = self.product.as_ref().map(|product| ("Open its page", Hot::Site(store::site(&product.id))));
         let end = if found.is_empty() {
-            self.draw_note(c, area, "Nothing is called that. What is only in Microsoft's Store is not in this list.", None)
+            let words = match &self.product {
+                Some(product) if product.is_coming => "Asking Microsoft's Store what this is\u{2026}".into(),
+                Some(Product { name: Some(name), .. }) => format!("{name} is only in Microsoft's Store, which also has a page for the browser."),
+                Some(_) => "Microsoft's Store does not say what this is.".into(),
+                None => "Nothing is called that. What is only in Microsoft's Store is not in this list.".into(),
+            };
+            self.draw_note(c, area, &words, site)
         } else {
             let mut y = area.y;
+            if let (Some((_, site)), Some(name)) = (site, self.product.as_ref().and_then(|product| product.name.clone())) {
+                let line = Line { name: &name, about: "The link was for this. Its page in Microsoft's Store opens in the browser".into(), icon: "", to: Some(site.clone()), job: None, push: Some(("Open its page", site, true)), is_chosen: self.at == 0 };
+                self.draw_line(c, Rect::new(area.x, y, area.w, ROW), line);
+                y += ROW;
+            }
             for (at, one) in found.iter().enumerate() {
                 if self.is_seen(c, y) {
                     let there = self.there_of(&one.id).cloned();
@@ -198,7 +210,7 @@ impl View {
                         None => (one.version.clone(), Some(("Get", Hot::Get(one.id.clone()), false))),
                     };
                     let icon = there.map(|there| there.icon).unwrap_or_default();
-                    let line = Line { name: spoken(&one.name), about: format!("{words}  \u{B7}  {state}"), icon: &icon, to: Some(Hot::Entry(one.id.clone())), job: self.job_of(&one.id), push, is_chosen: at == self.at };
+                    let line = Line { name: spoken(&one.name), about: format!("{words}  \u{B7}  {state}"), icon: &icon, to: Some(Hot::Entry(one.id.clone())), job: self.job_of(&one.id), push, is_chosen: at + self.lead() == self.at };
                     self.draw_line(c, Rect::new(area.x, y, area.w, ROW), line);
                 }
                 y += ROW;
@@ -222,7 +234,7 @@ impl View {
     }
 
     fn most_seen(&self) -> f32 {
-        let all = self.found.len() as f32 * ROW + HEADER + 24.0;
+        let all = (self.found.len() + self.lead()) as f32 * ROW + HEADER + 24.0;
         (all - self.most - HEADER - 20.0).max(ROW)
     }
 
@@ -567,18 +579,23 @@ fn said(state: &State) -> Option<String> {
 /// How it looks with a catalogue that is there already, for checks.
 pub fn picture(index: &std::path::Path, page: &str, words: &str, w: i32, h: i32, scale: f32) -> Canvas {
     let mut view = View::new(match page {
-        "newer" => Page::Newer,
-        "there" => Page::There,
-        "one" => Page::One(words.into()),
-        _ => Page::Front,
+        "newer" => Wish::Page(Page::Newer),
+        "there" => Wish::Page(Page::There),
+        "one" => Wish::Page(Page::One(words.into())),
+        "link" => store::read(words),
+        _ => Wish::Page(Page::Front),
     });
     if let Some(all) = Catalogue::open(index) {
         view.there = there::all(&all);
         view.list = List::Here(Arc::new(all));
     }
     if page == "found" {
-        view.field = Input::new(words, words.len());
-        view.typed();
+        view.write(words);
+    }
+    if let Some(Product { id, .. }) = view.product.take() {
+        let name = store::name(&id);
+        name.iter().for_each(|name| view.write(name));
+        view.product = Some(Product { id, name, is_coming: false });
     }
     if let Some(offer) = std::env::var_os("KGET_ONE").and_then(|file| Offer::from(&crate::yaml::read(&std::fs::read_to_string(file).ok()?)?)) {
         let from = offer.best(&there::place(None)).map(|one| Source::from(one, |id| Some(id.clone()))).map_err(String::from);

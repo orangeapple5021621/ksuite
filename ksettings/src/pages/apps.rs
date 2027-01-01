@@ -1,7 +1,9 @@
 //! Installed programs and apps with a way to remove them, and which of them opens what.
 
 use crate::rows::{Group, Row};
+use kit::address::Choice;
 use kit::installed::{self, Installed};
+use std::path::Path;
 use std::process::Command;
 use windows::core::*;
 use windows::ApplicationModel::PackageSignatureKind;
@@ -71,7 +73,8 @@ pub enum Changer {
 }
 
 pub fn changer(kind: &str) -> Changer {
-    if kind.starts_with('.') && !kit::app::is_chosen(kind) && kit::sibling("kfiles.exe").is_some() {
+    let can_ask = if kind.starts_with('.') { !kit::app::is_chosen(kind) } else { is_asked(&ask(kind, ASSOCSTR_EXECUTABLE)) };
+    if can_ask && kit::sibling("kfiles.exe").is_some() {
         Changer::Files
     } else if kit::pages::has_windows_settings() {
         Changer::Windows
@@ -87,20 +90,35 @@ pub fn choose_opener(kind: &str) {
     }
 }
 
+/// What Windows knows about the program for a kind of file or address, or for a class.
+fn ask(kind: &str, what: ASSOCSTR) -> String {
+    let (mut units, mut length) = ([0u16; 520], 520);
+    let found = unsafe { AssocQueryStringW(ASSOCF_NONE, what, &HSTRING::from(kind), None, Some(PWSTR(units.as_mut_ptr())), &mut length) };
+    if found.is_ok() { String::from_utf16_lossy(&units[..(length as usize).saturating_sub(1).min(520)]) } else { String::new() }
+}
+
+/// Whether addresses go to our own window, which asks or knows what was chosen there.
+fn is_asked(file: &str) -> bool {
+    file.to_ascii_lowercase().ends_with(r"\kfiles.exe")
+}
+
 /// The name of the program and its file.
 pub fn opened_by(kind: &str) -> (String, String) {
-    let ask = |what| {
-        let (mut units, mut length) = ([0u16; 520], 520);
-        let found = unsafe { AssocQueryStringW(ASSOCF_NONE, what, &HSTRING::from(kind), None, Some(PWSTR(units.as_mut_ptr())), &mut length) };
-        if found.is_ok() { String::from_utf16_lossy(&units[..(length as usize).saturating_sub(1).min(520)]) } else { String::new() }
-    };
-    let app = ask(ASSOCSTR_APPID);
-    let file = if app.contains('!') { format!(r"shell:AppsFolder\{app}") } else { ask(ASSOCSTR_EXECUTABLE) };
+    let app = ask(kind, ASSOCSTR_APPID);
+    let file = if app.contains('!') { format!(r"shell:AppsFolder\{app}") } else { ask(kind, ASSOCSTR_EXECUTABLE) };
+    if !kind.starts_with('.') && is_asked(&file) {
+        return match Choice::of(kind) {
+            None => ("Asks every time".into(), String::new()),
+            Some(Choice::Way(way)) => (way.name().into(), String::new()),
+            Some(Choice::Class(class)) => opened_by(&class),
+            Some(Choice::File(file)) => (Path::new(&file).file_stem().unwrap_or_default().to_string_lossy().into_owned(), file),
+        };
+    }
     // Windows' own question stands in where nothing was chosen.
     if file.is_empty() || file.to_ascii_lowercase().ends_with("openwith.exe") {
         return ("Nothing yet".into(), String::new());
     }
-    (ask(ASSOCSTR_FRIENDLYAPPNAME), file)
+    (ask(kind, ASSOCSTR_FRIENDLYAPPNAME), file)
 }
 
 /// Apps in packages, without the parts of Windows and what other apps are built on.

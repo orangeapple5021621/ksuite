@@ -99,15 +99,16 @@ fn main() {
         ["--plugged-in", phone] => with_shell(|| arrivals::plugged_in(phone)),
         ["--autostart"] => with_shell(autostart::run),
         ["--shell"] => host::run(),
-        ["--desktop", "on"] => claims::take_shell(),
+        ["--desktop", "on"] => with_shell(claims::take_shell),
         ["--desktop", _] => {
             spaces::free();
             claims::leave_shell();
             host::give_back();
             claims::link(false);
+            with_shell(|| claims::make(false));
         }
-        ["--claim", "off"] => claims::withdraw(),
-        ["--claim", when] => claims::make(when == "on"),
+        ["--claim", "off"] => with_shell(claims::withdraw),
+        ["--claim", when] => with_shell(|| claims::make(when == "on")),
         ["--lock-picture"] => std::process::exit(lock::dress().is_err() as i32),
         ["--wallpaper", choice] => wallpaper::apply(choice),
         ["--talk", what] => with_shell(|| talk::set(what == "on")),

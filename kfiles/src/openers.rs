@@ -1,6 +1,7 @@
 //! The programs that can open a file, for "Open with".
 
 use crate::shell::data_of;
+use kit::address::Choice;
 use kit::popup::{Item, More};
 use kit::registry::{self, CLASSES, USER};
 use kit::{Sprite, Win};
@@ -11,6 +12,7 @@ use std::process::Command;
 use windows::core::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// The numbers of the menu's entries.
 const FIRST: u32 = 60;
@@ -90,10 +92,15 @@ impl Program {
                 open(win, program, &[file.into()]);
                 true
             }
-            Self::File(program) => {
-                let folder = file.parent().unwrap_or(file);
-                Command::new(program).raw_arg(format!("\"{}\"", file.display())).current_dir(folder).spawn().is_ok()
-            }
+            Self::File(program) => start(program, &file.to_string_lossy()),
+        }
+    }
+
+    /// How the suite remembers it for addresses of a kind.
+    pub fn choice(&self, kind: &str) -> Option<Choice> {
+        match self {
+            Self::Known(_) => self.class().filter(|class| *class != kind).map(Choice::Class),
+            Self::File(file) => Some(Choice::File(file.display().to_string())),
         }
     }
 
@@ -137,6 +144,26 @@ impl Program {
     }
 }
 
+/// Starts a program with a file or an address as its only word.
+pub fn start(program: &Path, with: &str) -> bool {
+    let folder = Path::new(with).parent().filter(|folder| folder.is_dir()).or(program.parent()).unwrap_or(program);
+    Command::new(program).raw_arg(format!("\"{with}\"")).current_dir(folder).spawn().is_ok()
+}
+
+/// Opens an address with the program behind a class, or with what Windows has for it.
+pub fn hand_over(address: &str, class: Option<&str>) -> bool {
+    let (address, name) = (HSTRING::from(address), HSTRING::from(class.unwrap_or_default()));
+    let mut start = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | if class.is_some() { SEE_MASK_CLASSNAME } else { 0 },
+        lpFile: PCWSTR(address.as_ptr()),
+        lpClass: PCWSTR(name.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut start) }.is_ok()
+}
+
 fn tell_windows() {
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }
@@ -161,6 +188,9 @@ pub struct Programs {
 pub fn all(kind: &str) -> Programs {
     let (mut able, mut names) = (able(kind), Vec::new());
     keep_new(&mut able, &mut names);
+    if !kind.starts_with('.') {
+        return Programs { able: able.into_iter().map(Program::Known).collect(), ..Programs::default() };
+    }
     let mut rest = listed(kind, ASSOC_FILTER_NONE);
     keep_new(&mut rest, &mut names);
     rest.sort_by_cached_key(|program| called(program).to_lowercase());
@@ -171,6 +201,9 @@ pub fn all(kind: &str) -> Programs {
 
 /// The one that opens this kind now, those that Windows recommends, and those that say they can.
 fn able(kind: &str) -> Vec<IAssocHandler> {
+    if !kind.starts_with('.') {
+        return for_addresses(kind);
+    }
     let (now, mut all) = (asked(ASSOCSTR_EXECUTABLE, kind).unwrap_or_default(), listed(kind, ASSOC_FILTER_NONE));
     let is_now = |program: &IAssocHandler| !now.is_empty() && unsafe { taken(program.GetName()) }.eq_ignore_ascii_case(&now);
     all.retain(|program| is_now(program) || supports(program, kind) == Some(true));
@@ -201,19 +234,31 @@ fn keep_new(programs: &mut Vec<IAssocHandler>, names: &mut Vec<String>) {
     });
 }
 
-fn listed(kind: &str, which: ASSOC_FILTER) -> Vec<IAssocHandler> {
-    let mut all = Vec::new();
-    unsafe {
-        let Ok(list) = SHAssocEnumHandlers(&HSTRING::from(kind), which) else { return all };
-        let (mut next, mut count) = ([None], 0);
-        while list.Next(&mut next, Some(&mut count)).is_ok() {
-            let Some(program) = next[0].take() else { break };
-            all.push(program);
-        }
+/// The programs that say they take addresses which begin like this.
+fn for_addresses(kind: &str) -> Vec<IAssocHandler> {
+    let mut all = unsafe { SHAssocEnumHandlersForProtocolByApplication(&HSTRING::from(kind)) }.map_or(Vec::new(), |list| taken_from(&list));
+    all.retain(|program| !is_ours(program));
+    all
+}
+
+fn taken_from(list: &IEnumAssocHandlers) -> Vec<IAssocHandler> {
+    let (mut all, mut next, mut count) = (Vec::new(), [None], 0);
+    while unsafe { list.Next(&mut next, Some(&mut count)) }.is_ok() {
+        let Some(program) = next[0].take() else { break };
+        all.push(program);
     }
+    all
+}
+
+fn is_ours(program: &IAssocHandler) -> bool {
+    unsafe { taken(program.GetName()) }.to_lowercase().ends_with(r"\kfiles.exe")
+}
+
+fn listed(kind: &str, which: ASSOC_FILTER) -> Vec<IAssocHandler> {
+    let mut all = unsafe { SHAssocEnumHandlers(&HSTRING::from(kind), which) }.map_or(Vec::new(), |list| taken_from(&list));
     // Files that nothing is known for come to us with the question what opens them, which looks as if we could.
     if !crate::archive::opens(Path::new(&format!("a{kind}"))) {
-        all.retain(|program| !unsafe { taken(program.GetName()) }.to_lowercase().ends_with(r"\kfiles.exe"));
+        all.retain(|program| !is_ours(program));
     }
     all
 }

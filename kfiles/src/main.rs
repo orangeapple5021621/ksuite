@@ -3,6 +3,7 @@
 mod alone;
 mod archive;
 mod ask;
+mod attach;
 mod bin;
 mod board;
 mod chooser;
@@ -92,6 +93,20 @@ fn main() {
             start();
             chooser::show_for_kind(kind.to_string());
         }
+        // Other programs pass such an address on as they got it.
+        ["--link", address, ..] => {
+            start();
+            if let Some(address) = kit::address::Address::read(address) {
+                chooser::show_address(address);
+            }
+        }
+        ["--attach", image] => {
+            start();
+            if let Some(drive) = attach::show(image.as_ref()) {
+                show(drive, None);
+            }
+        }
+        [attach::SWITCH, image] => std::process::exit(attach::attach_now(image.as_ref())),
         ["--phone"] => {
             start();
             phone::look();

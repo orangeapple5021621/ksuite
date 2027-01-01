@@ -1,7 +1,8 @@
-//! Asks which program should open a file, or all files of a kind, where Windows would ask itself.
+//! Asks which program should open a file, all files of a kind, or an address, where Windows would ask itself.
 
 use crate::openers::{self, Program, Programs};
 use crate::shell;
+use kit::address::{self, Address, Choice, Way};
 use kit::window::key_down;
 use kit::{theme, Align, Button, Canvas, Event, Hit, Rect, Scroll, Spring, Sprite, Style, Text, Win};
 use std::collections::HashMap;
@@ -70,6 +71,10 @@ enum Hot {
 
 enum Row {
     Program(Program, String, Option<Sprite>),
+    /// What can be done with an address without a program for it.
+    Way(Way),
+    /// To be asked for each address.
+    Ask,
     /// Shows the programs that are made for something else.
     More,
     /// A program that Windows has not heard of.
@@ -87,6 +92,8 @@ impl Row {
     fn words(&self) -> &str {
         match self {
             Self::Program(_, name, _) => name,
+            Self::Way(way) => way.name(),
+            Self::Ask => "Ask every time",
             Self::More => "More programs",
             Self::Look => "Look for a program on this PC",
             Self::Get(_) => "Find a program in Get",
@@ -94,9 +101,16 @@ impl Row {
     }
 }
 
+/// What is to be opened.
+enum What {
+    File(PathBuf),
+    Address(Address),
+    /// All files or addresses of this kind.
+    Kind,
+}
+
 struct Chooser {
-    /// Without one, all files of this kind are meant.
-    file: Option<PathBuf>,
+    what: What,
     title: String,
     kind: String,
     about: String,
@@ -106,6 +120,8 @@ struct Chooser {
     always: bool,
     /// Whether that can be kept for all files of this kind.
     can_keep: bool,
+    /// What all of this kind are called.
+    those: String,
     scroll: Scroll,
     most: f32,
     over: Option<Hot>,
@@ -126,12 +142,42 @@ impl Chooser {
             }
         }
         let can_keep = !kind.is_empty() && !kit::app::is_chosen(&kind);
-        Self { file: Some(file), can_keep, ..Self::new("Open with".into(), about, kind, programs) }
+        Self { what: What::File(file), can_keep, ..Self::new("Open with".into(), about, kind, programs) }
     }
 
     fn for_kind(kind: String) -> Self {
-        let programs = openers::all(&kind);
-        Self { always: true, ..Self::new(format!("Open {kind} files with"), "From now on".into(), kind, programs) }
+        let (programs, is_file) = (openers::all(&kind), kind.starts_with('.'));
+        let mut new = Self { always: true, ..Self::new(String::new(), "From now on".into(), kind, programs) };
+        new.title = format!("Open {} with", new.those);
+        if !is_file {
+            new.add_ways();
+            new.rows.push(Row::Ask);
+        }
+        new
+    }
+
+    fn for_address(address: Address) -> Self {
+        let (programs, target) = (openers::all(&address.kind), address.target());
+        let title = match address.kind.as_str() {
+            _ if target.is_empty() => String::new(),
+            "mailto" | "sms" => format!("Write to {target}"),
+            "tel" | "callto" => format!("Call {target}"),
+            _ => String::new(),
+        };
+        let about = if title.is_empty() { address.whole.clone() } else { "No program has been chosen for this yet.".into() };
+        let mut new = Self { can_keep: true, ..Self::new(title, about, address.kind.clone(), programs) };
+        if new.title.is_empty() {
+            new.title = format!("Open {} with", new.those);
+        }
+        new.what = What::Address(address);
+        new.add_ways();
+        new
+    }
+
+    /// They come after the programs for it, and before looking for another one.
+    fn add_ways(&mut self) {
+        let at = self.rows.iter().position(|row| !matches!(row, Row::Program(..))).unwrap_or_default();
+        self.rows.splice(at..at, Way::all(&self.kind).iter().copied().map(Row::Way));
     }
 
     fn new(title: String, about: String, kind: String, programs: Programs) -> Self {
@@ -140,9 +186,11 @@ impl Chooser {
         rows.extend((!unable.is_empty()).then_some(Row::More));
         rows.push(Row::Look);
         rows.extend(kit::sibling("kget.exe").map(Row::Get));
+        let those = if kind.starts_with('.') { format!("{kind} files") } else { address::named(&kind) };
         Self {
-            file: None,
+            what: What::Kind,
             title,
+            those,
             kind,
             about,
             rows,
@@ -168,7 +216,7 @@ impl Chooser {
             Hot::Row(at) => {
                 self.at = at;
                 match &self.rows[at] {
-                    Row::Program(..) => {}
+                    Row::Program(..) | Row::Way(_) | Row::Ask => {}
                     Row::More => {
                         let more = std::mem::take(&mut self.unable);
                         self.rows.splice(at..=at, more.into_iter().map(Row::of));
@@ -190,13 +238,44 @@ impl Chooser {
     }
 
     fn open(&mut self, win: Win) {
-        let Some(Row::Program(program, name, _)) = self.rows.get(self.at) else { return self.press(win, Hot::Row(self.at)) };
-        let is_kept = !self.always || program.always(&self.kind);
-        if self.file.as_ref().is_some_and(|file| !program.open(win, file)) {
+        let (program, name) = match self.rows.get(self.at) {
+            Some(Row::Program(program, name, _)) => (program, name),
+            Some(Row::Way(way)) => {
+                let choice = Choice::Way(*way);
+                match &self.what {
+                    What::Address(address) => _ = follow(address, &choice),
+                    What::File(_) | What::Kind => {}
+                }
+                return self.keep(choice);
+            }
+            Some(Row::Ask) => {
+                Choice::forget(&self.kind);
+                return kit::window::quit();
+            }
+            _ => return self.press(win, Hot::Row(self.at)),
+        };
+        let opens = match &self.what {
+            What::File(file) => program.open(win, file),
+            What::Address(address) => program.choice(&self.kind).is_some_and(|choice| follow(address, &choice)),
+            What::Kind => true,
+        };
+        if !opens {
             return shell::say("It does not start", &format!("{name} could not be started."));
         }
+        if !self.kind.starts_with('.') {
+            return program.choice(&self.kind).map_or_else(kit::window::quit, |choice| self.keep(choice));
+        }
+        let is_kept = !self.always || program.always(&self.kind);
         if !is_kept {
             self.regret();
+        }
+        kit::window::quit();
+    }
+
+    /// Addresses come to this window, so it is enough that the suite knows what somebody wants with them.
+    fn keep(&self, choice: Choice) {
+        if self.always {
+            choice.keep(&self.kind);
         }
         kit::window::quit();
     }
@@ -204,7 +283,7 @@ impl Chooser {
     /// For some kinds Windows only takes the word of its own Settings, and does not say so before.
     fn regret(&self) {
         let kind = &self.kind;
-        if self.file.is_some() {
+        if matches!(self.what, What::File(_)) {
             return shell::say("Only this once", &format!("Windows keeps to something else for {kind} files."));
         }
         let title = "Windows guards this kind";
@@ -266,7 +345,7 @@ impl kit::View for Chooser {
             Event::Leave => self.over = None,
             Event::Down(Button::Left, x, y) => self.held = self.at(x, y),
             Event::Double(x, y) => match self.at(x, y) {
-                Some(Hot::Row(at)) if matches!(self.rows[at], Row::Program(..)) => self.open(win),
+                Some(Hot::Row(at)) if matches!(self.rows[at], Row::Program(..) | Row::Way(_) | Row::Ask) => self.open(win),
                 other => self.held = other,
             },
             Event::Up(Button::Left, x, y) => {
@@ -354,6 +433,10 @@ impl Chooser {
                     ""
                 }
                 Row::Program(..) => "\u{E7AC}",
+                Row::Way(Way::Gmail | Way::Outlook) => "\u{E715}",
+                Row::Way(Way::Browser) => "\u{E774}",
+                Row::Way(Way::Copy) => "\u{E8C8}",
+                Row::Ask => "\u{E897}",
                 Row::More => "\u{E70D}",
                 Row::Look => "\u{E8B7}",
                 Row::Get(_) => "\u{E896}",
@@ -368,7 +451,12 @@ impl Chooser {
         let button = Rect::new(area.right() - 96.0, middle - 20.0, 96.0, 40.0);
         c.fill(button, 13.0, theme::accent());
         self.hover(c, button, 13.0, Hot::Open);
-        self.text.draw(c, if self.file.is_some() { "Open" } else { "Use" }, STRONG, button.centre(), Align::Centre, theme::WHITE);
+        let name = match (&self.what, self.rows.get(self.at)) {
+            (What::Kind, _) => "Use",
+            (_, Some(Row::Way(Way::Copy))) => "Copy",
+            _ => "Open",
+        };
+        self.text.draw(c, name, STRONG, button.centre(), Align::Centre, theme::WHITE);
         if !self.can_keep {
             return;
         }
@@ -380,7 +468,7 @@ impl Chooser {
             true => _ = self.text.draw(c, "\u{E73E}", Style::icon(11.0), square.centre(), Align::Centre, theme::WHITE),
             false => c.stroke(square, 5.0, 1.0, theme::faint()),
         }
-        self.text.draw_fit(c, &format!("Always for {} files", self.kind), PLAIN, (area.x + 28.0, middle), room.w - 44.0, theme::ink());
+        self.text.draw_fit(c, &format!("Always for {}", self.those), PLAIN, (area.x + 28.0, middle), room.w - 44.0, theme::ink());
     }
 
     fn hover(&mut self, c: &mut Canvas, area: Rect, radius: f32, hot: Hot) {
@@ -394,7 +482,33 @@ pub fn show(file: PathBuf) {
     bring(Chooser::for_file(file));
 }
 
-/// Asks what opens all files of a kind, such as ".mp4".
+/// Does what somebody has chosen for all addresses like this one, or asks.
+pub fn show_address(address: Address) {
+    match Choice::of(&address.kind) {
+        Some(choice) if follow(&address, &choice) => {
+            // Nothing else would show that something has happened.
+            if choice == Choice::Way(Way::Copy) {
+                shell::say("It is copied", &address.essence());
+            }
+        }
+        _ => bring(Chooser::for_address(address)),
+    }
+}
+
+/// Returns false if it does not work out, as when a program is gone.
+fn follow(address: &Address, choice: &Choice) -> bool {
+    match choice {
+        Choice::Way(Way::Copy) => {
+            kit::input::copy(&address.essence());
+            true
+        }
+        Choice::Way(way) => address.page(*way).is_some_and(|page| openers::hand_over(&page, None)),
+        Choice::Class(class) => openers::hand_over(&address.whole, Some(class)),
+        Choice::File(file) => openers::start(file.as_ref(), &address.whole),
+    }
+}
+
+/// Asks what opens all files of a kind, such as ".mp4", or all addresses that begin with "mailto".
 pub fn show_for_kind(kind: String) {
     bring(Chooser::for_kind(kind));
 }
@@ -411,7 +525,11 @@ fn bring(chooser: Chooser) {
 
 /// How it looks, for checks.
 pub fn shot(of: &str, out: &str) {
-    let mut chooser = if of.starts_with('.') { Chooser::for_kind(of.into()) } else { Chooser::for_file(of.into()) };
+    let mut chooser = match Address::read(of) {
+        Some(address) => Chooser::for_address(address),
+        None if of.starts_with('.') => Chooser::for_kind(of.into()),
+        None => Chooser::for_file(of.into()),
+    };
     let mut c = kit::scale::at(1.0, || Canvas::new(WIDE, TALL));
     (0..20).for_each(|_| _ = chooser.draw(&mut c, 0.05));
     c.save(out).unwrap();

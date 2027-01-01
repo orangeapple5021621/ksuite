@@ -471,6 +471,11 @@ stay on. It is off after installing.
   programs that run as administrator are on every desktop.
 - What does not work without Explorer: apps from the Store that Windows shows in a frame of its own, such as the Store
   and Windows Security. Their frame needs a right that only programs of Microsoft get. Ordinary programs and newer apps are fine.
+  Links to the Store lead to Get meanwhile, which names what the link was for and opens its page in the browser (`kget/src/store.rs`).
+- Images of discs and drives (`.iso`, `.img`, `.vhd`, `.vhdx`) are attached by Files (`kfiles/src/attach.rs`), as Explorer does it
+  otherwise. "Eject" takes them out again. Windows wants an administrator for those of drives.
+- Email addresses, phone numbers and calendar links that no program opens lead to a window of Files that helps (`kit/src/address.rs`),
+  instead of one that only knows the Store. It goes out of the way once a program for them is installed.
 
 ## Licence
 

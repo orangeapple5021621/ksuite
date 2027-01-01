@@ -17,6 +17,7 @@ workspace = true
 features = [
   "ApplicationModel",
   "ApplicationModel_Core",
+  "Data_Json",
   "Foundation",
   "Foundation_Collections",
   "Management_Deployment",
