@@ -4,7 +4,7 @@
 # and Python. CPU is the oldest kind of processor that the programs run on.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
-packages="kfiles knote kview kpaint ksnip kplay krec kcam kfont kprint kcalc kclock kterm ktask ksettings kshell"
+packages="kfiles knote kwrite kread kview kpaint ksnip kplay krec kcam kpage kget ksend kfont kprint kcalc kclock kterm ktask ksettings kshell"
 kind=x86_64-unknown-linux-musl
 own() { if command -v cygpath > /dev/null; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 separator=$(printf '\037')

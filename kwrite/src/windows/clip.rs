@@ -1,6 +1,7 @@
 //! What lies on the clipboard, or is carried here with the mouse.
 
-use std::path::{Path, PathBuf};
+use crate::picture::is_picture;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use windows::core::w;
 use windows::Win32::Foundation::{HANDLE, HGLOBAL};
@@ -49,11 +50,6 @@ pub fn picture() -> Option<Vec<u8>> {
         return files.iter().find(|file| is_picture(file)).and_then(|file| std::fs::read(file).ok());
     }
     held(CF_DIB.0 as u32, |bytes, _| as_file(bytes))
-}
-
-pub fn is_picture(file: &Path) -> bool {
-    const KINDS: [&str; 14] = ["png", "jpg", "jpeg", "jfif", "gif", "bmp", "dib", "webp", "tif", "tiff", "heic", "avif", "ico", "jxr"];
-    file.extension().is_some_and(|ending| KINDS.iter().any(|kind| ending.eq_ignore_ascii_case(kind)))
 }
 
 fn held<T>(kind: u32, look: impl FnOnce(&[u8], HANDLE) -> Option<T>) -> Option<T> {

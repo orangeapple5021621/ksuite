@@ -51,6 +51,10 @@ pub fn hear(win: Win) {
 }
 
 fn find(wanted: &str) -> Option<Page> {
+    if wanted == "newest" {
+        pages::about::look();
+        return Some(Page::About);
+    }
     let Some(title) = wanted.strip_prefix("row ") else { return Page::named(wanted) };
     let (row, _, page) = pages::INDEX.iter().find(|(row, ..)| *row == title)?;
     worker::seek(row);

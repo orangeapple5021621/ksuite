@@ -1,11 +1,11 @@
 //! The window: the code to scan, what is ready, and what went out and came in.
 
-use crate::network;
+use crate::native::{self, wall};
 use crate::page;
 use crate::qr::Code;
 use crate::serve::{News, Server};
 use kit::window::{key_down, Pointer};
-use kit::{rgb, theme, wall, Align, Button, Canvas, Color, Event, Hit, Rect, Spring, Style, Text, Win};
+use kit::{rgb, theme, Align, Button, Canvas, Color, Event, Hit, Rect, Spring, Style, Text, Win};
 use std::collections::{HashMap, VecDeque};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
@@ -105,7 +105,7 @@ impl View {
     }
 
     fn begin(&mut self, win: Win) {
-        self.addresses = network::own();
+        self.addresses = native::own();
         self.is_walled = !wall::is_open();
         self.listen(win);
         win.timer(EXPIRED, PATIENCE, 1000);
@@ -185,9 +185,7 @@ impl View {
                 self.listen(win);
             }
             Hot::Wall => self.is_walled = !(kit::window::modal(wall::open) && wall::is_open()),
-            Hot::Folder => if let (Some(files), Some(came)) = (kit::sibling("kfiles.exe"), &self.came) {
-                let _ = std::process::Command::new(files).arg("--select").arg(came).spawn();
-            },
+            Hot::Folder => self.came.iter().for_each(|came| native::show(came)),
         }
     }
 }
@@ -216,7 +214,7 @@ impl kit::View for View {
                 _ => return,
             },
             Event::Dropped(files) => self.add(kit::menu::dropped(files)),
-            // Windows asks about its firewall too, and the answer may have changed.
+            // The system asks about its firewall too, and the answer may have changed.
             Event::Active(true) => self.is_walled = self.server.is_some() && !wall::is_open(),
             Event::Timer(COPIED) => {
                 win.stop_timer(COPIED);
@@ -311,7 +309,7 @@ impl View {
         if self.is_walled {
             let card = Rect::new(area.x, y, area.w, 88.0);
             c.fill(card, 16.0, theme::card());
-            self.text.draw(c, "Windows' firewall still keeps the phone away.", SMALL, (card.x + 16.0, card.y + 20.0), Align::Left, theme::ink());
+            self.text.draw(c, native::WALLED, SMALL, (card.x + 16.0, card.y + 20.0), Align::Left, theme::ink());
             self.button(c, Rect::new(card.x + 14.0, card.y + 38.0, card.w - 28.0, 38.0), "Let it reach Quick Send", Hot::Wall, true);
             y += card.h + 10.0;
         }

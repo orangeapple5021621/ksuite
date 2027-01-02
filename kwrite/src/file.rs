@@ -1,15 +1,12 @@
 //! Documents from files and into files, and drafts of what is not saved yet.
 
 use crate::model::{Block, Document, Line, Look, Sheet};
+use crate::native::file::{hold, is_letter_country, replace};
 use crate::{doc, docx, odt, rtf};
 use std::fs::OpenOptions;
 use std::io::{Error, Result, Seek, Write};
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IPAPERSIZE, LOCALE_RETURN_NUMBER};
-use windows::Win32::Storage::FileSystem::{ReplaceFileW, FILE_SHARE_DELETE, FILE_SHARE_READ, REPLACE_FILE_FLAGS};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -74,11 +71,8 @@ fn understand(bytes: Vec<u8>, ending: &str) -> std::result::Result<Paper, &'stat
 
 /// The paper that is usual where the user lives.
 pub fn usual_sheet() -> Sheet {
-    const LETTER: u32 = 1;
-    let mut paper = [0u16; 2];
-    let _ = unsafe { GetLocaleInfoEx(None, LOCALE_IPAPERSIZE | LOCALE_RETURN_NUMBER, Some(&mut paper)) };
     let usual = Sheet::default();
-    if paper[0] as u32 == LETTER { Sheet { w: 12240, h: 15840, ..usual } } else { usual }
+    if is_letter_country() { Sheet { w: 12240, h: 15840, ..usual } } else { usual }
 }
 
 /// A document from text that says nothing about how it looks.
@@ -99,8 +93,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
         if !path.exists() {
             return std::fs::rename(&near, path);
         }
-        let (to, from) = (HSTRING::from(path), HSTRING::from(near.as_path()));
-        unsafe { ReplaceFileW(&to, &from, PCWSTR::null(), REPLACE_FILE_FLAGS(0), None, None) }.map_err(Error::from)
+        replace(path, &near)
     });
     if written.is_ok() {
         return Ok(());
@@ -124,10 +117,6 @@ pub struct Draft {
 
 fn folder() -> PathBuf {
     kit::settings::folder().join("write")
-}
-
-fn hold(path: &Path, is_new: bool) -> Result<std::fs::File> {
-    OpenOptions::new().write(true).create(is_new).truncate(false).share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0).open(path)
 }
 
 impl Draft {
@@ -166,7 +155,7 @@ impl Draft {
 /// Drafts nobody holds, the newest first.
 pub fn left_behind() -> Vec<PathBuf> {
     let files = std::fs::read_dir(folder()).into_iter().flatten().flatten().map(|entry| entry.path());
-    let mut drafts: Vec<PathBuf> = files.filter(|path| OpenOptions::new().write(true).open(path).is_ok()).collect();
+    let mut drafts: Vec<PathBuf> = files.filter(|path| hold(path, false).is_ok()).collect();
     drafts.sort_by_key(|path| std::cmp::Reverse(changed(path)));
     drafts
 }

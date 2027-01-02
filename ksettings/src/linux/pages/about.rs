@@ -1,21 +1,32 @@
 //! What is inside the PC, its name, and what runs on it.
 
-use super::{beyond, heed};
+use super::{beyond, get, heed};
 use crate::rows::{Group, Row};
 use crate::worker;
 use kit::bus::{Bus, Value};
+use kit::newer::{self, Package};
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
 const HOST: (&str, &str) = ("org.freedesktop.hostname1", "/org/freedesktop/hostname1");
 const OWN: &str = env!("CARGO_PKG_VERSION");
-const NEWS: &str = "https://github.com/orangeapple5021621/ksuite/releases";
+const SUITE: &str = "\u{E74C}";
 /// Who made it and how a list of cards calls each, where the distribution has such a list.
 const LISTS: [&str; 3] = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"];
 
-/// What the page about new versions said last.
-static NEWEST: Mutex<String> = Mutex::new(String::new());
+#[derive(Clone)]
+enum Newest {
+    Unknown,
+    /// How looking for it has ended.
+    Said(String),
+    There(Package),
+    /// Its version, and how much of it has been fetched, up to 1.
+    Comes(String, f32),
+}
+
+static NEWEST: Mutex<Newest> = Mutex::new(Newest::Unknown);
 
 pub fn read() -> Vec<Group> {
     let about = Bus::system().and_then(|mut bus| bus.get_all(HOST.0, HOST.1, HOST.0)).ok();
@@ -35,9 +46,9 @@ pub fn read() -> Vec<Group> {
             own("\u{E946}", "Version", said("OperatingSystemPrettyName")),
             own("\u{E943}", "Kernel", said("KernelRelease")),
             own("\u{E7C4}", "Desktop", desktop()),
-            beyond("\u{E895}", "Updates of the system and its programs", &updates),
+            get("\u{E895}", "Updates of the system and its programs", "updates").or_else(|| beyond("\u{E895}", "Updates of the system and its programs", &updates)),
         ].into_iter().flatten().collect()),
-        Group::new("The suite", vec![suite(), Row::link("\u{E8A7}", "What is new", NEWS)]),
+        Group::new("The suite", suite()),
     ]
 }
 
@@ -110,28 +121,58 @@ fn in_brackets(name: &str) -> &str {
     name.rsplit_once('[').and_then(|(_, rest)| rest.strip_suffix(']')).map_or(name, |name| name.split('/').next().unwrap_or(name).trim())
 }
 
-fn suite() -> Row {
-    let said = NEWEST.lock().unwrap().clone();
-    Row::button("\u{E74C}", format!("K Suite {OWN}"), "Look for updates", || {
-        let found = look();
-        *NEWEST.lock().unwrap() = found;
+fn suite() -> Vec<Row> {
+    let (title, state) = (format!("K Suite {OWN}"), NEWEST.lock().unwrap().clone());
+    let look = |note: &str| Row::button(SUITE, title.as_str(), "Look for updates", look).note(note);
+    let now = match &state {
+        Newest::Unknown => look("Comes as a package like other programs, signed by who makes it"),
+        Newest::Said(words) => look(words),
+        Newest::There(package) if package.is_for_a_list() && kit::sibling("kget").is_some() => {
+            let (package, words) = (package.clone(), format!("Version {} is there, {}", package.version, kit::amount(package.size)));
+            Row::button(SUITE, title.as_str(), "Install", move || install(package.clone())).note(words)
+        }
+        Newest::There(package) => look(&format!("Version {} is there. \"What is new\" leads to it", package.version)),
+        Newest::Comes(version, part) => Row::meter(SUITE, format!("Fetching version {version}"), *part, format!("{:.0} %", part * 100.0)),
+    };
+    let tells = kit::settings::Settings::load().text("updates") != "no";
+    let tells = kit::sibling("kshell").map(|_| Row::switch("\u{E7E7}", "Say when a new version is there", tells, |on| {
+        kit::settings::change("updates", if on { "yes" } else { "no" });
         worker::load(super::Page::About);
-    }).note(if said.is_empty() { "Comes as a package like other programs. Asks GitHub only when you press this".into() } else { said })
+    }).note("The bar asks GitHub for that a few times a day"));
+    [Some(now), tells, Some(Row::link("\u{E8A7}", "What is new", newer::PLACE))].into_iter().flatten().collect()
 }
 
-/// What GitHub has as the newest version.
-fn look() -> String {
-    let address = format!("{NEWS}/latest/download/update.txt");
-    let Ok(Some(text)) = kit::fetch::text(&address) else { return "GitHub does not answer".into() };
-    match text.strip_prefix("K Suite ").and_then(|rest| rest.split_whitespace().next()) {
-        Some(newest) if parts(newest) > parts(OWN) => format!("Version {newest} is there. \"What is new\" leads to it"),
-        Some(_) => "This is the newest version".into(),
-        None => "GitHub says something that this version does not understand".into(),
-    }
+/// Asks GitHub for the newest version.
+pub fn look() {
+    std::thread::spawn(|| set(newer::look(OWN).map_or_else(Newest::Said, |found| found.map_or(Newest::Said("This is the newest version".into()), Newest::There))));
 }
 
-fn parts(version: &str) -> Vec<u32> {
-    version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+fn set(state: Newest) {
+    *NEWEST.lock().unwrap() = state;
+    worker::load(super::Page::About);
+}
+
+/// Fetches the package and opens it in Get, which asks for the password.
+fn install(package: Package) {
+    std::thread::spawn(move || {
+        let (version, told) = (package.version.clone(), Cell::new(-1.0));
+        let show = |there: u64| {
+            let part = there as f32 / package.size.max(1) as f32;
+            if part - told.get() >= 0.02 {
+                told.set(part);
+                set(Newest::Comes(version.clone(), part));
+            }
+        };
+        show(0);
+        match (package.load(show), kit::sibling("kget")) {
+            (Ok(file), Some(get)) => {
+                let _ = kit::apps::launch(&[get, file.to_string_lossy().into_owned()], None, None);
+                set(Newest::There(package.clone()));
+            }
+            (Err(why), _) => set(Newest::Said(why)),
+            _ => set(Newest::Unknown),
+        }
+    });
 }
 
 #[cfg(test)]
@@ -150,6 +191,5 @@ mod tests {
     fn names_fit_into_the_network() {
         assert_eq!((in_network("Anna's big PC!"), in_network("box-1"), in_network("\u{fc}\u{df}")), ("annas-big-pc".into(), "box-1".into(), "linux".into()));
         assert_eq!(tidy("Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz"), "Intel Core i7-8700K");
-        assert!(parts("1.15.10") > parts("1.15.9"));
     }
 }

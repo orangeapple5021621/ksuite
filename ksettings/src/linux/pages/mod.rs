@@ -1,6 +1,6 @@
 //! The pages for Linux, in the order of the sidebar.
 
-mod about;
+pub mod about;
 mod apps;
 mod bluetooth;
 pub mod display;
@@ -139,6 +139,12 @@ fn heed<T>(done: windows::core::Result<T>) -> Option<T> {
     let wrong = done.as_ref().err().map(|error| error.to_string());
     complain(&wrong.unwrap_or_default());
     done.ok()
+}
+
+/// Get, where it knows how programs come to this PC.
+fn get(glyph: &'static str, title: &str, page: &str) -> Option<Row> {
+    let knows = ["apt-get", "pacman", "flatpak"].iter().any(|tool| kit::apps::find(tool).is_some());
+    Some(Row::program(glyph, title, kit::sibling("kget").filter(|_| knows)?, page))
 }
 
 /// Leads to what this desktop has itself for everything that is not in here: the first of these programs that is there.

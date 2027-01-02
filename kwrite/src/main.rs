@@ -6,7 +6,6 @@ use kwrite::view::{self, Taste, Write};
 use kwrite::file;
 use std::ffi::OsStr;
 use std::path::PathBuf;
-use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::DragAcceptFiles;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -20,13 +19,18 @@ enum Wish {
     Draft(PathBuf),
 }
 
+/// Elsewhere a path begins like a switch of Windows.
+fn is_switch(word: &str) -> bool {
+    word.starts_with("--") || cfg!(windows) && word.starts_with('/')
+}
+
 /// `/p` and `/pt` are what WordPad was told for printing, the second with the name of a printer behind the file.
 fn wish(words: &[String]) -> Wish {
     match words {
         [first, path, ..] if first == "--draft" => Wish::Draft(path.into()),
         [first, path, ..] if ["/p", "/pt"].contains(&first.to_lowercase().as_str()) => Wish::Print(path.into()),
         [first, ..] if first == "--new" => Wish::New,
-        _ => words.iter().find(|word| !word.starts_with('/') && !word.starts_with("--")).map_or(Wish::Continue, |path| Wish::Open(path.into())),
+        _ => words.iter().find(|word| !is_switch(word)).map_or(Wish::Continue, |path| Wish::Open(path.into())),
     }
 }
 
@@ -39,7 +43,8 @@ fn main() {
         let _ = view::picture(kind, number(w), number(h), scale.parse().unwrap_or(1.0)).save(out);
         return;
     }
-    let _ = unsafe { OleInitialize(None) };
+    #[cfg(windows)]
+    let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
     kit::crash::recover(&[]);
     let taste = Taste::load();
     let (w, h) = taste.size;

@@ -6,6 +6,8 @@ edition = "2021"
 [features]
 # Fetching files from the internet.
 fetch = ["windows/Win32_Networking_WinHttp"]
+# Newer versions of the suite for Linux. Windows has `ksetup` for that.
+newer = ["fetch", "dep:p256", "dep:sha2"]
 # Fingerprints and signatures of files.
 trust = [
   "windows/Win32_Security_Cryptography",
@@ -91,8 +93,10 @@ encoding_rs = "0.8"
 gif = { version = "0.14", default-features = false, features = ["std"], optional = true }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "tga", "tiff"], optional = true }
 moxcms = { version = "0.8", optional = true }
+p256 = { version = "0.14", default-features = false, features = ["alloc", "ecdsa"], optional = true }
 png = { version = "0.18", optional = true }
 resvg = { version = "0.51", default-features = false, features = ["svgz"], optional = true }
+sha2 = { version = "0.11", optional = true }
 swash = { version = "0.2", optional = true }
 symphonia = { version = "0.6", default-features = false, features = ["all", "opt-simd"], optional = true }
 tiff = { version = "0.11", optional = true }

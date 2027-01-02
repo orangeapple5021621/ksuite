@@ -4,12 +4,20 @@ version.workspace = true
 edition = "2021"
 
 [dependencies]
-kit = { workspace = true, features = ["wall"] }
+kit = { workspace = true }
 
 [dev-dependencies]
 rqrr = { version = "0.11", default-features = false }
 
-[dependencies.windows]
+[target.'cfg(not(windows))'.dependencies]
+kit = { workspace = true, features = ["icons"] }
+ksuite-names = { workspace = true }
+rustix = { version = "1.1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+kit = { workspace = true, features = ["wall"] }
+
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",

@@ -14,7 +14,9 @@ miniz_oxide = { version = "0.9", default-features = false, features = ["with-all
 roxmltree = { version = "0.21.3", default-features = false, features = ["positions", "std"] }
 
 [target.'cfg(not(windows))'.dependencies]
+kit = { workspace = true, features = ["icons", "pictures"] }
 ksuite-names = { workspace = true }
+unicode-linebreak = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62.2"

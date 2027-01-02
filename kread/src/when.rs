@@ -1,9 +1,6 @@
 //! Days and times: how files write them, and how people read them.
 
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_LONGDATE, TIME_NOSECONDS};
-use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
+pub use crate::native::when::{day_words, here, time_words};
 
 pub const DAY: i64 = 24 * 60 * 60;
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -32,36 +29,6 @@ pub fn date(days: i64) -> (i64, i64, i64) {
 /// 0 is Monday.
 pub fn weekday(days: i64) -> i64 {
     (days + 3).rem_euclid(7)
-}
-
-fn system(moment: i64) -> SYSTEMTIME {
-    let (year, month, day) = date(moment.div_euclid(DAY));
-    let second = moment.rem_euclid(DAY);
-    SYSTEMTIME { wYear: year.clamp(1601, 9999) as u16, wMonth: month as u16, wDay: day as u16, wHour: (second / 3600) as u16, wMinute: (second / 60 % 60) as u16, wSecond: (second % 60) as u16, ..SYSTEMTIME::default() }
-}
-
-fn moment(time: &SYSTEMTIME) -> i64 {
-    days(time.wYear as i64, time.wMonth as i64, time.wDay as i64) * DAY + time.wHour as i64 * 3600 + time.wMinute as i64 * 60 + time.wSecond as i64
-}
-
-/// What clocks here show at a moment that is counted in the time of the world.
-pub fn here(world: i64) -> i64 {
-    let mut time = SYSTEMTIME::default();
-    let is_known = unsafe { SystemTimeToTzSpecificLocalTime(None, &system(world), &mut time) }.is_ok();
-    if is_known { moment(&time) } else { world }
-}
-
-/// A day as it is written where the user lives.
-pub fn day_words(moment: i64) -> String {
-    let mut units = [0u16; 100];
-    let length = unsafe { GetDateFormatEx(PCWSTR::null(), DATE_LONGDATE, Some(&system(moment)), PCWSTR::null(), Some(&mut units), PCWSTR::null()) };
-    String::from_utf16_lossy(&units[..(length as usize).saturating_sub(1)])
-}
-
-pub fn time_words(moment: i64) -> String {
-    let mut units = [0u16; 60];
-    let length = unsafe { GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&system(moment)), PCWSTR::null(), Some(&mut units)) };
-    String::from_utf16_lossy(&units[..(length as usize).saturating_sub(1)])
 }
 
 pub fn words(moment: i64) -> String {
@@ -95,7 +62,6 @@ pub fn from_windows(ticks: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::System::Time::TzSpecificLocalTimeToSystemTime;
 
     #[test]
     fn days_are_counted_both_ways() {
@@ -117,9 +83,7 @@ mod tests {
     #[test]
     fn times_go_there_and_back() {
         let noon = days(2026, 7, 1) * DAY + 12 * 3600;
-        let mut back = SYSTEMTIME::default();
-        unsafe { TzSpecificLocalTimeToSystemTime(None, &system(here(noon)), &mut back) }.unwrap();
-        assert_eq!(moment(&back), noon);
+        assert_eq!(crate::native::when::world(here(noon)), noon);
         assert!(day_words(noon).contains("2026") && time_words(noon).contains("12"));
     }
 }

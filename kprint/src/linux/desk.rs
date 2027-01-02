@@ -1,7 +1,7 @@
 //! Draws the pages for the window, and writes them down for a printer or as a file.
 
 use crate::printer::{chosen, Choices};
-use crate::work::Work;
+use crate::work::{paper_of, Work};
 use crate::worker::{smaller, Ask, Told, FINER};
 use std::path::PathBuf;
 use super::pages::{draw, Pages};
@@ -48,7 +48,10 @@ impl Desk {
             return Ok(());
         }
         let known = self.set.take().filter(|set| set.choices.printer == alike.printer).map(|set| set.printer);
-        let printer = known.map_or_else(|| Printer::open(&choices.printer), Ok)?;
+        let mut printer = known.map_or_else(|| Printer::open(&choices.printer), Ok)?;
+        if let Some(own) = paper_of(&self.work).filter(|own| printer.can.papers.iter().any(|(number, _)| number == own)) {
+            printer.can.paper = own;
+        }
         let sideways = self.sideways(choices);
         let pages = Pages::new(&self.work, printer.paper(choices, sideways), choices);
         say(Told::Ready { can: printer.can.clone(), sideways, count: pages.count });

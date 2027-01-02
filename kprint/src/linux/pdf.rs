@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 use subsetter::{subset, GlyphRemapper};
-use super::pages::{face, Mark};
+use super::pages::Mark;
 
 const ALL: SystemInfo = SystemInfo { registry: Str(b"Adobe"), ordering: Str(b"Identity"), supplement: 0 };
 
@@ -56,6 +56,12 @@ impl Pdf {
         (x * 72.0 / self.paper.dots.0 as f32, (self.paper.whole.1 as f32 - y) * 72.0 / self.paper.dots.1 as f32)
     }
 
+    /// A colour as it is filled with, on printers without colours as grey.
+    fn ink(&self, ink: u32) -> [f32; 3] {
+        let parts = [16, 8, 0].map(|shift| (ink >> shift & 255) as f32 / 255.0);
+        if self.is_grey { [parts[0] * 0.3 + parts[1] * 0.59 + parts[2] * 0.11; 3] } else { parts }
+    }
+
     fn used(&mut self, font: Font) -> Option<usize> {
         let at = self.fonts.iter().position(|(own, _)| *own == font).unwrap_or_else(|| {
             let id = self.next();
@@ -71,9 +77,14 @@ impl Pdf {
         let (mut content, mut pictures, mut fonts) = (Content::new(), Vec::<Ref>::new(), Vec::<usize>::new());
         for mark in marks {
             match mark {
-                Mark::Text { text, font, size, x, y, ink } => {
-                    let letters = glyphs::set(text, face(font, *size));
-                    let [r, g, b] = [16, 8, 0].map(|shift| (ink >> shift & 255) as f32 / 255.0);
+                Mark::Box { x, y, w, h, ink } => {
+                    let ((left, high), (right, low), [r, g, b]) = (self.place(*x, *y), self.place(x + w, y + h), self.ink(*ink));
+                    content.set_fill_rgb(r, g, b).rect(left, low, right - left, high - low).fill_nonzero();
+                }
+                Mark::Text(own) => {
+                    let (text, size, x, y) = (&own.text, &own.size, own.x, own.y);
+                    let letters = glyphs::set(text, own.face(1.0));
+                    let [r, g, b] = self.ink(own.ink);
                     content.begin_text().set_fill_rgb(r, g, b);
                     let mut others = Vec::new();
                     for run in letters.chunk_by(|a, b| a.font == b.font && a.y == b.y) {
@@ -114,7 +125,7 @@ impl Pdf {
                     }
                     content.end_text();
                     for (part, left) in others {
-                        for piece in glyphs::draw(&text[part], face(font, *size), 0.0, (0.0, 0.0)).1 {
+                        for piece in glyphs::draw(&text[part], own.face(1.0), 0.0, (0.0, 0.0)).1 {
                             let px = match piece.ink {
                                 Ink::Grey(strength) => strength.iter().map(|a| (255 - *a as u32) * 0x01_0101).collect(),
                                 Ink::Coloured(own) => own.iter().map(|p| (p & 0xFF_FFFF) + (255 - (p >> 24)) * 0x01_0101).collect(),
@@ -263,6 +274,7 @@ fn jpeg(file: &Path, picture: &Picture) -> Option<(Vec<u8>, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::pages::Text;
     use windows::Win32::Foundation::RECT;
 
     const A4: Paper = Paper { whole: (2480, 3508), reach: RECT { left: 0, top: 0, right: 2480, bottom: 3508 }, dots: (300, 300) };
@@ -278,8 +290,8 @@ mod tests {
         Some(String::from_utf8_lossy(&said.stdout).into_owned())
     }
 
-    fn line(text: &str, font: &'static str, y: f32) -> Mark<'static> {
-        Mark::Text { text: text.into(), font, size: 42.0, x: 225.0, y, ink: 0 }
+    fn line(text: &str, font: &str, y: f32) -> Mark {
+        Mark::Text(Text { text: text.into(), font: font.into(), size: 42.0, weight: 400, is_slanted: false, x: 225.0, y, ink: 0 })
     }
 
     #[test]
@@ -301,12 +313,12 @@ mod tests {
     #[test]
     fn pictures_and_signs_are_in_it() {
         let px = (0..40 * 20).map(|i| 0xFF00_0000 | i * 977).collect();
-        let (file, picture) = ("/not there.png".into(), Picture { w: 40, h: 20, px, inches: (1.0, 0.5) });
+        let (file, picture) = (std::path::PathBuf::from("/not there.png"), Picture { w: 40, h: 20, px, inches: (1.0, 0.5) });
         let (from, to) = (RECT { left: 10, top: 0, right: 30, bottom: 20 }, RECT { left: 100, top: 100, right: 700, bottom: 700 });
         for is_grey in [false, true] {
             let mut pdf = Pdf::new(A4, is_grey);
             let picture = Picture { px: picture.px.clone(), ..picture };
-            pdf.add(&[Mark::Picture { file: &file, picture, from, to }, line("Good \u{1F44D} work", kit::text::usual_font(), 900.0)]);
+            pdf.add(&[Mark::Picture { file: file.clone(), picture, from, to }, Mark::Box { x: 10.0, y: 900.0, w: 2000.0, h: 4.0, ink: 0xCC3311 }, line("Good \u{1F44D} work", kit::text::usual_font(), 900.0)]);
             if let Some(text) = told("pdftotext", &["-"], &pdf.finish("")) {
                 assert!(text.contains("Good"), "{text}");
             }

@@ -403,7 +403,7 @@ impl Tasks {
         }
         self.header(c, w);
         self.footer(c, w, h);
-        moving
+        moving | self.icons.is_waiting()
     }
 
     fn header(&mut self, c: &mut Canvas, w: f32) {

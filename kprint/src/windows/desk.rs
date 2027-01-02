@@ -1,12 +1,11 @@
 //! Has Windows draw the pages, for the window and for the printer.
 
 use crate::printer::{chosen, Choices};
-use crate::work::Work;
+use crate::work::{paper_of, Work};
 use crate::worker::{smaller, Ask, Told, FINER};
 use std::path::PathBuf;
 use super::pages::Pages;
 use super::printer::{Printer, Sheet};
-use super::work::paper_of;
 use windows::core::{Result, HSTRING, PCWSTR};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::Xps::{AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};

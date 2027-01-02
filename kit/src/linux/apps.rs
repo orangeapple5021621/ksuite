@@ -144,9 +144,15 @@ fn folders() -> Vec<PathBuf> {
 
 type Shelf = (Instant, Vec<Option<SystemTime>>, Arc<Vec<App>>);
 
+static KNOWN: Mutex<Option<Shelf>> = Mutex::new(None);
+
+/// Has the folders looked at once more, for whoever knows that something was installed.
+pub fn forget() {
+    *KNOWN.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 /// All programs by their names, also those that do not want to be offered.
 pub fn all() -> Arc<Vec<App>> {
-    static KNOWN: Mutex<Option<Shelf>> = Mutex::new(None);
     const STAYS: Duration = Duration::from_secs(3);
     let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, _, apps)) = known.as_ref().filter(|(since, ..)| since.elapsed() < STAYS) {

@@ -1,13 +1,44 @@
 //! What is being installed or removed, one thing after the other.
 
-use crate::catalogue::{Catalogue, Entry};
-use crate::there::{self, There};
-use crate::work::{self, State};
+use crate::native;
+use crate::native::catalogue::{Catalogue, Entry};
+use crate::native::there::{self, There};
+use crate::native::work;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Arc;
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum State {
+    Waiting,
+    Asking,
+    /// How much of it is here, and how much it will be.
+    Loading(u64, Option<u64>),
+    Installing,
+    /// Its own installer asks its questions.
+    #[cfg(windows)]
+    Shows,
+    Removing,
+    /// Whether the PC has to start anew before it is whole.
+    Done(bool),
+    Stopped,
+    Failed(String),
+}
+
+impl State {
+    pub fn is_over(&self) -> bool {
+        matches!(self, Self::Done(_) | Self::Stopped | Self::Failed(_))
+    }
+
+    /// Whether nobody knows how long it takes.
+    pub fn is_endless(&self) -> bool {
+        !self.is_over() && !matches!(self, Self::Waiting | Self::Loading(_, Some(_)))
+    }
+}
+
+/// Hears how it goes, and says whether to go on.
+pub type Tell<'a> = &'a dyn Fn(State) -> bool;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
@@ -57,7 +88,7 @@ impl Worker {
     pub fn start(tell: impl Fn(News) + Send + 'static) -> Self {
         let (send, jobs) = channel::<(usize, Job, Arc<Catalogue>)>();
         std::thread::spawn(move || {
-            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            native::begin();
             for (at, job, all) in jobs {
                 if job.stops.load(Ordering::Relaxed) {
                     tell(News::State(at, State::Stopped, None));
@@ -81,7 +112,7 @@ impl Worker {
     }
 }
 
-fn run(job: &Job, all: &Catalogue, tell: work::Tell) -> (State, Option<PathBuf>) {
+fn run(job: &Job, all: &Catalogue, tell: Tell) -> (State, Option<PathBuf>) {
     let entry = || -> Result<&Entry, State> { all.named(&job.id).ok_or(State::Failed("The list no longer has it".into())) };
     match (job.what, &job.old) {
         (What::Remove, Some(old)) => {

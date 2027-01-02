@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DFE2E9"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFA24D"/><stop offset="1" stop-color="#F26A0A"/></linearGradient>
+    <linearGradient id="dark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5B5F6B"/><stop offset="1" stop-color="#2C2F36"/></linearGradient>
+  </defs>
+  <path fill="url(#white)" d="M30 8h46l26 26v76a10 10 0 0 1-10 10H30a10 10 0 0 1-10-10V18A10 10 0 0 1 30 8z"/>
+  <path fill="#B9BECB" d="M76 8l26 26H84a8 8 0 0 1-8-8z"/>
+  <path fill="none" stroke="#3D414B" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" d="M34 56l12-31 12 31M38.500 46h15"/>
+  <path fill="none" stroke="#8A90A0" stroke-width="5" stroke-linecap="round" d="M68 56h20M34 71h54M34 86h28M34 101h18"/>
+  <path fill="url(#orange)" d="M104 52a7 7 0 0 1 10 0l3 3a7 7 0 0 1 0 10l-39 39-13-13z"/>
+  <path fill="url(#dark)" d="M65 91l13 13-17 6a2 2 0 0 1-2.500-2.500z"/>
+</svg>

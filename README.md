@@ -12,7 +12,7 @@ springs, and does nothing at all while nothing moves. All of it is sharp at ever
 or later, and takes about 420 MB. On Windows 10 it installs Kcord alone, on any 64-bit processor. The file is not signed, so Windows says "Windows protected your PC" the first time: choose
 "More info", then "Run anyway". Or build it yourself, see below.
 
-**On Linux** (Mint, Arch, Hyprland, KDE and others), 16 of the programs, among them the bar, Start, Files and Settings, come as packages
+**On Linux** (Mint, Arch, Hyprland, KDE and others), 22 of the programs, among them the bar, Start, Files and Settings, come as packages
 at the same place. There they replace nothing. See [K Suite on Linux](linux/README.md).
 
 It changes a lot: it takes the place of the taskbar, Start, Explorer's windows, Settings and more, removes Edge, the Xbox app and
@@ -27,7 +27,7 @@ Store. It is still a big change, so make a backup or a restore point first.
 | `ksettings` | Settings, and in `kcontrol` the Control Panel                  | about 8 MB     |
 | `ktask`  | Task Manager                                                      | about 8 MB     |
 | `knote`  | Notepad                                                           | about 7 MB     |
-| `kwrite` | Write: letters and other documents, in the files of Word and LibreOffice and in rich text. It reads the old `.doc` files, too. The editing itself is Windows' own library (`msftedit.dll`) | about 25 MB |
+| `kwrite` | Write: letters and other documents, in the files of Word and LibreOffice and in rich text. It reads the old `.doc` files, too. The editing itself is Windows' own library (`msftedit.dll`), and our own on Linux | about 25 MB |
 | `kread`  | Reader: help files, saved mails, contacts, dates and XPS sheets. Nothing in them ever runs, and pictures from the web only come when they are asked for | about 25 MB |
 | `kcalc`  | Calculator: standard, scientific, programmer, graphs, units and currencies, dates | about 7 MB |
 | `kpaint` | Paint: layers, 19 tools, 75 effects and adjustments               | about 16 MB    |
@@ -432,7 +432,7 @@ stay on. It is off after installing.
 - What Windows starts for other programs follows when a file of the suite disappears or comes back: the bar watches its folder
   (`kshell/src/losses.rs`) and gives back what leads to a missing file, as Windows would not fall back to its own by itself.
 - If virus protection takes the bar away, the desktop gives everything back to Explorer, at the next sign-in too, and says so
-  (`kfiles/src/alone.rs`). Where Explorer was the desktop all along, the watcher (`give_way` in `ksetup/src/machine.rs`) starts the
+  (`kfiles/src/windows/alone.rs`). Where Explorer was the desktop all along, the watcher (`give_way` in `ksetup/src/machine.rs`) starts the
   same program, and its taskbar stops hiding. Nothing of the suite is ever put back by force.
 - What happens when a drive, a disc or a phone is plugged in is decided in `kshell/src/arrivals.rs` on our own desktop, by the choices
   that Windows keeps for AutoPlay.
@@ -441,7 +441,7 @@ stay on. It is off after installing.
   opens instead, and the bar does not replace it then (`usurp::open_theirs`).
 - `ksettings --file PATH…` is the window with the properties of files, which Files opens. Other programs still get Windows' own, as that
   one runs inside of them.
-- Without Explorer nobody tells Windows' screen capture which screens and windows there are. Our desktop does (`kfiles/src/screens.rs`).
+- Without Explorer nobody tells Windows' screen capture which screens and windows there are. Our desktop does (`kfiles/src/windows/screens.rs`).
   Windows' window stays for programs that run as administrator and those that add controls of their own to it.
   `replace explorer = no` gives it back everywhere. `cargo run -p kpick --example who` shows whose window comes.
 - The lock and sign-in screens belong to Windows, and replacing them would mean handling passwords. The bar only gives
@@ -462,7 +462,7 @@ stay on. It is off after installing.
 - `kshell --shell` is the guardian (`kshell/src/host`): 2 MB that stand where Explorer's taskbar stood. It keeps the list of icons
   that programs put into the tray, hands out the edges of the screens to bars, tells them when a game fills a screen, starts
   what is meant to start with Windows, and brings the bar and the desktop back when one of them ends. The bar does the same for it.
-- `kfiles --desktop` is the desktop (`kfiles/src/board.rs` for the icons, `ground.rs` for the wallpaper): about 10 MB. Windows
+- `kfiles --desktop` is the desktop (`kfiles/src/windows/board.rs` for the icons, `ground.rs` for the wallpaper): about 10 MB. Windows
   takes its window for the desktop, so minimised windows go away properly and moving wallpapers find their place behind the icons.
   `--learn-desktop` copies size and places of the icons from Explorer before the change; they lie in `desktop.txt`.
 - The sign-in starts the guardian through `Shell` below `HKEY_CURRENT_USER\...\Winlogon`, for this user only. If the program is
@@ -470,12 +470,12 @@ stay on. It is off after installing.
 - `kshell --insert emoji|clips` are the panels for Win+. and Win+V (`kshell/src/insert`). What was copied comes from Windows' own
   history, which leaves out what password managers mark as secret. The names of the emoji are those of the Unicode standard.
 - Desktops (`kshell/src/spaces.rs`), windows that snap when they are dragged (`kshell/src/snap`), backgrounds that change
-  (`kit/src/slides.rs`) and phones in Files (`kfiles/src/phone.rs`) are Explorer's as well, so they are ours here. Windows of
+  (`kit/src/slides.rs`) and phones in Files (`kfiles/src/windows/phone.rs`) are Explorer's as well, so they are ours here. Windows of
   programs that run as administrator are on every desktop.
 - What does not work without Explorer: apps from the Store that Windows shows in a frame of its own, such as the Store
   and Windows Security. Their frame needs a right that only programs of Microsoft get. Ordinary programs and newer apps are fine.
-  Links to the Store lead to Get meanwhile, which names what the link was for and opens its page in the browser (`kget/src/store.rs`).
-- Images of discs and drives (`.iso`, `.img`, `.vhd`, `.vhdx`) are attached by Files (`kfiles/src/attach.rs`), as Explorer does it
+  Links to the Store lead to Get meanwhile, which names what the link was for and opens its page in the browser (`kget/src/windows/store.rs`).
+- Images of discs and drives (`.iso`, `.img`, `.vhd`, `.vhdx`) are attached by Files (`kfiles/src/windows/attach.rs`), as Explorer does it
   otherwise. "Eject" takes them out again. Windows wants an administrator for those of drives.
 - Email addresses, phone numbers and calendar links that no program opens lead to a window of Files that helps (`kit/src/address.rs`),
   instead of one that only knows the Store. It goes out of the way once a program for them is installed.

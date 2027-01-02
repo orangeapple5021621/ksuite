@@ -1,6 +1,9 @@
 //! Programs that many people want, with a few words on what they are for. The catalogue has no such words in its
 //! list, and nothing that tells the well-known ones from the rest.
 
+use super::catalogue::Catalogue;
+use crate::about::{Card, Group};
+
 pub const GROUPS: [(&str, &[(&str, &str)]); 8] = [
     ("Browsers", &[
         ("Mozilla.Firefox", "Browser that belongs to nobody's shop"),
@@ -70,4 +73,10 @@ pub const GROUPS: [(&str, &[(&str, &str)]); 8] = [
 
 pub fn words_of(id: &str) -> Option<&'static str> {
     GROUPS.iter().flat_map(|(_, all)| *all).find(|(own, _)| own.eq_ignore_ascii_case(id)).map(|(_, words)| *words)
+}
+
+/// Those of them that the catalogue has.
+pub fn groups(all: &Catalogue) -> Vec<Group> {
+    let card = |(id, words): &(&str, &'static str)| Some(Card { id: id.to_string(), name: all.named(id)?.name.clone(), words, icon: String::new() });
+    GROUPS.iter().map(|(name, those)| Group { name, cards: those.iter().filter_map(card).collect() }).collect()
 }

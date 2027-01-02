@@ -80,8 +80,14 @@ pub fn read() -> Vec<Group> {
     }
     groups.push(Group::new("Tunnels", tunnels(&known, &active)));
     groups.push(Group::new("Networks that this PC remembers", known.iter().filter(|one| one.air.is_some()).map(forget).collect()));
+    groups.extend(phone());
     groups.push(more);
     groups
+}
+
+fn phone() -> Option<Group> {
+    let send = Row::program("\u{E8EA}", "Send files to a phone", kit::sibling("ksend")?, "");
+    Some(Group::new("A phone nearby", vec![send.note("With a code to scan, straight through your own network. The phone can send some back")]))
 }
 
 fn now(bus: &mut Bus, whole: &Value) -> Row {

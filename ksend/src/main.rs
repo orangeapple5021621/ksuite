@@ -1,7 +1,12 @@
 //! Quick Send: hands files to a phone or another PC in the same network, and takes some from there. `ksend [FILES]`
 #![windows_subsystem = "windows"]
 
-mod network;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod native;
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
 mod page;
 mod qr;
 mod serve;

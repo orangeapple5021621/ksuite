@@ -1,6 +1,8 @@
 //! The keys that the bar takes, in the way that each desktop has for that: Super by itself opens Start, and Print takes
 //! a picture of the screen.
 
+#[path = "cinnamon.rs"]
+mod cinnamon;
 #[path = "plasma.rs"]
 mod plasma;
 
@@ -17,6 +19,28 @@ const FILE: &str = "bar";
 pub const ALL: [Key; 2] = [Key::Super, Key::Print];
 
 static LISTENS: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+
+/// Who tells of the keys.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Hyprland,
+    Plasma,
+    Cinnamon,
+    /// X11 tells everybody of all keys, whatever the desktop.
+    Display,
+}
+
+fn way() -> Option<Way> {
+    if hypr::is_here() {
+        Some(Way::Hyprland)
+    } else if is_desktop("KDE") {
+        Some(Way::Plasma)
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        Some(Way::Display)
+    } else {
+        is_desktop("X-Cinnamon").then_some(Way::Cinnamon)
+    }
+}
 
 /// What the key is called in the file of the bar and on the command line.
 pub fn word(key: Key) -> &'static str {
@@ -38,7 +62,7 @@ fn snipping_tool() -> Option<String> {
 }
 
 pub fn can_take(key: Key) -> bool {
-    key == Key::Super || snipping_tool().is_some()
+    way().is_some() && (key == Key::Super || snipping_tool().is_some())
 }
 
 /// Desktops that have something of their own on these keys keep it until somebody wants it otherwise.
@@ -67,13 +91,13 @@ fn listens(key: Key) -> &'static AtomicBool {
 fn take(win: Win, key: Key) {
     listens(key).store(true, Relaxed);
     listen(win);
-    if hypr::is_here() {
-        std::thread::spawn(move || bind(key));
-    } else if is_desktop("KDE") {
-        std::thread::spawn(move || plasma::take(key).map_err(|error| eprintln!("Plasma keeps the key for \"{}\": {error}", about(key))));
-    } else if key == Key::Print {
-        theirs(|one| one.stop);
-    }
+    std::thread::spawn(move || match way() {
+        Some(Way::Hyprland) => bind(key),
+        Some(Way::Plasma) => _ = plasma::take(key).map_err(|error| eprintln!("Plasma keeps the key for \"{}\": {error}", about(key))),
+        Some(Way::Cinnamon) => bind_in_cinnamon(key),
+        Some(Way::Display) if key == Key::Print => theirs(|one| one.stop),
+        _ => {}
+    });
 }
 
 /// Hears of the keys from now on.
@@ -86,14 +110,11 @@ fn listen(win: Win) {
         Key::Print => snip(),
     };
     ONCE.call_once(|| {
-        std::thread::spawn(move || {
-            if hypr::is_here() {
-                hypr::follow(|| ALL.into_iter().filter(|key| listens(*key).load(Relaxed)).for_each(bind));
-            } else if is_desktop("KDE") {
-                let _ = plasma::follow(pressed).map_err(|error| eprintln!("Plasma tells of no keys: {error}"));
-            } else if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-                let _ = kit::tap::follow(pressed).map_err(|error| eprintln!("The display tells of no keys: {error}"));
-            }
+        std::thread::spawn(move || match way() {
+            Some(Way::Hyprland) => hypr::follow(|| ALL.into_iter().filter(|key| listens(*key).load(Relaxed)).for_each(bind)),
+            Some(Way::Plasma) => _ = plasma::follow(pressed).map_err(|error| eprintln!("Plasma tells of no keys: {error}")),
+            Some(Way::Display) => _ = kit::tap::follow(pressed).map_err(|error| eprintln!("The display tells of no keys: {error}")),
+            Some(Way::Cinnamon) | None => {}
         });
     });
 }
@@ -108,21 +129,42 @@ pub fn leave(key: Key) {
     if !listens(key).swap(false, Relaxed) {
         return;
     }
-    if hypr::is_here() {
-        let (new, old) = match key {
-            Key::Super => ("SUPER + SUPER_L", "SUPER,SUPER_L"),
-            Key::Print => ("PRINT", ",PRINT"),
-        };
-        hypr::set_up(&format!(r#"hl.unbind("{new}")"#), &[("unbind", old)]);
-    } else if is_desktop("KDE") {
-        let _ = plasma::give_back(key);
-    } else if key == Key::Print {
+    match way() {
+        Some(Way::Hyprland) => {
+            let (new, old) = match key {
+                Key::Super => ("SUPER + SUPER_L", "SUPER,SUPER_L"),
+                Key::Print => ("PRINT", ",PRINT"),
+            };
+            hypr::set_up(&format!(r#"hl.unbind("{new}")"#), &[("unbind", old)]);
+        }
+        Some(Way::Plasma) => _ = plasma::give_back(key),
+        Some(Way::Cinnamon) => cinnamon::give_back(&title(key)),
+        Some(Way::Display) | None => {}
+    }
+    if key == Key::Print && matches!(way(), Some(Way::Cinnamon | Way::Display)) {
         theirs(|one| one.again);
     }
 }
 
+/// What the key is called in the lists of a desktop.
+fn title(key: Key) -> String {
+    format!("K Suite: {}", about(key))
+}
+
+/// Cinnamon refuses a key that still does something else.
+fn bind_in_cinnamon(key: Key) {
+    match key {
+        Key::Super => cinnamon::take(&title(key), &["Super_L", "Super_R"], &format!("{} --toggle", crate::entry::own().display())),
+        Key::Print => {
+            let Some(program) = snipping_tool() else { return };
+            theirs(|one| one.stop);
+            cinnamon::take(&title(key), &["Print"], &program);
+        }
+    }
+}
+
 fn bind(key: Key) {
-    let about = format!("K Suite: {}", about(key));
+    let about = title(key);
     match key {
         Key::Super if !hypr::has_bind(&["super_l", "super_r"], None, &about) => {
             let program = crate::entry::own().display().to_string();

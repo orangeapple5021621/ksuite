@@ -11,6 +11,12 @@ mod html;
 mod letter;
 mod lzx;
 mod mime;
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod native;
 mod people;
 mod plans;
 mod sheets;
@@ -20,7 +26,6 @@ mod when;
 use kit::{Event, Win};
 use std::path::PathBuf;
 use view::{Taste, View};
-use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::DragAcceptFiles;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -51,7 +56,8 @@ fn main() {
     let words: Vec<String> = std::env::args().skip(1).collect();
     kit::window::init();
     kit::settings::Settings::load();
-    let _ = unsafe { OleInitialize(None) };
+    #[cfg(windows)]
+    let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
     if let ["--shot", file, w, h, scale, out] = words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         let number = |text: &str| text.parse().unwrap_or(1);
         let _ = view::picture(file, number(w), number(h), scale.parse().unwrap_or(1.0)).save(out);

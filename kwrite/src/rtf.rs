@@ -1,9 +1,9 @@
 //! Rich text, which is what Windows' editor speaks.
 
+use crate::lists::{link_of, Counts, Level, Sign};
 use crate::model::*;
 use std::collections::HashMap;
 use std::fmt::Write;
-use windows::Win32::Globalization::{MultiByteToWideChar, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 
 const SYMBOL: &str = "Symbol";
 
@@ -233,6 +233,10 @@ enum Into {
     /// The number of a list, and what follows it.
     Mark,
     After,
+    /// Word's lists, what stands in front of a line of a level, and the numbers that the lines call them by.
+    Lists,
+    Level,
+    Calls,
 }
 
 #[derive(Clone)]
@@ -243,16 +247,18 @@ struct State {
     /// How many letters stand in for one that old programs do not know.
     skips: usize,
     is_in_table: bool,
+    font: i32,
+    /// The list that the line belongs to by its number, and how deep in it.
+    list: (i32, usize),
 }
 
-/// Reads what Windows' editor writes. Other programs' rich text goes through that editor first.
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
     state: State,
     before: Vec<State>,
     fonts: HashMap<i32, (String, u32)>,
-    font: i32,
+    usual: i32,
     inks: Vec<Option<u32>>,
     ink: Option<u32>,
     document: Document,
@@ -265,21 +271,35 @@ struct Reader<'a> {
     hex: String,
     kind: Option<Kind>,
     goal: (i32, i32),
+    /// In hundredths.
+    shrunk: (i32, i32),
+    lists: Vec<List>,
+    /// The name of a list and its levels, for each number that lines call it by.
+    called: HashMap<i32, (String, Vec<Level>)>,
+    call: i32,
+    counts: Counts,
     cells: Vec<Cell>,
     lines: Vec<Line>,
     row: Row,
     cell: Cell,
+    is_edge: bool,
+}
+
+#[derive(Default)]
+struct List {
+    id: i32,
+    levels: Vec<Level>,
 }
 
 pub fn read(bytes: &[u8]) -> Document {
-    let state = State { into: Into::Text, look: Look::default(), form: Form::default(), skips: 1, is_in_table: false };
+    let state = State { into: Into::Text, look: Look::default(), form: Form::default(), skips: 1, is_in_table: false, font: 0, list: (0, 0) };
     let mut reader = Reader {
         bytes,
         at: 0,
         state,
         before: Vec::new(),
         fonts: HashMap::new(),
-        font: 0,
+        usual: 0,
         inks: Vec::new(),
         ink: None,
         document: Document::default(),
@@ -291,13 +311,39 @@ pub fn read(bytes: &[u8]) -> Document {
         hex: String::new(),
         kind: None,
         goal: (0, 0),
+        shrunk: (100, 100),
+        lists: Vec::new(),
+        called: HashMap::new(),
+        call: 0,
+        counts: Counts::default(),
         cells: Vec::new(),
         lines: Vec::new(),
         row: Row::default(),
         cell: Cell::default(),
+        is_edge: false,
     };
     reader.run();
     reader.document
+}
+
+/// How a level counts, by Word's numbers.
+fn sign_of(kind: i32) -> Sign {
+    match kind {
+        1 => Sign::Count(Count::LargeRoman),
+        2 => Sign::Count(Count::SmallRoman),
+        3 => Sign::Count(Count::Large),
+        4 => Sign::Count(Count::Small),
+        23 => Sign::Dot,
+        255 => Sign::None,
+        _ => Sign::Count(Count::Digits),
+    }
+}
+
+/// The text of a level, which begins with its length and holds the numbers of levels as letters 0 to 8.
+fn level_text(told: &str) -> String {
+    let mut letters = told.chars();
+    let long = letters.next().map_or(0, |letter| letter as usize);
+    letters.take(long).fold(String::new(), |text, letter| if letter < '\u{9}' { format!("{text}%{}", letter as u32 + 1) } else { format!("{text}{letter}") })
 }
 
 /// The code page of the letters of a font.
@@ -360,18 +406,23 @@ impl Reader<'_> {
         match ended.into {
             Into::Link => {
                 let link = std::mem::take(&mut self.link);
-                self.state.look.link = crate::lists::link_of(&link);
+                self.state.look.link = link_of(&link);
             }
             Into::Picture => {
                 let hex = std::mem::take(&mut self.hex);
                 let digits: Vec<u8> = hex.chars().filter_map(|digit| digit.to_digit(16)).map(|digit| digit as u8).collect();
                 let bytes: Vec<u8> = digits.chunks_exact(2).map(|pair| pair[0] << 4 | pair[1]).collect();
                 if let Some(kind) = self.kind.take().filter(|_| !bytes.is_empty()) {
-                    self.line.pieces.push(Piece::Picture(Picture { kind, bytes, w: self.goal.0, h: self.goal.1 }));
+                    self.line.pieces.push(Piece::Picture(Picture { kind, bytes, w: self.goal.0 * self.shrunk.0 / 100, h: self.goal.1 * self.shrunk.1 / 100 }));
                 }
             }
             Into::Mark => self.state.form.mark = ended.form.mark,
             Into::After => self.state.form.mark = ended.form.mark,
+            Into::Level => {
+                if let Some(level) = self.lists.last_mut().and_then(|list| list.levels.last_mut()) {
+                    level.text = level_text(&level.text);
+                }
+            }
             _ => {}
         }
     }
@@ -382,13 +433,18 @@ impl Reader<'_> {
                 let look = self.state.look.clone();
                 self.line.write(letter.encode_utf8(&mut [0; 4]), &look);
             }
-            Into::Fonts if letter != ';' => self.fonts.entry(self.font).or_default().0.push(letter),
+            Into::Fonts if letter != ';' => self.fonts.entry(self.state.font).or_default().0.push(letter),
             Into::Inks if letter == ';' => self.inks.push(self.ink.take()),
             Into::Picture => self.hex.push(letter),
             Into::Link => self.link.push(letter),
             Into::After => {
                 if let Mark::Number(_, _, after) = &mut self.state.form.mark {
                     *after = letter;
+                }
+            }
+            Into::Level => {
+                if let Some(level) = self.lists.last_mut().and_then(|list| list.levels.last_mut()) {
+                    level.text.push(letter);
                 }
             }
             _ => {}
@@ -401,10 +457,8 @@ impl Reader<'_> {
             return;
         }
         let raw = std::mem::take(&mut self.raw);
-        let page = if self.state.into == Into::Text { self.fonts.get(&self.font).map_or(1252, |(_, page)| *page) } else { 1252 };
-        let mut units = vec![0; raw.len() * 2 + 2];
-        let length = unsafe { MultiByteToWideChar(page, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), &raw, Some(&mut units)) };
-        String::from_utf16_lossy(&units[..length.max(0) as usize]).chars().for_each(|letter| self.letter(letter));
+        let page = if self.state.into == Into::Text { self.fonts.get(&self.state.font).map_or(1252, |(_, page)| *page) } else { 1252 };
+        kit::old::read(page, &raw).unwrap_or_default().chars().for_each(|letter| self.letter(letter));
     }
 
     fn word(&mut self) {
@@ -446,7 +500,7 @@ impl Reader<'_> {
 
     fn starred(&self) -> Into {
         let rest = &self.bytes[self.at..];
-        let known = ["\\fldinst", "\\pn", "\\shppict"].iter().any(|word| rest.starts_with(word.as_bytes()) && !rest.get(word.len()).is_some_and(u8::is_ascii_alphabetic));
+        let known = ["\\fldinst", "\\pn", "\\shppict", "\\listtable", "\\listoverridetable"].iter().any(|word| rest.starts_with(word.as_bytes()) && !rest.get(word.len()).is_some_and(u8::is_ascii_alphabetic));
         if known { self.state.into } else { Into::Nothing }
     }
 
@@ -464,7 +518,14 @@ impl Reader<'_> {
             "fldinst" => state.into = Into::Link,
             "pict" => {
                 state.into = Into::Picture;
-                (self.kind, self.goal) = (None, (0, 0));
+                (self.kind, self.goal, self.shrunk) = (None, (0, 0), (100, 100));
+            }
+            "bin" => {
+                let end = self.at.saturating_add(number.max(0) as usize).min(self.bytes.len());
+                if state.into == Into::Picture {
+                    self.bytes[self.at..end].iter().for_each(|byte| _ = write!(self.hex, "{byte:02x}"));
+                }
+                self.at = end;
             }
             "pngblip" => self.kind = Some(Kind::Png),
             "jpegblip" => self.kind = Some(Kind::Jpeg),
@@ -472,8 +533,11 @@ impl Reader<'_> {
             "wmetafile" => self.kind = Some(Kind::Wmf),
             "picwgoal" => self.goal.0 = number,
             "pichgoal" => self.goal.1 = number,
-            "f" if state.into == Into::Fonts => self.font = number,
-            "fcharset" => self.fonts.entry(self.font).or_default().1 = page_of(number),
+            "picscalex" => self.shrunk.0 = number.clamp(1, 1000),
+            "picscaley" => self.shrunk.1 = number.clamp(1, 1000),
+            "deff" => self.usual = number,
+            "f" if state.into == Into::Fonts => state.font = number,
+            "fcharset" => self.fonts.entry(state.font).or_default().1 = page_of(number),
             "red" => self.ink = Some(self.ink.unwrap_or(0) | ((number & 255) as u32) << 16),
             "green" => self.ink = Some(self.ink.unwrap_or(0) | ((number & 255) as u32) << 8),
             "blue" => self.ink = Some(self.ink.unwrap_or(0) | (number & 255) as u32),
@@ -496,6 +560,29 @@ impl Reader<'_> {
                     }
                 }
             }
+            "listtable" => state.into = Into::Lists,
+            "listoverridetable" => state.into = Into::Calls,
+            "levelnumbers" | "listname" | "liststylename" => state.into = Into::Nothing,
+            "list" if state.into == Into::Lists => self.lists.push(List::default()),
+            "listlevel" | "levelnfc" | "levelnfcn" | "levelstartat" | "leveltext" | "listid" if state.into == Into::Lists => {
+                let Some(list) = self.lists.last_mut() else { return };
+                match (word, list.levels.last_mut()) {
+                    ("listlevel", _) => list.levels.push(Level { start: 1, ..Level::default() }),
+                    ("listid", _) => list.id = number,
+                    ("leveltext", Some(_)) => state.into = Into::Level,
+                    ("levelstartat", Some(level)) => level.start = number,
+                    (_, Some(level)) => level.sign = sign_of(number),
+                    _ => {}
+                }
+            }
+            "listid" if state.into == Into::Calls => self.call = number,
+            "ls" if state.into == Into::Calls => {
+                if let Some(list) = self.lists.iter().find(|list| list.id == self.call) {
+                    let mut levels = list.levels.clone();
+                    levels.resize(9, Level::default());
+                    self.called.insert(number, (list.id.to_string(), levels));
+                }
+            }
             "u" => self.unit(number as i16 as u16),
             "uc" => state.skips = number.max(0) as usize,
             "paperw" => self.document.sheet.w = number,
@@ -506,11 +593,15 @@ impl Reader<'_> {
             "margb" => self.document.sheet.bottom = number,
             _ if !is_text => {}
             "f" => {
-                self.font = number;
+                state.font = number;
                 state.look.font = self.fonts.get(&number).map_or_else(String::new, |(name, _)| name.clone());
             }
             "fs" => state.look.size = number,
-            "plain" => state.look = Look { link: state.look.link.take(), size: 24, ..Look::default() },
+            "plain" => {
+                let usual = self.fonts.get(&self.usual).map(|(name, _)| name.clone());
+                state.font = self.usual;
+                state.look = Look { link: state.look.link.take(), size: 24, font: usual.unwrap_or_else(|| Look::default().font), ..Look::default() };
+            }
             "b" => state.look.bold = is_on,
             "i" => state.look.italic = is_on,
             "ulnone" => state.look.under = false,
@@ -521,8 +612,12 @@ impl Reader<'_> {
             "v" => state.look.hidden = is_on,
             "cf" => state.look.ink = self.inks.get(number as usize).copied().flatten(),
             "highlight" | "cb" | "chcbpat" => state.look.back = self.inks.get(number as usize).copied().flatten(),
+            // The colour of the line.
+            "ulc" => {}
             _ if word.starts_with("ul") => state.look.under = is_on,
-            "pard" => (state.form, state.is_in_table) = (Form::default(), false),
+            "pard" => (state.form, state.is_in_table, state.list) = (Form::default(), false, (0, 0)),
+            "ls" => state.list.0 = number,
+            "ilvl" => state.list.1 = number.clamp(0, 8) as usize,
             "ql" => state.form.side = Side::Left,
             "qc" => state.form.side = Side::Centre,
             "qr" => state.form.side = Side::Right,
@@ -563,10 +658,15 @@ impl Reader<'_> {
             "clvmgf" => self.cell.begins = true,
             "clvmrg" => self.cell.goes_on = true,
             "clcbpat" => self.cell.back = self.inks.get(number as usize).copied().flatten(),
-            "clbrdrt" | "clbrdrl" | "clbrdrb" | "clbrdrr" => self.cell.has_frame = true,
+            "clbrdrt" | "clbrdrl" | "clbrdrb" | "clbrdrr" => self.is_edge = true,
+            "brdrt" | "brdrl" | "brdrb" | "brdrr" | "trbrdrt" | "trbrdrl" | "trbrdrb" | "trbrdrr" | "trbrdrh" | "trbrdrv" => self.is_edge = false,
+            "brdrs" | "brdrth" | "brdrdb" | "brdrdot" | "brdrdash" | "brdrdashsm" | "brdrdashd" | "brdrdashdd" | "brdrhair" | "brdrtriple" | "brdrsh" => {
+                self.cell.has_frame |= self.is_edge;
+            }
             "cellx" => {
                 let taken = self.row.left + self.row.cells.iter().map(|cell| cell.w).sum::<i32>();
                 let cell = std::mem::take(&mut self.cell);
+                self.is_edge = false;
                 self.row.cells.push(Cell { w: number - taken, ..cell });
             }
             "cell" | "nestcell" => {
@@ -594,6 +694,7 @@ impl Reader<'_> {
     fn end_line(&mut self) {
         let mut line = std::mem::take(&mut self.line);
         line.form = self.state.form.clone();
+        self.count(&mut line);
         if let Some(Piece::Text(text, _)) = line.pieces.first_mut().filter(|piece| matches!(piece, Piece::Text(text, _) if text.starts_with('\u{C}'))) {
             line.form.new_page = true;
             text.remove(0);
@@ -604,11 +705,24 @@ impl Reader<'_> {
         if line.pieces.is_empty() {
             line.bare = Some((self.state.look.font.clone(), self.state.look.size));
         }
+        // The next line counts on, unless it says something else.
+        if let Mark::Number(_, number, _) = &mut self.state.form.mark {
+            *number += 1;
+        }
         if self.state.is_in_table {
             self.lines.push(line);
         } else {
             self.document.blocks.push(Block::Line(line));
         }
+    }
+
+    /// Lines of Word's lists say only which list they are in.
+    fn count(&mut self, line: &mut Line) {
+        let Some((name, levels)) = self.called.get(&self.state.list.0).filter(|_| line.form.mark == Mark::None) else { return };
+        let (mut front, mut form) = (Line::default(), std::mem::take(&mut line.form));
+        self.counts.mark(name, levels, self.state.list.1, &mut form, &mut front, &self.state.look);
+        front.pieces.append(&mut line.pieces);
+        (line.pieces, line.form) = (front.pieces, form);
     }
 
     fn end_row(&mut self) {
@@ -667,6 +781,44 @@ pub mod tests {
             assert_eq!(one, other);
         }
         assert_eq!(document, back);
+    }
+
+    #[test]
+    fn lists_of_word_and_libreoffice_are_read() {
+        let level = |kind: i32, text: &str| format!(r"{{\listlevel\levelnfc{kind}\leveljc0\levelstartat1\levelfollow0{{\leveltext {text};}}{{\levelnumbers\'01;}}\fi-360\li720}}");
+        let lists = format!(
+            r"{{\*\listtable{{\list\listtemplateid1{}{{\listname ;}}\listid7}}{{\list{}{}\listid8}}}}{{\*\listoverridetable{{\listoverride\listid7\listoverridecount0\ls1}}{{\listoverride\listid8\ls2}}}}",
+            level(23, r"\'01\u61623 ?"),
+            level(0, r"\'02\'00."),
+            level(0, r"\'04\'00.\'01."),
+        );
+        let text = format!(r"{{\rtf1\deff3{{\fonttbl{{\f3 Arial;}}}}{lists}\pard\plain{{\listtext x\tab}}\ilvl0\ls1\fi-360\li720 dot\par\pard\ls2\ilvl0 one\par\pard\ls2\ilvl1 deep\par\pard\ls2\ilvl0 two\par\pard{{\ul\ulc0 under}} none\par}}");
+        let document = read(text.as_bytes());
+        let lines: Vec<&Line> = document.blocks.iter().filter_map(|block| if let Block::Line(line) = block { Some(line) } else { None }).collect();
+        let number = |at| Mark::Number(Count::Digits, at, '.');
+        assert_eq!(lines.iter().map(|line| line.form.mark.clone()).collect::<Vec<_>>(), [Mark::Dot, number(1), Mark::None, number(2), Mark::None]);
+        assert_eq!(lines.iter().map(|line| line.text()).collect::<Vec<_>>(), ["dot", "one", "1.1.\tdeep", "two", "under none"]);
+        assert!(matches!(&lines[0].pieces[0], Piece::Text(_, look) if look.font == "Arial"));
+        assert!(matches!(&lines[4].pieces[0], Piece::Text(text, look) if text == "under" && look.under));
+    }
+
+    #[test]
+    fn frames_and_pictures_say_how_they_are() {
+        let text = r"{\rtf1\trowd\clbrdrt\brdrnone\cellx1000\clbrdrt\brdrw10\brdrs\cellx2000\pard\intbl a\cell b\cell\row\pard{\pict\pngblip\picwgoal400\pichgoal200\picscalex50\bin3 }}{\par}";
+        let document = read(text.as_bytes());
+        let Some(Block::Table(rows)) = document.blocks.first() else { panic!("no table") };
+        assert_eq!(rows[0].cells.iter().map(|cell| cell.has_frame).collect::<Vec<_>>(), [false, true]);
+        let Some(Block::Line(line)) = document.blocks.get(1) else { panic!("no line") };
+        assert_eq!(line.pieces, [Piece::Picture(Picture { kind: Kind::Png, bytes: b"}}{".to_vec(), w: 200, h: 200 })]);
+    }
+
+    #[test]
+    fn lists_count_on() {
+        let list = r"\pard{\pntext 1.\tab}{\*\pn\pnlvlbody\pnstart1\pndec{\pntxta.}}a\par{\pntext 2.\tab}b\par\pard c\par";
+        let document = read(format!(r"{{\rtf1 {list}{list}}}").as_bytes());
+        let marks: Vec<Mark> = document.blocks.iter().filter_map(|block| if let Block::Line(line) = block { Some(line.form.mark.clone()) } else { None }).collect();
+        let number = |at| Mark::Number(Count::Digits, at, '.');
+        assert_eq!(marks, [number(1), number(2), Mark::None, number(1), number(2), Mark::None]);
     }
 
     #[test]

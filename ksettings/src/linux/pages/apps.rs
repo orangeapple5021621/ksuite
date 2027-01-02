@@ -1,6 +1,6 @@
 //! Which program opens what, what starts by itself, and everything that is installed.
 
-use super::{beyond, heed};
+use super::{beyond, get, heed};
 use crate::rows::{Group, Row};
 use kit::apps::App;
 use kit::{apps, defaults, startup};
@@ -23,7 +23,7 @@ pub fn read() -> Vec<Group> {
     vec![
         Group::new("What opens", USUAL.iter().filter_map(|(name, glyph, kinds)| opener(name, glyph, kinds)).collect()),
         Group::new("Starts by itself", starters()),
-        Group::new("More", beyond("\u{E74C}", "Add and remove programs", &stores).into_iter().collect()),
+        Group::new("More", get("\u{E896}", "Find more programs", "").or_else(|| beyond("\u{E74C}", "Add and remove programs", &stores)).into_iter().chain(get("\u{E74C}", "Remove programs", "installed")).chain(get("\u{E777}", "Newer versions", "updates")).collect()),
         Group::new("Installed", installed),
     ]
 }

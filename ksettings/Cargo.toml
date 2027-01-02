@@ -15,7 +15,7 @@ test = false
 kit.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
-kit = { workspace = true, features = ["fetch", "icons", "sound"] }
+kit = { workspace = true, features = ["icons", "newer", "sound"] }
 kpick = { path = "../kpick" }
 ksuite-names = { workspace = true }
 serde_json = "1"

@@ -44,7 +44,7 @@ pub fn is_picture(file: &Path) -> bool {
 }
 
 pub fn is_sheet(file: &Path) -> bool {
-    file.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("emf"))
+    file.extension().is_some_and(|kind| kind.eq_ignore_ascii_case(native::SHEET))
 }
 
 impl Work {
@@ -81,6 +81,14 @@ impl Work {
             Self::Pictures(all) => all.first().and_then(|(file, page)| native::open(file, *page, 64).ok()).is_some_and(|picture| picture.inches.0 > picture.inches.1),
         }
     }
+}
+
+/// The paper that sheets were laid out for, by Windows' number for it.
+pub fn paper_of(work: &Work) -> Option<i16> {
+    const KNOWN: [(i16, i32, i32); 4] = [(9, 21000, 29700), (1, 21590, 27940), (11, 14800, 21000), (5, 21590, 35560)];
+    let Work::Sheets(all) = work else { return None };
+    let (w, h) = native::sheet_size(all.first()?)?;
+    KNOWN.iter().find(|(_, wide, high)| (w.min(h) - wide).abs() < 200 && (w.max(h) - high).abs() < 200).map(|(number, ..)| *number)
 }
 
 /// Begins a new page, wherever it stands.

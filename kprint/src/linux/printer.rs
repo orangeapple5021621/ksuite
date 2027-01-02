@@ -194,9 +194,7 @@ fn usual_papers() -> Vec<Kind> {
 
 /// What paper people use where they say they are.
 fn own_paper() -> i16 {
-    let place = ["LC_ALL", "LC_PAPER", "LANG"].iter().filter_map(|name| std::env::var(name).ok()).find(|place| !place.is_empty()).unwrap_or_default();
-    let is_letter = ["_US", "_CA", "_MX", "_PH", "_CO", "_VE", "_CL", "_GT", "_CR", "_PR"].iter().any(|land| place.contains(land));
-    if is_letter { 1 } else { 9 }
+    if kit::paper::is_letter_country() { 1 } else { 9 }
 }
 
 #[cfg(test)]

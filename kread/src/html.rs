@@ -2,6 +2,7 @@
 
 use crate::css::{self, colour, length, Place, Rule};
 use crate::dom::{self, Node, Part};
+use kit::text::usual_font;
 use kwrite::model::{Block, Cell, Count, Document, Form, Line, Look, Mark, Piece, Row, Side};
 use kwrite::picture;
 
@@ -88,7 +89,7 @@ pub fn read(text: &str, reader: &Reader) -> Page {
     }
     let mut frames = Vec::new();
     page.all(&["frame", "iframe"], &mut frames);
-    let look = Look { font: "Segoe UI".into(), ..Look::default() };
+    let look = Look { font: usual_font().into(), ..Look::default() };
     let state = State { look, size: USUAL, is_usual: true, side: Side::Left, left: 0, before: 0, after: 0, is_kept: false, behind: None, list: None };
     let width = sheet.w - sheet.left - sheet.right;
     let mut work = Work { reader, rules, path: Vec::new(), blocks: Vec::new(), line: Line::default(), is_loose: true, is_wanted: false, numbers: Vec::new(), mark: Mark::None, width, missing: Vec::new() };
@@ -136,7 +137,7 @@ fn font(list: &str) -> Option<String> {
     let first = list.split(',').next()?.trim().trim_matches(['"', '\'']).to_string();
     Some(match first.to_lowercase().as_str() {
         "" | "inherit" | "initial" => return None,
-        "sans-serif" | "system-ui" | "-apple-system" | "blinkmacsystemfont" | "ui-sans-serif" | "helvetica neue" | "helvetica" | "roboto" | "open sans" => "Segoe UI".into(),
+        "sans-serif" | "system-ui" | "-apple-system" | "blinkmacsystemfont" | "ui-sans-serif" | "helvetica neue" | "helvetica" | "roboto" | "open sans" => usual_font().into(),
         "serif" | "times" => "Times New Roman".into(),
         "monospace" | "ui-monospace" | "courier" | "monaco" | "menlo" => "Consolas".into(),
         _ if first.starts_with("var(") => return None,
@@ -602,7 +603,7 @@ impl Work<'_> {
 
     /// Two tables would grow together.
     fn space(&mut self) {
-        self.blocks.push(Block::Line(Line { bare: Some(("Segoe UI".into(), 12)), ..Line::default() }));
+        self.blocks.push(Block::Line(Line { bare: Some((usual_font().into(), 12)), ..Line::default() }));
     }
 
     /// The parts of a table that is none.

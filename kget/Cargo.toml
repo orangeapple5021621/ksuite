@@ -8,11 +8,21 @@ edition = "2021"
 rehearse = ["kit/rehearse"]
 
 [dependencies]
-kit = { workspace = true, features = ["fetch", "trust"] }
+kit = { workspace = true, features = ["fetch"] }
+
+[target.'cfg(not(windows))'.dependencies]
+flate2 = { version = "1.2", default-features = false, features = ["zlib-rs"] }
+kit = { workspace = true, features = ["icons", "newer"] }
+ksuite-names = { workspace = true }
+roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
+rustix = { version = "1.1", features = ["process", "system"] }
+
+[target.'cfg(windows)'.dependencies]
+kit = { workspace = true, features = ["trust"] }
 windows-collections = "0.3.2"
 windows-future = "0.3.2"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "ApplicationModel",

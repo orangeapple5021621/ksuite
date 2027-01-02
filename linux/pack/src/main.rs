@@ -5,7 +5,7 @@
 mod menu;
 mod pack;
 
-use menu::{HOME, PROGRAMS};
+use menu::{HOME, PROGRAMS, RIGHTS};
 use pack::{Item, Tree};
 use resvg::{tiny_skia, usvg};
 use std::error::Error;
@@ -41,6 +41,7 @@ fn pack(programs: &Path, out: &Path, licences: &Path) -> Result<(), Box<dyn Erro
         }
         tree.add(format!("usr/share/icons/hicolor/scalable/apps/{id}.svg"), Item::File(drawing));
     }
+    tree.add(RIGHTS.0.into(), Item::File(RIGHTS.1.into()));
     let licences = format!("{}\n\n{}\nThe signs in the windows are Fluent System Icons by Microsoft:\n\n{SIGNS}", std::fs::read_to_string(licences)?.trim_end(), "-".repeat(100));
     tree.add("usr/share/doc/ksuite/copyright".into(), Item::File(licences.clone().into()));
     tree.add("usr/share/licenses/ksuite/LICENSE".into(), Item::File(licences.into()));

@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn cards_are_read() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        crate::native::begin();
         let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nN:Lee;Ann;;Dr.;\r\nORG:Works;Lab\r\nTITLE:Chemist\r\nTEL;TYPE=CELL,VOICE:+1 2\r\nEMAIL;TYPE=WORK:a@b.c\r\nADR;TYPE=HOME:;;1 Road;Town;;999;Land\r\nBDAY:1980-12-31\r\nNOTE:one\\, two\r\nPHOTO;ENCODING=b;TYPE=PNG:iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAATklEQVR4nO3NMQHAIBAEwc8Kwb+UyKLlDCwFNwbm+9eaG7iyTmMRZnZqrMGrUmMNXpUaa/Cq1FiDV6XGGrwqNdbgVamxBq9KjTV41Twebzq0AVQGVb7ZAAAAAElFTkSuQmCC\r\nEND:VCARD\r\nBEGIN:VCARD\r\nFN:Bo\r\nEND:VCARD";
         let people = read(card.as_bytes()).unwrap();
         assert_eq!(people.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Dr. Ann Lee", "Bo"]);

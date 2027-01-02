@@ -1,10 +1,38 @@
-//! The addresses under which others in the same network find this PC.
+//! What Windows knows of this PC: its addresses, its room and its firewall.
 
 use std::net::Ipv4Addr;
+use std::path::Path;
+use windows::core::HSTRING;
 use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
+pub use kit::wall;
+
+pub const WALLED: &str = "Windows' firewall still keeps the phone away.";
+/// Its firewall knows programs and not doors, so any door will do.
+pub const DOOR: u16 = 0;
+
+/// Fills this with what nobody can guess.
+pub fn chance(bytes: &mut [u8]) -> Option<()> {
+    unsafe { BCryptGenRandom(None, bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok().ok()
+}
+
+pub fn free(folder: &Path) -> u64 {
+    let mut free = 0;
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(folder), Some(&mut free), None, None) }.map_or(0, |_| free)
+}
+
+/// Shows a file in its folder.
+pub fn show(file: &Path) {
+    if let Some(files) = kit::sibling("kfiles.exe") {
+        let _ = std::process::Command::new(files).arg("--select").arg(file).spawn();
+    }
+}
+
+/// The addresses under which others in the same network find this PC.
 /// Of real network cards that lead somewhere, Wi-Fi first, as phones are mostly there. A VPN has cards too, but no phone
 /// behind them.
 pub fn own() -> Vec<Ipv4Addr> {

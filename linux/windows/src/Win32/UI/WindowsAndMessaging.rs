@@ -8,7 +8,9 @@ pub const WM_COPYDATA: u32 = 0x4A;
 pub const WM_DISPLAYCHANGE: u32 = 0x7E;
 pub const WM_TIMER: u32 = 0x113;
 pub const WM_DEVICECHANGE: u32 = 0x219;
+pub const WM_CUT: u32 = 0x300;
 pub const WM_COPY: u32 = 0x301;
+pub const WM_PASTE: u32 = 0x302;
 pub const WM_HOTKEY: u32 = 0x312;
 pub const WM_APP: u32 = 0x8000;
 /// Added to `SC_MOVE`, the mouse moves the window.

@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -42,6 +41,8 @@ const PAPERS: [(&str, f32, f32); 7] = [
 
 /// How long a button that takes the place of another one does nothing.
 const MOMENT: Duration = Duration::from_millis(700);
+/// What helps if there is no scanner.
+const HELP: &str = if cfg!(windows) { "Add one in Settings" } else { "Look again" };
 const OWN_SIZE: &str = "Your own";
 
 const COLOURS: [(Colour, &str); 3] = [(Colour::Colour, "Colour"), (Colour::Grey, "Grey"), (Colour::Black, "Black and white")];
@@ -74,7 +75,7 @@ enum Hot {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum State {
-    /// Waits for Windows to say which scanners there are, or for one to say what it can.
+    /// Waits to hear which scanners there are, or for one to say what it can.
     Asking,
     Ready,
     Looking(f32),
@@ -313,7 +314,7 @@ impl Desk {
         if self.leaves.is_empty() || !self.is_idle() {
             return false;
         }
-        let now = unsafe { GetLocalTime() };
+        let now = kit::clock::local(kit::clock::now());
         let name = format!("Scan {}-{:02}-{:02} {:02}{:02}.{}", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, self.kind.ending());
         let types: Vec<(&str, String)> = Kind::ALL.into_iter().map(|kind| (kind.name(), format!("*.{}", kind.ending()))).collect();
         let types: Vec<(&str, &str)> = types.iter().map(|(name, pattern)| (*name, pattern.as_str())).collect();
@@ -394,6 +395,10 @@ impl Desk {
                 if let Some(file) = &self.saved {
                     kit::show_in_folder(file);
                 }
+            }
+            Hot::AddOne if cfg!(not(windows)) => {
+                self.state = State::Asking;
+                self.ask(Ask::Scanners);
             }
             Hot::AddOne => {
                 if let Some(settings) = kit::sibling("ksettings.exe") {
@@ -675,7 +680,7 @@ impl Desk {
                 let (x, y) = space.centre();
                 self.text.draw(c, words, Style::ui(15.0, 500), (x, y), Align::Centre, theme::muted());
                 if self.scanner.is_none() && self.is_idle() {
-                    self.pill(c, (x, y + 40.0), "Add one in Settings", Hot::AddOne);
+                    self.pill(c, (x, y + 40.0), HELP, Hot::AddOne);
                 }
             }
         }

@@ -10,6 +10,8 @@ mod printer;
 pub use desk::Desk;
 pub use pictures::{open, pictures_in, sheet_size};
 
+/// What others hand over whole sheets as.
+pub const SHEET: &str = kit::sheets::ENDING;
 // There is always the one that makes a PDF.
 pub const OFF: &str = "";
 pub const NOBODY: &str = "";

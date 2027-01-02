@@ -1,7 +1,7 @@
 //! What the catalogue says about one version of a program, and which of its installers is the one for this PC.
 
+use super::version;
 use crate::yaml::Node;
-use crate::version;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {

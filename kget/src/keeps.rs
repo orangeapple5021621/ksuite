@@ -1,6 +1,6 @@
 //! Programs whose version the person wants to keep.
 
-use crate::catalogue::folder;
+use crate::folder;
 
 const FILE: &str = "keep.txt";
 
@@ -15,10 +15,4 @@ pub fn change(id: &str, on: bool) {
         kept.push(id.into());
     }
     let _ = std::fs::write(folder().join(FILE), kept.join("\n"));
-}
-
-/// Why a program must not be renewed, whatever the person wants.
-pub fn reason(id: &str) -> Option<&'static str> {
-    let is_dressed = || kit::settings::folder().join("music").join("xpui.spa").exists();
-    (id.eq_ignore_ascii_case("Spotify.Spotify") && is_dressed()).then_some("Kify is made for the version you have")
 }

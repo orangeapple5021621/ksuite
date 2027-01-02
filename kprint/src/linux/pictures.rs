@@ -2,11 +2,17 @@
 
 use crate::work::Picture;
 use kit::pictures::{read, Flat};
+use kit::sheets::Sheet;
 use std::path::Path;
 
-/// Sheets that Windows has drawn can't be read here.
-pub fn sheet_size(_: &Path) -> Option<(i32, i32)> {
-    None
+/// How large the sheet in a file is, in hundredths of a millimetre.
+pub fn sheet_size(file: &Path) -> Option<(i32, i32)> {
+    Some(size_of(&Sheet::open(file).ok()?))
+}
+
+pub fn size_of(sheet: &Sheet) -> (i32, i32) {
+    let real = |twips: f32| (twips * 2540.0 / 1440.0).round() as i32;
+    (real(sheet.w), real(sheet.h))
 }
 
 /// How many pictures a file holds. Of those with several pages only the first is printed.

@@ -31,7 +31,7 @@ pub fn windows() -> Vec<Rect> {
 
 /// Its answers have a line for each thing, with a name and a value, and a line without a gap in front for each window.
 fn of_hyprland(clients: &str, monitors: &str) -> Vec<[f32; 4]> {
-    let shown: Vec<&str> = monitors.lines().filter_map(|line| line.trim().strip_prefix("active workspace: ").or_else(|| line.trim().strip_prefix("special workspace: "))).filter_map(|one| one.split(' ').next()).filter(|number| *number != "0").collect();
+    let shown: Vec<&str> = monitors.lines().filter_map(|line| line.trim().strip_prefix("active workspace: ").or_else(|| line.trim().strip_prefix("special workspace: "))).filter(|one| !one.ends_with("()")).collect();
     let mut all: Vec<HashMap<&str, &str>> = Vec::new();
     for line in clients.lines() {
         if line.starts_with("Window ") {
@@ -43,7 +43,7 @@ fn of_hyprland(clients: &str, monitors: &str) -> Vec<[f32; 4]> {
     let pair = |text: &str| text.split_once(',').and_then(|(a, b)| Some((a.trim().parse::<f32>().ok()?, b.trim().parse::<f32>().ok()?)));
     let mut seen: Vec<(bool, i32, [f32; 4])> = all.iter().filter_map(|window| {
         let has = |name: &str, value: &str| window.get(name) == Some(&value);
-        if !has("mapped", "1") || has("hidden", "1") || !shown.contains(&window.get("workspace")?.split(' ').next()?) {
+        if !has("mapped", "1") || has("hidden", "1") || !shown.contains(window.get("workspace")?) {
             return None;
         }
         let ((x, y), (w, h)) = (pair(window.get("at")?)?, pair(window.get("size")?)?);
@@ -146,8 +146,16 @@ mod tests {
     #[test]
     fn the_windows_of_hyprland_are_understood() {
         let monitors = "Monitor DP-1 (ID 0):\n\t2560x1440@60.00000 at 0x0\n\tactive workspace: 2 (2)\n\tspecial workspace: 0 ()\n\tfocused: yes\n";
-        let one = |at: &str, workspace: i32, floating: i32, turn: i32| format!("Window 55aa -> A title: with more:\n\tmapped: 1\n\thidden: 0\n\tat: {at}\n\tsize: 800,600\n\tworkspace: {workspace} (x)\n\tfloating: {floating}\n\tfocusHistoryID: {turn}\n\n");
+        let one = |at: &str, workspace: i32, floating: i32, turn: i32| format!("Window 55aa -> A title: with more:\n\tmapped: 1\n\thidden: 0\n\tat: {at}\n\tsize: 800,600\n\tworkspace: {workspace} ({workspace})\n\tfloating: {floating}\n\tfocusHistoryID: {turn}\n\n");
         let clients = [one("0,40", 2, 0, 0), one("10,50", 2, 0, 3), one("300,200", 2, 1, 1), one("1,1", 5, 1, 2)].concat();
         assert_eq!(of_hyprland(&clients, monitors), [[300.0, 200.0, 800.0, 600.0], [0.0, 40.0, 800.0, 600.0], [10.0, 50.0, 800.0, 600.0]]);
+    }
+
+    #[test]
+    fn a_workspace_may_have_words_for_a_name() {
+        let monitors = "Monitor DP-1 (ID 0):\n\tactive workspace: name:web work (web work)\n\tspecial workspace:  ()\n\tfocused: true\n";
+        let one = |at: &str, workspace: &str| format!("Window 55aa -> A title:\n\tmapped: 1\n\thidden: 0\n\tat: {at}\n\tsize: 800,600\n\tworkspace: {workspace}\n\tfloating: 0\n\tfocusHistoryID: 0\n\n");
+        let clients = [one("1,1", "name:web play (web play)"), one("0,40", "name:web work (web work)"), one("2,2", " ()")].concat();
+        assert_eq!(of_hyprland(&clients, monitors), [[0.0, 40.0, 800.0, 600.0]]);
     }
 }

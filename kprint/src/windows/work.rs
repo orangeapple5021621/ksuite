@@ -1,6 +1,6 @@
 //! Pictures and drawings from files, read by Windows.
 
-use crate::work::{Picture, Work};
+use crate::work::Picture;
 use std::path::Path;
 use windows::core::{Interface, Result, HSTRING};
 use windows::Win32::Foundation::GENERIC_READ;
@@ -43,14 +43,6 @@ impl Drop for Drawing {
 /// How large the sheet in a file is, in hundredths of a millimetre.
 pub fn sheet_size(file: &Path) -> Option<(i32, i32)> {
     Drawing::open(file).ok().map(|sheet| sheet.size())
-}
-
-/// The paper that sheets were laid out for, by Windows' number for it.
-pub fn paper_of(work: &Work) -> Option<i16> {
-    const KNOWN: [(i16, i32, i32); 4] = [(9, 21000, 29700), (1, 21590, 27940), (11, 14800, 21000), (5, 21590, 35560)];
-    let Work::Sheets(all) = work else { return None };
-    let (w, h) = sheet_size(all.first()?)?;
-    KNOWN.iter().find(|(_, wide, high)| (w.min(h) - wide).abs() < 200 && (w.max(h) - high).abs() < 200).map(|(number, ..)| *number)
 }
 
 /// How many pictures a file holds.

@@ -12,10 +12,14 @@ until a switch in Settings says so.
 | `ksuite-ksettings` | Settings: screens, sound, Wi-Fi, Bluetooth, the look, standard programs, drives, power, time and this PC |
 | `ksuite-ksnip` | Snipping Tool: areas, windows, free shapes, colours and text off the screen, and drawing on all of it |
 | `ksuite-ktask`, `ksuite-kterm` | Task Manager, Terminal |
+| `ksuite-kwrite` | Write: letters and other documents, in the files of Word and LibreOffice and in rich text |
+| `ksuite-kread` | Reader: saved mails, contacts, dates, help files and XPS sheets. Nothing in them ever runs |
 | `ksuite-knote`, `ksuite-kstick` | Notepad, Sticky Notes |
-| `ksuite-kpaint`, `ksuite-kview` | Paint, Photos |
+| `ksuite-kpaint`, `ksuite-kview`, `ksuite-kpage` | Paint, Photos, Scan |
 | `ksuite-kplay`, `ksuite-krec`, `ksuite-kcam` | Player for films and music, Recorder, Camera |
 | `ksuite-kcalc`, `ksuite-kclock` | Calculator, Clock |
+| `ksuite-kget` | Get: finds programs, installs them and keeps them new, with apt, pacman and Flatpak |
+| `ksuite-ksend` | Quick Send: files to a phone and back with a code to scan, straight through your own network |
 | `ksuite-kprint`, `ksuite-kfont` | what the others print with, through CUPS or into a PDF, and a look at font files |
 
 ## Installing
@@ -26,8 +30,8 @@ The files are at the [newest version](../../../releases/latest). They need a 64-
 - **Arch and what comes from it:** `sudo pacman -U ksuite-*-x86_64.pkg.tar.gz`
 - **Everything else:** `sudo tar -C / --no-same-owner -xzf ksuite-*-linux-x86_64.tar.gz`
 
-`sudo apt remove ksuite` or `sudo pacman -R ksuite` removes it. What the programs remember stays in `~/.local/share/ksuite`. They do not
-update themselves on Linux: Settings > This PC looks for a newer version when it is asked to.
+`sudo apt remove ksuite` or `sudo pacman -R ksuite` removes it. What the programs remember stays in `~/.local/share/ksuite`. The bar
+says once when a newer version is there, and Settings > This PC fetches it, checks its signature and hands it to Get, which installs it.
 
 Then open "K Suite" from the menu of the desktop, or run `ksuite-kshell`. Right-click the button on the left of the bar for the rest:
 "Start it with the desktop", "Super key opens Start" and "Print key takes a picture".
@@ -36,7 +40,8 @@ Then open "K Suite" from the menu of the desktop, or run `ksuite-kshell`. Right-
 
 The bar goes to the top of the screen, and Mint's own panel stays where it is. Mint opens its menu with the Super key. To have Start
 there instead, right-click Mint's menu button, choose "Configure", remove the key under "Keyboard shortcut", and then switch on "Super
-key opens Start" in the bar.
+key opens Start" in the bar. In a session with Wayland (Mint 27), the bar puts Super and Print among Mint's own "Custom Shortcuts" for
+that, and takes them out again when it is switched off or closed. Switch them off before removing the package.
 
 ### Hyprland
 
@@ -48,7 +53,7 @@ hl.on("hyprland.start", function () hl.exec_cmd("ksuite-kshell") end)
 hl.layer_rule({ match = { namespace = "ksuite" }, blur = true, ignore_alpha = 0.5 })
 ```
 
-and before that `~/.config/hypr/hyprland.conf`:
+and before that `~/.config/hypr/hyprland.conf`, which 0.57 no longer reads:
 
 ```
 exec-once = ksuite-kshell
@@ -66,6 +71,18 @@ Settings changes about the screens lasts until Hyprland reads its settings again
 Plasma hands over Super and Print as soon as the bar asks for them, and has them back when that is switched off. Switch it off before
 removing the package.
 
+### Get
+
+Get uses what the system has for that: apt on Mint, Debian and Ubuntu, pacman on Arch, and Flatpak everywhere. Where Flathub is missing it
+offers to add it. The desktop asks for the password before anything is installed, renewed or removed; only fetching newer lists is free.
+On Hyprland that needs a program which asks, such as `hyprpolkitagent`. What the system has is always renewed as a whole, never one
+package alone, as its parts are made for each other. The AUR and snaps are left to their own tools.
+
+### Quick Send
+
+It listens at port 27801 of this PC, only while its window is open. Where `ufw` (Mint, Ubuntu) or `firewalld` is switched on, it offers to let
+the phone in at that one port.
+
 ### GNOME
 
 GNOME on Wayland lets no program have a bar, and asks with a window of its own before a picture of the screen. Everything else works.
@@ -78,6 +95,7 @@ GNOME on Wayland lets no program have a bar, and asks with a window of its own b
   `tesseract-data-eng` on Arch). Everything else works without it.
 - The Camera takes photos by itself, and needs `ffmpeg` for films. It sees webcams that the kernel drives alone; the built-in ones of some
   newer laptops (Intel IPU6) only work through `libcamera`, and are not found.
+- Scan drives every scanner that [SANE](http://www.sane-project.org) knows, through its `scanimage` (`sane-utils` on Mint, `sane` on Arch).
 - The Player reads MP3, AAC, FLAC, Vorbis, WAV and AIFF by itself. Films, Opus, WMA and AC3 need the program `ffmpeg`, which Mint and Arch
   have under that name.
 - The Recorder writes FLAC files, which lose nothing and which every player reads.

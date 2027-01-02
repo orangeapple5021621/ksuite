@@ -1,9 +1,10 @@
 //! Fetches and installs programs, one after the other, and removes them.
 
-use crate::catalogue::{self, Catalogue, Entry};
-use crate::offer::{Installer, Kind, Offer, Reach};
-use crate::there::{self, There};
-use crate::portable;
+use super::catalogue::{Catalogue, Entry};
+use super::offer::{Installer, Kind, Offer, Reach};
+use super::portable;
+use super::there::{self, There};
+use crate::jobs::{State, Tell};
 use kit::{fetch, installed, trust};
 use std::fs::File;
 use std::io::{Error, Result, Write};
@@ -21,31 +22,6 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 const WITHOUT_WINDOW: u32 = 0x0800_0000;
 /// Programs that need programs that need programs.
 const DEEPEST: usize = 4;
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum State {
-    Waiting,
-    Asking,
-    /// How much of it is here, and how much it will be.
-    Loading(u64, Option<u64>),
-    Installing,
-    /// Its own installer asks its questions.
-    Shows,
-    Removing,
-    /// Whether Windows has to start anew before it is whole.
-    Done(bool),
-    Stopped,
-    Failed(String),
-}
-
-impl State {
-    pub fn is_over(&self) -> bool {
-        matches!(self, Self::Done(_) | Self::Stopped | Self::Failed(_))
-    }
-}
-
-/// Hears how it goes, and says whether to go on.
-pub type Tell<'a> = &'a dyn Fn(State) -> bool;
 
 fn stopped() -> Error {
     Error::other("stopped")
@@ -78,7 +54,7 @@ fn with_needs(all: &Catalogue, one: &Entry, old: Option<&There>, tell: Tell, dee
             wants_restart |= with_needs(all, need, None, tell, deep + 1).map_err(|error| if error.to_string() == "stopped" { error } else { Error::other(format!("It needs {}, but: {error}", need.name)) })?;
         }
     }
-    let file = catalogue::folder().join(format!("{} {}.{}", plain(&offer.id), plain(&offer.version), ending(installer)));
+    let file = crate::folder().join(format!("{} {}.{}", plain(&offer.id), plain(&offer.version), ending(installer)));
     let done = bring(installer, &file, tell).and_then(|_kept| {
         // Another program has put it there, or its maker wants the old one gone before.
         if let Some(old) = old.filter(|old| installer.removes_first || old.kind == Kind::Portable && portable::name(&old.entry.key).is_none()) {
@@ -259,6 +235,11 @@ pub fn remove(old: &There) -> Result<()> {
         1602 => Err(Error::other("It was cancelled")),
         answer => Err(Error::other(format!("Its remover gave up ({answer})"))),
     }
+}
+
+/// Opens a program that was installed just now.
+pub fn open(_: kit::Win, link: &Path) {
+    kit::open(&link.to_string_lossy());
 }
 
 /// The shortcuts in Start, to see which one an installer has added.

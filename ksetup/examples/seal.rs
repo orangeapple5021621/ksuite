@@ -1,5 +1,6 @@
 //! `seal new KEY PUBLIC` makes a key, and `seal KEY INSTALLER VERSION OUT` writes what installed suites look for:
-//! the version, size and sum of an installer, signed with that key.
+//! the version, size and sum of an installer, signed with that key. `seal linux KEY VERSION OUT PACKAGE...` does the same
+//! for the packages for Linux, with their names, as `kit/src/linux/newer.rs` reads them.
 #[path = "../src/seal.rs"]
 #[allow(dead_code)]
 mod seal;
@@ -7,6 +8,7 @@ mod seal;
 use seal::{bytes, hex, sum, version, Release, Sum};
 use std::fs::{read_to_string, write, File};
 use std::io::{Error, Result};
+use std::path::Path;
 use windows::core::Owned;
 use windows::Win32::Security::Cryptography::*;
 
@@ -17,23 +19,34 @@ const LONG: usize = 96;
 fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["new", key, public] if !std::path::Path::new(key).exists() => {
+        ["new", key, public] if !Path::new(key).exists() => {
             let made = unsafe { make()? };
             write(key, hex(&made))?;
             write(public, hex(&made[..64]))
         }
         ["new", key, _] => Err(Error::other(format!("{key} exists already"))),
-        [key, installer, number, out] => {
-            let key = bytes(read_to_string(key)?.trim()).filter(|key| key.len() == LONG).ok_or(Error::other("this is no key"))?;
-            let mut file = File::open(installer)?;
-            let version = version(number).ok_or(Error::other("a version looks like 1.2.3"))?;
-            let what = Release { version, size: file.metadata()?.len(), sum: sum(&mut file)? }.text();
-            write(out, format!("{what}\n{}\n", hex(&unsafe { sign(&key, &what)? })))?;
-            println!("{what}");
-            Ok(())
+        ["linux", key, number, out, ref packages @ ..] => {
+            let named = |package: &&str| Ok(format!("{} {}", release(package, number)?, Path::new(package).file_name().unwrap_or_default().to_string_lossy()));
+            seal(key, out, &packages.iter().map(named).collect::<Result<Vec<_>>>()?)
         }
-        _ => Err(Error::other("seal new KEY PUBLIC, or seal KEY INSTALLER VERSION OUT")),
+        [key, installer, number, out] => seal(key, out, &[release(installer, number)?]),
+        _ => Err(Error::other("seal new KEY PUBLIC, seal KEY INSTALLER VERSION OUT, or seal linux KEY VERSION OUT PACKAGE...")),
     }
+}
+
+fn release(file: &str, number: &str) -> Result<String> {
+    let mut file = File::open(file)?;
+    let version = version(number).ok_or(Error::other("a version looks like 1.2.3"))?;
+    Ok(Release { version, size: file.metadata()?.len(), sum: sum(&mut file)? }.text())
+}
+
+/// Writes each line with its signature below it.
+fn seal(key: &str, out: &str, lines: &[String]) -> Result<()> {
+    let key = bytes(read_to_string(key)?.trim()).filter(|key| key.len() == LONG).ok_or(Error::other("this is no key"))?;
+    let signed = lines.iter().map(|what| Ok(format!("{what}\n{}\n", hex(&unsafe { sign(&key, what)? })))).collect::<Result<String>>()?;
+    write(out, signed)?;
+    println!("{}", lines.join("\n"));
+    Ok(())
 }
 
 unsafe fn make() -> Result<Vec<u8>> {

@@ -1,6 +1,7 @@
 //! Hands files to whoever knows the address, and takes some from them. It answers the small part of HTTP that browsers
 //! need for this, only in the own network, and nothing without the key in the address.
 
+use crate::native::{chance, free, DOOR};
 use crate::page;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -9,9 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use windows::core::HSTRING;
-use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 /// More at once than this is no phone.
@@ -68,7 +66,7 @@ impl Drop for Server {
 impl Server {
     /// Listens on this address of the PC and on no other.
     pub fn open(own: Ipv4Addr, folder: PathBuf, tell: impl Fn(News) + Send + Sync + 'static) -> io::Result<Self> {
-        let door = TcpListener::bind((own, 0))?;
+        let door = TcpListener::bind((own, DOOR)).or_else(|_| TcpListener::bind((own, 0)))?;
         let SocketAddr::V4(address) = door.local_addr()? else { return Err(ErrorKind::Unsupported.into()) };
         let shared = Arc::new(Shared {
             key: key().ok_or(ErrorKind::Other)?,
@@ -110,9 +108,9 @@ impl Server {
 
 /// 96 bits by chance, in letters that an address may have.
 fn key() -> Option<String> {
-    let mut chance = [0u8; 12];
-    unsafe { BCryptGenRandom(None, &mut chance, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok().ok()?;
-    Some(kit::base64::write(&chance, true))
+    let mut bytes = [0u8; 12];
+    chance(&mut bytes)?;
+    Some(kit::base64::write(&bytes, true))
 }
 
 impl Shared {
@@ -220,11 +218,6 @@ fn pour(from: &mut impl Read, to: &mut impl Write, long: u64, tell: &dyn Fn(u64)
     to.flush()
 }
 
-fn free(folder: &Path) -> u64 {
-    let mut free = 0;
-    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(folder), Some(&mut free), None, None) }.map_or(0, |_| free)
-}
-
 fn answer(line: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> io::Result<()> {
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Security-Policy: {}\r\nConnection: close\r\n\r\n",
@@ -328,6 +321,7 @@ mod tests {
         let put = format!("PUT /KEY/in/..%2F..%2Fphoto%201.jpg HTTP/1.1\r\nContent-Length: {}\r\n\r\n", data.len());
         assert!(ask(&server, &put, &data).0.starts_with("HTTP/1.1 200"));
         assert_eq!(std::fs::read(folder.join("photo 1.jpg")).unwrap(), data);
+        #[cfg(windows)]
         assert!(std::fs::read_to_string(folder.join("photo 1.jpg:Zone.Identifier")).unwrap().contains("ZoneId=3"));
         let all: Vec<News> = news.try_iter().collect();
         assert!(all.contains(&News::Went("ä b.bin".into(), HERE)) && all.contains(&News::Came(folder.join("photo 1.jpg"), HERE)));

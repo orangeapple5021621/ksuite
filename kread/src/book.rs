@@ -5,6 +5,7 @@ use crate::html::{self, Reader};
 use crate::letter::Letter;
 use crate::sheets::Sheets;
 use crate::{letter, people, plans};
+use kit::text::usual_font;
 use kwrite::model::{Block, Document, Form, Line, Look, Piece, Side};
 use std::collections::HashMap;
 use std::path::Path;
@@ -153,13 +154,12 @@ fn heads(document: &mut Document) -> impl Iterator<Item = &mut Line> {
 // How everything looks that is not a page already.
 
 const HEAD: i32 = 36;
-const FONT: &str = "Segoe UI";
 const QUIET: u32 = 0x70757A;
 /// How far in the values stand behind their names.
 const FIELD: i32 = 1700;
 
 pub fn look(size: i32) -> Look {
-    Look { font: FONT.into(), size, ..Look::default() }
+    Look { font: usual_font().into(), size, ..Look::default() }
 }
 
 /// What a part begins with.
@@ -205,7 +205,7 @@ pub fn plain(text: &str) -> Vec<Block> {
         let ink = row.trim_start().starts_with('>').then_some(QUIET);
         line.write(row.trim_end(), &Look { ink, ..look(21) });
         if line.pieces.is_empty() {
-            line.bare = Some((FONT.into(), 21));
+            line.bare = Some((usual_font().into(), 21));
         }
         Block::Line(line)
     });

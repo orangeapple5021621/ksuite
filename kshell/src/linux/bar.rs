@@ -6,7 +6,7 @@ use crate::{apps, keys};
 use kit::popup::{self, Item, Mark};
 use kit::window::{monitor_under, screens};
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 use windows::core::GUID;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Shell::*;
@@ -16,6 +16,8 @@ use windows::Win32::UI::Shell::*;
 pub struct Own {
     /// The picture that was looked at last.
     seen: Option<(PathBuf, Option<SystemTime>)>,
+    /// When it was last time to ask for a newer version of the suite.
+    asked: Option<Instant>,
 }
 
 pub fn raise(hub: &Shared, look: &Look) -> Result<()> {
@@ -82,7 +84,7 @@ fn seen(path: &std::path::Path, (width, height): (i32, i32), screen: (f32, f32))
 impl Bar {
     pub fn tick(&mut self) {
         let Ok(mut hub) = self.hub.try_borrow_mut() else { return };
-        if hub.settings.is_stale() {
+        if hub.settings.is_stale() || self.ticks % 15 == 1 && crate::entry::is_replaced() {
             drop(hub);
             return crate::restart();
         }
@@ -95,6 +97,10 @@ impl Bar {
                 look_again();
             }
             crate::wallpaper::see_to_slides();
+            if self.leads && self.own.asked.is_none_or(|at| at.elapsed() > crate::news::AGAIN) {
+                self.own.asked = Some(Instant::now());
+                crate::spawn(&["--newer"]);
+            }
         }
     }
 
@@ -110,7 +116,7 @@ impl Bar {
         let (starts, listens) = (starts_with_desktop(), keys::ALL.map(keys::is_on));
         let own = vec![
             Item::new(8, "Start it with the desktop").mark(Mark::Tick, starts),
-            Item::new(9, "Super key opens Start").mark(Mark::Tick, listens[0]),
+            Item::new(9, "Super key opens Start").mark(Mark::Tick, listens[0]).off(!keys::can_take(keys::Key::Super)),
             Item::new(11, "Print key takes a picture").mark(Mark::Tick, listens[1]).off(!keys::can_take(keys::Key::Print)),
             Item::line(),
             entry(7, "Customise", "\u{E70F}"),

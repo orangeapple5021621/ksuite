@@ -21,10 +21,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::Instant;
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::POINT;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The first event: Windows' editor, which shows the pages, can only be made in a window that is there.
@@ -165,7 +164,11 @@ pub struct View {
     drawn: Vec<Drawn>,
     sheets: Scroll,
     whole: f32,
+    /// How far they are moved to the left, if they are wider than the window.
+    aside: f32,
     held: Option<f32>,
+    /// Where the mouse was that moves the sheets themselves.
+    grabbed: Option<(f32, f32)>,
     finder: Option<Finder>,
     said: Option<(String, Instant)>,
     link: Option<String>,
@@ -186,7 +189,7 @@ enum Going {
 /// Starts this program once more.
 fn another(path: &Path, page: Option<&str>) {
     if let Some(program) = kit::sibling("kread.exe") {
-        let _ = std::process::Command::new(program).arg(path).args(page).spawn();
+        let _ = kit::begin(std::process::Command::new(program).arg(path).args(page));
     }
 }
 
@@ -214,7 +217,9 @@ fn clean(name: &str) -> String {
 /// Saves what came with a mail, and tells Windows that it came from outside.
 fn save(file: &Attached, to: &Path) -> std::io::Result<()> {
     std::fs::write(to, &file.bytes)?;
-    let _ = std::fs::write(format!("{}:Zone.Identifier", to.display()), "[ZoneTransfer]\r\nZoneId=3\r\n");
+    if cfg!(windows) {
+        let _ = std::fs::write(format!("{}:Zone.Identifier", to.display()), "[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
     Ok(())
 }
 
@@ -254,7 +259,9 @@ impl View {
             drawn: Vec::new(),
             sheets: Scroll::default(),
             whole: 0.0,
+            aside: 0.0,
             held: None,
+            grabbed: None,
             finder: None,
             said: None,
             link: None,
@@ -282,7 +289,7 @@ impl View {
         match Page::new(win.hwnd) {
             Ok(page) => self.page = Some(page),
             Err(error) => {
-                Dialog::new("Reader cannot start", error.message()).ask(Some(win));
+                Dialog::new("Reader cannot start", error.to_string()).ask(Some(win));
                 return kit::window::quit();
             }
         }
@@ -405,7 +412,7 @@ impl View {
         std::thread::spawn(move || {
             let result = job(&|| turn.load(Ordering::Relaxed) == own);
             if tell.send((own, result)).is_ok() {
-                let _ = unsafe { PostMessageW(Some(windows::Win32::Foundation::HWND(window as *mut _)), TOLD, Default::default(), Default::default()) };
+                Win { hwnd: HWND(window as *mut _) }.post(TOLD, 0, 0);
             }
         });
     }
@@ -569,7 +576,7 @@ impl View {
         if let Err(error) = std::fs::create_dir_all(&folder).and_then(|()| save(file, &path)) {
             return self.say(format!("It cannot be opened: {}", paper::why(&error)));
         }
-        unsafe { ShellExecuteW(None, None, &HSTRING::from(path.as_path()), None, None, SW_SHOWNORMAL) };
+        kit::open(&path.to_string_lossy());
     }
 
     fn save_attached(&mut self, win: Win, at: usize) {
@@ -614,22 +621,26 @@ impl View {
 
     // Sheets.
 
+    fn widest_sheet(&self) -> f32 {
+        let Some(What::Sheets(sheets)) = self.book.as_ref().map(|book| &book.what) else { return 1.0 };
+        (0..sheets.count()).map(|at| sheets.size(at).0).fold(1.0, f32::max)
+    }
+
     /// How large the sheets are shown: as wide as there is room at 100%.
     fn sheet_zoom(&self, area: Rect) -> f32 {
-        let Some(What::Sheets(sheets)) = self.book.as_ref().map(|book| &book.what) else { return 1.0 };
-        let widest = (0..sheets.count()).map(|at| sheets.size(at).0).fold(1.0, f32::max);
-        ((area.w - GAP * 2.0) / widest).clamp(0.1, 1.4) * self.taste.zoom
+        ((area.w - GAP * 2.0) / self.widest_sheet()).clamp(0.1, 1.4) * self.taste.zoom
     }
 
     fn draw_sheets(&mut self, c: &mut Canvas, area: Rect) {
-        let zoom = self.sheet_zoom(area);
+        let (zoom, wide) = (self.sheet_zoom(area), self.sheets_wide(area));
+        self.aside = self.aside.clamp(0.0, wide - area.w);
         let Some(What::Sheets(sheets)) = self.book.as_ref().map(|book| &book.what) else { return };
         let scale = c.scale;
         let mut y = area.y + GAP - self.sheets.x();
         let mut seen = Vec::new();
         for at in 0..sheets.count() {
             let (w, h) = sheets.size(at);
-            let frame = Rect::new((area.x + (area.w - w * zoom) / 2.0).max(area.x + GAP).round(), y.round(), w * zoom, h * zoom);
+            let frame = Rect::new((area.x + (wide - w * zoom) / 2.0 - self.aside).round(), y.round(), w * zoom, h * zoom);
             if frame.bottom() > area.y - 200.0 && frame.y < area.bottom() + 200.0 {
                 seen.push((at, frame));
             }
@@ -666,6 +677,11 @@ impl View {
         }
     }
 
+    /// How much room they need with what is beside them.
+    fn sheets_wide(&self, area: Rect) -> f32 {
+        area.w.max(self.widest_sheet() * self.sheet_zoom(area) + GAP * 2.0)
+    }
+
     fn sheets_most(&self) -> f32 {
         (self.whole - self.desk.area.h).max(0.0)
     }
@@ -687,6 +703,17 @@ impl View {
         let zoom = self.sheet_zoom(self.desk.area);
         let above: f32 = (0..to).map(|at| sheets.size(at).1 * zoom + GAP).sum();
         self.sheets.go(above.min(self.sheets_most()));
+    }
+
+    /// What is in the middle of the window stays there.
+    fn zoom_to(&mut self, zoom: f32) {
+        let (by, half, area) = (zoom / self.taste.zoom, self.desk.area.h / 2.0, self.desk.area);
+        let middle = (self.aside + area.w / 2.0) / self.sheets_wide(area);
+        self.taste.zoom = zoom;
+        self.aside = middle * self.sheets_wide(area) - area.w / 2.0;
+        self.whole *= by;
+        self.sheets.go(((self.sheets.x() + half) * by - half).clamp(0.0, self.sheets_most()));
+        self.sheets.arrive();
     }
 
     // Everything one can do.
@@ -722,7 +749,7 @@ impl View {
         let long = chosen.len();
         self.finder = Some(Finder { what: Input::new(&chosen, long), has_missed: false });
         self.keys = Keys::Finder;
-        win.focus();
+        self.give_keys(win);
     }
 
     fn print(&mut self) {
@@ -758,7 +785,7 @@ impl View {
         let area = self.hot.iter().find(|(_, hot)| *hot == Hot::Zoom).map(|(area, _)| *area).unwrap_or_default();
         let items = (1..).zip(ZOOMS).map(|(id, zoom)| Item::new(id, format!("{:.0}%", zoom * 100.0)).mark(Mark::Dot, (zoom - self.taste.zoom).abs() < 0.01)).collect();
         if let Some(id) = popup::show(win, win.screen(area.x, area.bottom() + 4.0), items) {
-            self.taste.zoom = ZOOMS[id as usize - 1];
+            self.zoom_to(ZOOMS[id as usize - 1]);
         }
     }
 
@@ -794,8 +821,8 @@ impl View {
                 self.go(win, home);
             }
             FETCH => self.fetch(win),
-            LARGER => self.taste.zoom = next_zoom(self.taste.zoom, true),
-            SMALLER => self.taste.zoom = next_zoom(self.taste.zoom, false),
+            LARGER => self.zoom_to(next_zoom(self.taste.zoom, true)),
+            SMALLER => self.zoom_to(next_zoom(self.taste.zoom, false)),
             _ => {}
         }
     }
@@ -827,7 +854,10 @@ impl View {
     fn give_keys(&self, win: Win) {
         match self.page.filter(|_| self.keys == Keys::Page && self.has_page()) {
             Some(page) => page.focus(),
-            None => win.focus(),
+            None => {
+                win.focus();
+                self.page.into_iter().for_each(|page| page.leave(win));
+            }
         }
     }
 
@@ -837,6 +867,14 @@ impl View {
         } else {
             self.sheets.wheel(by, self.sheets_most());
         }
+    }
+
+    /// Moves the sheets with the mouse that took hold of them.
+    fn pull(&mut self, x: f32, y: f32) {
+        let Some((from, above)) = self.grabbed.replace((x, y)) else { return };
+        self.aside += from - x;
+        self.sheets.go((self.sheets.x() + above - y).clamp(0.0, self.sheets_most()));
+        self.sheets.arrive();
     }
 
     fn key(&mut self, win: Win, key: VIRTUAL_KEY) {
@@ -852,9 +890,9 @@ impl View {
             VK_P if ctrl => return self.print(),
             VK_F if ctrl => return self.begin_finding(win),
             VK_W if ctrl => return win.ask_to_close(),
-            VK_0 | VK_NUMPAD0 if ctrl => return self.taste.zoom = 1.0,
-            VK_OEM_PLUS | VK_ADD if ctrl => return self.taste.zoom = next_zoom(self.taste.zoom, true),
-            VK_OEM_MINUS | VK_SUBTRACT if ctrl => return self.taste.zoom = next_zoom(self.taste.zoom, false),
+            VK_0 | VK_NUMPAD0 if ctrl => return self.zoom_to(1.0),
+            VK_OEM_PLUS | VK_ADD if ctrl => return self.zoom_to(next_zoom(self.taste.zoom, true)),
+            VK_OEM_MINUS | VK_SUBTRACT if ctrl => return self.zoom_to(next_zoom(self.taste.zoom, false)),
             VK_F3 => return self.find(key_down(VK_SHIFT), false),
             _ => {}
         }
@@ -897,6 +935,8 @@ impl View {
                     VK_BACK => self.turn_page(win, true),
                     VK_UP => self.move_by(-step, win.scale()),
                     VK_DOWN => self.move_by(step, win.scale()),
+                    VK_LEFT => self.aside -= step,
+                    VK_RIGHT => self.aside += step,
                     VK_PRIOR => self.move_by(-high, win.scale()),
                     VK_SPACE | VK_NEXT => self.move_by(high, win.scale()),
                     VK_HOME => self.move_by(f32::MIN / 4.0, win.scale()),
@@ -957,7 +997,11 @@ impl View {
                 let field = if hot == Hot::Search { Some(&mut self.search) } else { self.finder.as_mut().map(|finder| &mut finder.what) };
                 field.into_iter().for_each(|field| field.click(&mut self.text, PLAIN, left, x));
                 self.keys = if hot == Hot::Search { Keys::Search } else { Keys::Finder };
-                win.focus();
+                self.give_keys(win);
+            }
+            None if self.book.is_some() && !self.has_page() && self.desk.area.has(x, y) => {
+                win.capture(true);
+                self.grabbed = Some((x, y));
             }
             _ => {}
         }
@@ -979,7 +1023,7 @@ impl View {
 
     fn up(&mut self, win: Win, x: f32, y: f32) {
         win.capture(false);
-        let was_held = self.desk.let_go() | self.held.take().is_some() | self.side_held.take().is_some();
+        let was_held = self.desk.let_go() | self.held.take().is_some() | self.grabbed.take().is_some() | self.side_held.take().is_some();
         let Some(hot) = self.pressed.take().filter(|hot| !was_held && self.at(x, y) == Some(*hot)) else { return };
         match hot {
             Hot::Menu => self.main_menu(win),
@@ -1037,6 +1081,14 @@ impl View {
 
 impl kit::View for View {
     fn event(&mut self, win: Win, event: Event) {
+        let is_press = matches!(event, Event::Down(..) | Event::Double(..));
+        let left = self.page.filter(|_| self.has_page()).map_or(Some(event), |page| page.hear(win, event));
+        let Some(event) = left else {
+            if is_press {
+                self.keys = Keys::Page;
+            }
+            return win.redraw();
+        };
         match event {
             Event::User(START, ..) => self.start(win),
             Event::User(TOLD, ..) => self.take_told(win),
@@ -1065,6 +1117,7 @@ impl kit::View for View {
             }
             Event::Active(true) => self.give_keys(win),
             Event::Move(_, y) if self.desk.is_held() || self.held.is_some() || self.side_held.is_some() => self.drag(y),
+            Event::Move(x, y) if self.grabbed.is_some() => self.pull(x, y),
             Event::Move(x, y) => {
                 let over = self.at(x, y);
                 if over == self.over {
@@ -1078,11 +1131,13 @@ impl kit::View for View {
             Event::Wheel(turns) => {
                 let (x, y) = win.inside(kit::window::pointer());
                 if key_down(VK_CONTROL) {
-                    self.taste.zoom = next_zoom(self.taste.zoom, turns > 0.0);
+                    self.zoom_to(next_zoom(self.taste.zoom, turns > 0.0));
                 } else if self.has_side() && x < SIDE && y > HEADER {
                     self.side.wheel(-turns * 84.0, self.side_most());
                 } else if self.has_page() {
                     self.desk.wheel(turns, win.scale());
+                } else if key_down(VK_SHIFT) {
+                    self.aside -= turns * 96.0;
                 } else {
                     self.sheets.wheel(-turns * 96.0, self.sheets_most());
                 }
@@ -1120,6 +1175,7 @@ impl kit::View for View {
                 self.desk.lay(page, &self.sheet, scale);
                 is_moving = true;
             }
+            page.draw(c);
         }
         is_moving || self.side.is_past(self.side_most()) || self.sheets.is_past(self.sheets_most())
     }
@@ -1133,7 +1189,8 @@ impl kit::View for View {
     }
 
     fn pointer(&self) -> Pointer {
-        if matches!(self.over, Some(Hot::What | Hot::Search)) { Pointer::Text } else { Pointer::Arrow }
+        let usual = if matches!(self.over, Some(Hot::What | Hot::Search)) { Pointer::Text } else { Pointer::Arrow };
+        self.page.filter(|_| self.over.is_none() && self.has_page()).and_then(Page::pointer).unwrap_or(usual)
     }
 
     fn least(&self) -> (i32, i32) {
@@ -1477,6 +1534,7 @@ mod tests {
             assert_eq!(name_of(&path), expected);
             save(&file, &path).unwrap();
         }
+        #[cfg(windows)]
         assert!(std::fs::read_to_string(format!("{}:Zone.Identifier", folder.join("a.txt").display())).unwrap().contains("ZoneId=3"));
         std::fs::remove_dir_all(folder).unwrap();
     }

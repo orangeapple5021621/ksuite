@@ -1,7 +1,12 @@
 //! The list of programs that Microsoft and thousands of volunteers keep for everyone, the same that `winget` uses.
 
-use crate::offer::Offer;
-use crate::{known, names, version, yaml};
+use super::offer::Offer;
+use super::there::{self, There};
+use super::{known, names, version};
+use crate::about::{About, Source};
+use crate::view::host;
+use crate::folder;
+use crate::yaml;
 use kit::installed::Installed;
 use kit::sqlite::Database;
 use kit::{fetch, trust};
@@ -45,6 +50,21 @@ fn family(id: &str) -> String {
 }
 
 impl Entry {
+    /// What it is for, in a few words.
+    pub fn words(&self) -> String {
+        known::words_of(&self.id).map_or_else(|| self.id.clone(), String::from)
+    }
+
+    /// The list has no icons.
+    pub fn icon(&self) -> &str {
+        ""
+    }
+
+    /// There is only one list.
+    pub fn origin(&self) -> &str {
+        ""
+    }
+
     /// Whether that is older than what the catalogue has.
     pub fn is_newer_than(&self, there: &str) -> bool {
         version::is_known(there) && version::compare(there, if self.from.is_empty() { &self.version } else { &self.from }).is_lt()
@@ -58,13 +78,6 @@ pub struct Catalogue {
     by_id: HashMap<String, usize>,
 }
 
-/// Where everything of this program lies.
-pub fn folder() -> PathBuf {
-    let folder = kit::settings::folder().join("get");
-    let _ = std::fs::create_dir_all(&folder);
-    folder
-}
-
 fn home() -> String {
     let other = std::env::var("KGET_FROM").ok().filter(|_| cfg!(feature = "rehearse"));
     other.unwrap_or("https://cdn.winget.microsoft.com/cache".into())
@@ -72,6 +85,11 @@ fn home() -> String {
 
 fn trouble(words: &str) -> Error {
     Error::other(words)
+}
+
+/// `load` itself sees to that, before anything is shown.
+pub fn is_behind() -> bool {
+    false
 }
 
 /// The catalogue, a new one if this one is old or `is_new` wants it. Without a connection the old one does, and why comes along.
@@ -83,7 +101,7 @@ pub fn load(is_new: bool) -> Result<(Catalogue, Option<Error>)> {
         problem.map_or(Ok(()), Err)?;
         return open(&file).map(|all| (all, None));
     }
-    open(&file).map(|all| (all, problem))
+    open(&file).map(|all| (all, problem.map(|problem| trouble(&format!("No newer list came. {problem}.")))))
 }
 
 fn open(file: &Path) -> Result<Catalogue> {
@@ -132,6 +150,13 @@ fn take_out(pack: &Path, to: &Path) -> Result<()> {
         }
     }
     std::fs::rename(&new, to)
+}
+
+/// What the file in KGET_ONE says about a program, for pictures of the window.
+pub fn example() -> Option<About> {
+    let offer = Offer::from(&yaml::read(&std::fs::read_to_string(std::env::var_os("KGET_ONE")?).ok()?)?)?;
+    let from = offer.best(&there::place(None)).map(|one| Source { site: host(&one.address), needs: one.needs.clone(), commands: Vec::new() });
+    Some(About { from: from.map_err(String::from), offer })
 }
 
 /// A text for a question to the database.
@@ -214,7 +239,17 @@ impl Catalogue {
         found.iter().map(|at| self.all[*at].id.to_lowercase()).all(|id| id == own || id.starts_with(&below)).then_some(first)
     }
 
-    /// Everything there is to know about one of them.
+    /// Everything there is to know about one of them, and what this PC would get.
+    pub fn about(&self, one: &Entry, old: Option<&There>) -> Result<About> {
+        let offer = self.describe(one)?;
+        let from = offer.best(&there::place(old)).map(|one| Source {
+            site: host(&one.address),
+            needs: one.needs.iter().filter_map(|id| Some(self.named(id)?.name.clone())).collect(),
+            commands: one.files.iter().map(|(_, command)| command.clone()).filter(|command| !command.is_empty()).collect(),
+        });
+        Ok(About { from: from.map_err(String::from), offer })
+    }
+
     pub fn describe(&self, one: &Entry) -> Result<Offer> {
         let unread = || trouble("What the list says about it could not be read");
         let start = one.sum.get(..8).ok_or_else(unread)?;

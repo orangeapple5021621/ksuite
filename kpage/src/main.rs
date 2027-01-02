@@ -2,6 +2,12 @@
 #![windows_subsystem = "windows"]
 
 mod frame;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod native;
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
 mod pdf;
 mod picture;
 mod scanner;
@@ -10,7 +16,6 @@ mod worker;
 
 use kit::{Event, Win};
 use windows::core::{w, PCWSTR};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// Tells the window of this program from the others of the suite.
@@ -28,7 +33,8 @@ fn main() {
     if kit::window::hand_over(OWN, "") {
         return;
     }
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    #[cfg(windows)]
+    let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
     let Ok(win) = Win::framed("Scan", 940, 700, Box::new(view::Desk::new())) else { return };
     win.sign(OWN);
     win.tell(Event::User(view::START, 0, 0));

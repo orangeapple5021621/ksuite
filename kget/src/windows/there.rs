@@ -1,14 +1,15 @@
 //! What is on this PC, and what the catalogue has to say about it.
 
-use crate::catalogue::Catalogue;
-use crate::names;
-use crate::offer::{Kind, Place, Reach};
+use super::catalogue::Catalogue;
+use super::{names, portable};
+use super::offer::{Kind, Place, Reach};
 use kit::installed::{self, Installed};
 use kit::registry::{number, text, MACHINE};
-use windows::core::{Result, HSTRING};
 use windows::ApplicationModel::PackageSignatureKind;
+use windows::core::{Result, HSTRING};
 use windows::Management::Deployment::PackageManager;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
+use std::path::PathBuf;
 use windows::Win32::System::SystemInformation::*;
 
 /// Under this name the entry of a program that only had to be put somewhere says what it is.
@@ -61,6 +62,52 @@ impl There {
     /// Whether it is the same as this one, looked at again later.
     pub fn is(&self, other: &Self) -> bool {
         self.entry.key == other.entry.key && self.package == other.package && self.name == other.name
+    }
+
+    /// Everything that is found here is a program for people.
+    pub fn is_program(&self) -> bool {
+        true
+    }
+
+    /// Whether a newer version is listed with the others.
+    pub fn is_outdated(&self) -> bool {
+        self.newer.is_some()
+    }
+
+    /// From which version to which it would go.
+    pub fn change(&self) -> String {
+        format!("{} to {}", self.version, self.newer.as_deref().unwrap_or_default())
+    }
+
+    /// Why it must not be renewed, whatever the person wants.
+    pub fn stays(&self) -> Option<&'static str> {
+        let is_dressed = || kit::settings::folder().join("music").join("xpui.spa").exists();
+        let is_kify = self.id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case("Spotify.Spotify")) && is_dressed();
+        is_kify.then_some("Kify is made for the version you have")
+    }
+
+    /// Whether the person may say that it shall stay as it is.
+    pub fn may_stay(&self) -> bool {
+        self.stays().is_none()
+    }
+
+    pub fn may_go(&self) -> bool {
+        true
+    }
+
+    /// What happens if it is removed.
+    pub fn farewell(&self) -> String {
+        if portable::name(&self.entry.key).is_some() { portable::GOES } else { "Its settings may stay on this PC." }.into()
+    }
+
+    /// Where it lies, if that is worth a word.
+    pub fn place(&self) -> Option<&'static str> {
+        (self.kind == Kind::Portable).then_some("A folder of its own, without an installer")
+    }
+
+    /// Start opens it.
+    pub fn link(&self) -> Option<PathBuf> {
+        None
     }
 }
 

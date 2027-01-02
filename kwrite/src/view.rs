@@ -6,19 +6,19 @@ use crate::model::{Block, Cell, Document, Form, Line, Look, Picture, Piece, Row,
 use crate::page::{self, Change, Now, Page, Set};
 use crate::tools::{self, Hot};
 use crate::{clip, picture, print, spell};
+use kit::clock;
 use kit::dialog::Dialog;
 use kit::paper::{self, name_of, why};
 use kit::popup::{self, Item, Mark};
+use kit::window::Pointer;
 use kit::{theme, Align, Button, Canvas, Event, Hit, Input, Rect, Style, Text, Win};
 use kpick::files::Wish;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::POINT;
-use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The first event: Windows' editor can only be made in a window that is there.
@@ -114,7 +114,7 @@ pub struct Write {
 /// Starts this program once more.
 pub fn another(arguments: &[&OsStr]) {
     if let Some(program) = kit::sibling("kwrite.exe") {
-        let _ = std::process::Command::new(program).args(arguments).spawn();
+        let _ = kit::begin(std::process::Command::new(program).args(arguments));
     }
 }
 
@@ -153,7 +153,7 @@ pub fn is_harmless(link: &str) -> bool {
 pub fn follow(link: &str) -> bool {
     let is_harmless = is_harmless(link);
     if is_harmless {
-        unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(link), None, None, SW_SHOWNORMAL) };
+        kit::open(link);
     }
     is_harmless
 }
@@ -237,7 +237,7 @@ impl Write {
         match Page::new(win.hwnd) {
             Ok(page) => self.page = Some(page),
             Err(error) => {
-                Dialog::new("Write cannot start", error.message()).ask(Some(win));
+                Dialog::new("Write cannot start", error.to_string()).ask(Some(win));
                 return kit::window::quit();
             }
         }
@@ -319,7 +319,7 @@ impl Write {
 
     fn keep(&mut self) {
         let Some(page) = self.page.filter(|_| self.is_dirty) else { return };
-        let _ = self.draft.keep(&with_sheet(page.rtf(), &self.sheet), self.path.as_deref());
+        let _ = self.draft.keep(&page.rich(&self.sheet), self.path.as_deref());
     }
 
     // Files.
@@ -376,7 +376,7 @@ impl Write {
         let Some(page) = self.page else { return false };
         let bytes = match Kind::of(path) {
             Some(Kind::Word) => crate::docx::write(&page.document(self.sheet)),
-            Some(Kind::Rich) => with_sheet(page.rtf(), &self.sheet),
+            Some(Kind::Rich) => page.rich(&self.sheet),
             _ => page.text().replace('\n', "\r\n").into_bytes(),
         };
         if let Err(error) = file::write(path, &bytes) {
@@ -425,6 +425,8 @@ impl Write {
                 return;
             }
         }
+        // The window still hears things on its way out, and would keep another draft.
+        self.is_dirty = false;
         self.draft.drop();
         self.taste.save();
         kit::window::quit();
@@ -449,7 +451,7 @@ impl Write {
     fn insert_picture(&mut self, bytes: Vec<u8>) {
         match picture::ready(bytes, None) {
             Some(picture) => self.insert(vec![alone(Piece::Picture(self.fitting(picture)))]),
-            None => self.say("Windows does not know this kind of picture".into()),
+            None => self.say("This kind of picture is not known here".into()),
         }
     }
 
@@ -493,8 +495,7 @@ impl Write {
         let row = || Row { left: 0, cells: (0..columns).map(|_| cell()).collect() };
         let start = self.page.map_or(0, |page| page.selection().0);
         self.insert(vec![Block::Table((0..ROWS).map(|_| row()).collect()), Block::Line(Line::default())]);
-        // Behind the two letters that begin a row.
-        self.page.into_iter().for_each(|page| page.select(start + 2, start + 2));
+        self.page.into_iter().for_each(|page| page.enter_table(start));
     }
 
     fn paste(&mut self) {
@@ -505,7 +506,7 @@ impl Write {
     }
 
     fn date(&mut self) {
-        let now = unsafe { GetLocalTime() };
+        let now = clock::local(clock::now());
         const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
         let month = MONTHS[(now.wMonth as usize).clamp(1, 12) - 1];
         self.page.into_iter().for_each(|page| page.write(&format!("{} {month} {}", now.wDay, now.wYear)));
@@ -531,11 +532,8 @@ impl Write {
 
     /// The keyboard writes on the paper, unless it writes into the bar.
     fn give_keys(&self, win: Win) {
-        if self.finder.as_ref().is_some_and(|finder| finder.has_keys) {
-            let _ = unsafe { SetFocus(Some(win.hwnd)) };
-        } else if let Some(page) = self.page {
-            page.focus();
-        }
+        let Some(page) = self.page else { return };
+        if self.finder.as_ref().is_some_and(|finder| finder.has_keys) { page.leave(win) } else { page.focus() }
     }
 
     fn next(&mut self, is_back: bool, from_here: bool) {
@@ -912,18 +910,15 @@ fn alone(piece: Piece) -> Block {
     Block::Line(Line { pieces: vec![piece], form: Form::default(), bare: None })
 }
 
-/// Windows' editor leaves out how large the paper is.
-fn with_sheet(rich: Vec<u8>, sheet: &Sheet) -> Vec<u8> {
-    const BEFORE: &[u8] = b"\\viewkind";
-    let Some(at) = rich.windows(BEFORE.len()).position(|bytes| bytes == BEFORE) else { return rich };
-    let Sheet { w, h, left, right, top, bottom } = sheet;
-    let lies = if w > h { "\\landscape" } else { "" };
-    let told = format!("\\paperw{w}\\paperh{h}\\margl{left}\\margr{right}\\margt{top}\\margb{bottom}{lies}");
-    [&rich[..at], told.as_bytes(), &rich[at..]].concat()
-}
-
 impl kit::View for Write {
     fn event(&mut self, win: Win, event: Event) {
+        let is_press = matches!(event, Event::Down(..));
+        let Some(event) = self.page.map_or(Some(event), |page| page.hear(win, event)) else {
+            if let Some(finder) = self.finder.as_mut().filter(|_| is_press) {
+                finder.has_keys = false;
+            }
+            return win.redraw();
+        };
         match event {
             Event::User(START, ..) => self.start(win),
             Event::User(page::CHANGED, ..) => self.changed(win),
@@ -980,6 +975,7 @@ impl kit::View for Write {
         self.draw(c);
         if let Some(page) = self.page {
             self.desk.lay(page, &self.sheet, win.scale());
+            page.draw(c);
         }
         is_moving
     }
@@ -994,6 +990,11 @@ impl kit::View for Write {
 
     fn over_text(&self) -> bool {
         matches!(self.over, Some(Hot::What | Hot::With))
+    }
+
+    fn pointer(&self) -> Pointer {
+        let usual = if self.over_text() { Pointer::Text } else { Pointer::Arrow };
+        self.page.filter(|_| self.over.is_none()).and_then(Page::pointer).unwrap_or(usual)
     }
 
     fn least(&self) -> (i32, i32) {
@@ -1013,7 +1014,7 @@ impl Write {
     /// Files that were dropped here: pictures come into the text, everything else is opened.
     fn take(&mut self, win: Win, files: Vec<PathBuf>) {
         for path in files {
-            if clip::is_picture(&path) {
+            if picture::is_picture(&path) {
                 self.take_picture(&path);
             } else {
                 self.show(win, &path);
@@ -1177,14 +1178,6 @@ mod tests {
         assert!(["https://a.b", "HTTP://a", "mailto:a@b.c"].iter().all(|link| is_harmless(link)));
         assert!(["file:///C:/x.exe", r"C:\x.exe", r"\\server\x", "ms-settings:", "calc", "javascript:x"].iter().all(|link| !is_harmless(link)));
         assert_eq!(["a.com", "me@a.com", "http://b"].map(whole_address), ["https://a.com", "mailto:me@a.com", "http://b"]);
-    }
-
-    #[test]
-    fn rich_text_says_how_large_its_paper_is() {
-        let rich = with_sheet(br"{\rtf1\ansi{\fonttbl}\viewkind4\uc1 x}".to_vec(), &Sheet { w: 16838, h: 11906, ..Sheet::default() });
-        let sheet = crate::rtf::read(&rich).sheet;
-        assert_eq!((sheet.w, sheet.h, sheet.left), (16838, 11906, INCH));
-        assert_eq!(with_sheet(b"none".to_vec(), &Sheet::default()), b"none");
     }
 
     #[test]

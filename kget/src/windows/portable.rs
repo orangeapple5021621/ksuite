@@ -1,8 +1,8 @@
 //! Programs that have no installer: they get a folder, a place in Start or a command, and an entry by which they are
 //! removed again.
 
-use crate::offer::{Installer, Offer};
-use crate::there::MARK;
+use super::offer::{Installer, Offer};
+use super::there::MARK;
 use kit::installed::LIST;
 use kit::registry::{forget, set_number, set_text, text, values, USER};
 use kit::{folder, link};
@@ -130,6 +130,19 @@ pub fn name(id: &str) -> Option<String> {
 }
 
 /// Takes it away again. What it has kept in its folder goes into the bin with it.
+/// Asks whether it shall go, as no window is there to do that.
+pub fn take_away(id: &str) {
+    let Some(name) = name(id) else { return };
+    kit::window::init();
+    kit::settings::Settings::load();
+    let asked = kit::Dialog::new(format!("Remove {name}?"), GOES).buttons(&["Remove", "Cancel"]).warns();
+    if asked.ask(None).button == 0 {
+        if let Err(error) = remove(id) {
+            kit::Dialog::say(format!("{name} is still there"), error.to_string());
+        }
+    }
+}
+
 pub fn remove(id: &str) -> Result<()> {
     if name(id).is_none() || !stays(id) {
         return Err(Error::other("It is not there any more"));

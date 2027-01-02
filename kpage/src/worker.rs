@@ -3,10 +3,9 @@
 use crate::picture::{self, Kind, Page, Seen};
 use crate::scanner::{self, Abilities, Choices, Colour, Heard, Known, Scanner, Source};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 pub enum Ask {
     Scanners,
@@ -69,7 +68,7 @@ impl Helpers {
         let (place, halt, hand, say) = (folder.clone(), stop.clone(), work.clone(), tell.clone());
         std::thread::spawn(move || Desk { scanner: None, folder: place, stop: halt, work: hand, tell: say, scans: 0 }.serve(asked));
         std::thread::spawn(move || {
-            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            crate::native::begin();
             tasks.into_iter().for_each(|task| do_task(task, &tell));
         });
         Self { ask, work, told, stop, folder }
@@ -138,7 +137,7 @@ fn rough(dots: &[i32]) -> Option<i32> {
 
 impl Desk {
     fn serve(mut self, asked: Receiver<Ask>) {
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        crate::native::begin();
         for ask in asked {
             let tell = self.tell.clone();
             match ask {
@@ -182,7 +181,7 @@ impl Desk {
     }
 
     fn try_read(&self, choices: &Choices, folder: &Path, is_look: bool) -> windows::core::Result<()> {
-        let Some((_, scanner)) = &self.scanner else { return Err(windows::Win32::Devices::ImageAcquisition::WIA_ERROR_OFFLINE.into()) };
+        let Some((_, scanner)) = &self.scanner else { return Err(scanner::offline()) };
         let (tell, work, dots) = (self.tell.clone(), std::sync::Mutex::new(self.work.clone()), choices.dots as f32);
         scanner.read(choices, folder, is_look, self.stop.clone(), move |heard| match heard {
             Heard::Part(page, part) => tell(Told::Part(page, part)),

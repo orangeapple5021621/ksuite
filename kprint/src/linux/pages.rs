@@ -1,19 +1,43 @@
 //! What is on each page, for the window and for the printer alike.
 
-use crate::page::{in_rows, placed, row_height, Paper, Row, BORDER, LETTERS};
+use crate::page::{in_rows, laid, placed, row_height, Paper, Row, BORDER, LETTERS};
 use crate::printer::Choices;
 use crate::work::{Picture, Work};
 use kit::glyphs::{self, Face, Ink};
-use std::path::PathBuf;
+use kit::sheets::{self, Sheet};
+use std::path::{Path, PathBuf};
 use super::pictures;
 use windows::Win32::Foundation::RECT;
 
 /// Something on a page, in its dots.
-pub enum Mark<'a> {
-    /// Starts at `x` and stands on the line `y`.
-    Text { text: String, font: &'a str, size: f32, x: f32, y: f32, ink: u32 },
+pub enum Mark {
+    Text(Text),
+    Box { x: f32, y: f32, w: f32, h: f32, ink: u32 },
     /// A part of a picture, and where it goes.
-    Picture { file: &'a PathBuf, picture: Picture, from: RECT, to: RECT },
+    Picture { file: PathBuf, picture: Picture, from: RECT, to: RECT },
+}
+
+pub struct Text {
+    pub text: String,
+    pub font: String,
+    pub size: f32,
+    pub weight: u16,
+    pub is_slanted: bool,
+    /// Starts at `x` and stands on the line `y`.
+    pub x: f32,
+    pub y: f32,
+    pub ink: u32,
+}
+
+impl Text {
+    fn plain(text: String, font: &str, size: f32, (x, y): (f32, f32), ink: u32) -> Mark {
+        Mark::Text(Self { text, font: font.into(), size, weight: 400, is_slanted: false, x, y, ink })
+    }
+
+    /// The same letters in another size.
+    pub fn face(&self, by: f32) -> Face<'_> {
+        Face { family: &self.font, size: self.size * by, weight: self.weight, is_slanted: self.is_slanted }
+    }
 }
 
 pub struct Pages {
@@ -23,7 +47,7 @@ pub struct Pages {
     pub count: usize,
 }
 
-pub fn face(family: &str, size: f32) -> Face<'_> {
+fn face(family: &str, size: f32) -> Face<'_> {
     Face { family, size, weight: 400, is_slanted: false }
 }
 
@@ -65,7 +89,7 @@ impl Pages {
     }
 
     /// No picture is read larger than `most`.
-    pub fn marks<'a>(&self, work: &'a Work, page: usize, title: &str, choices: &Choices, most: u32) -> Result<Vec<Mark<'a>>, String> {
+    pub fn marks(&self, work: &Work, page: usize, title: &str, choices: &Choices, most: u32) -> Result<Vec<Mark>, String> {
         /// How far under the top of a row its letters stand, in parts of their size.
         const DOWN: f32 = 1.1;
         const QUIET: u32 = 0x707070;
@@ -74,27 +98,52 @@ impl Pages {
                 let (file, frame) = &all[page];
                 let picture = pictures::open(file, *frame, most)?;
                 let (from, to) = placed((picture.w, picture.h), picture.inches, choices.size, &self.paper);
-                Ok(vec![Mark::Picture { file, picture, from, to }])
+                Ok(vec![Mark::Picture { file: file.clone(), picture, from, to }])
             }
-            Work::Sheets(_) => Err("Drawings of Windows can't be printed here".into()),
+            Work::Sheets(all) => on_sheet(&all[page], &self.paper, most),
             Work::Text { lines, font } => {
                 let (room, row, size) = (self.paper.within(BORDER), row_height(&self.paper), dots(&self.paper, LETTERS));
                 let (left, top) = (room.left as f32, room.top as f32);
                 let mut marks: Vec<Mark> = self.rows[page].iter().enumerate().filter(|(_, (_, part))| !part.is_empty()).map(|(i, (line, part))| {
-                    Mark::Text { text: String::from_utf16_lossy(&lines[*line][part.clone()]), font, size, x: left, y: top + (i as i32 * row) as f32 + size * DOWN, ink: 0 }
+                    Text::plain(String::from_utf16_lossy(&lines[*line][part.clone()]), font, size, (left, top + (i as i32 * row) as f32 + size * DOWN), 0)
                 }).collect();
                 if choices.numbers {
                     let (font, size) = (kit::text::usual_font(), dots(&self.paper, LETTERS - 1));
                     let y = (room.bottom - row) as f32 + size * DOWN;
                     let number = format!("{} / {}", page + 1, self.count);
                     let x = room.right as f32 - width(&number, font, size);
-                    marks.push(Mark::Text { text: title.chars().take(80).collect(), font, size, x: left, y, ink: QUIET });
-                    marks.push(Mark::Text { text: number, font, size, x, y, ink: QUIET });
+                    marks.push(Text::plain(title.chars().take(80).collect(), font, size, (left, y), QUIET));
+                    marks.push(Text::plain(number, font, size, (x, y), QUIET));
                 }
                 Ok(marks)
             }
         }
     }
+}
+
+/// What another program has put on a sheet, where it comes on this paper.
+fn on_sheet(file: &Path, paper: &Paper, most: u32) -> Result<Vec<Mark>, String> {
+    let sheet = Sheet::open(file).map_err(|error| kit::paper::why(&error))?;
+    let to = laid(pictures::size_of(&sheet), paper);
+    let (across, down) = ((to.right - to.left) as f32 / sheet.w, (to.bottom - to.top) as f32 / sheet.h);
+    let place = |x: f32, y: f32| (to.left as f32 + x * across, to.top as f32 + y * down);
+    let mark = |mark| Ok(match mark {
+        sheets::Mark::Text { text, font, size, weight, is_slanted, x, y, ink } => {
+            let (x, y) = place(x, y);
+            Mark::Text(Text { text, font, size: size * down, weight, is_slanted, x, y, ink })
+        }
+        sheets::Mark::Box { x, y, w, h, ink } => {
+            let (x, y) = place(x, y);
+            Mark::Box { x, y, w: w * across, h: h * down, ink }
+        }
+        sheets::Mark::Picture { file, x, y, w, h } => {
+            let picture = pictures::open(&file, 0, most)?;
+            let ((left, top), (right, bottom)) = (place(x, y), place(x + w, y + h));
+            let to = RECT { left: left.round() as i32, top: top.round() as i32, right: right.round().max(left.round() + 1.0) as i32, bottom: bottom.round().max(top.round() + 1.0) as i32 };
+            Mark::Picture { from: RECT { left: 0, top: 0, right: picture.w, bottom: picture.h }, file, picture, to }
+        }
+    });
+    sheet.marks.into_iter().map(mark).collect()
 }
 
 fn dots(paper: &Paper, points: i32) -> f32 {
@@ -107,8 +156,18 @@ pub fn draw(marks: &[Mark], paper: &Paper, (w, h): (usize, usize)) -> Vec<u32> {
     let (across, down) = (w as f32 / paper.whole.0 as f32, h as f32 / paper.whole.1 as f32);
     for mark in marks {
         match mark {
-            Mark::Text { text, font, size, x, y, ink } => {
-                for piece in glyphs::draw(text, face(font, size * down), 0.0, (x * across, y * down)).1 {
+            Mark::Box { x, y, w: wide, h: high, ink } => {
+                // Thin lines are still seen in a small picture of the page.
+                let part = |from: f32, long: f32, by: f32, most: usize| {
+                    let start = (from * by).round().max(0.0) as usize;
+                    start.min(most)..(((from + long) * by).round().max(0.0) as usize).max(start + 1).min(most)
+                };
+                let columns = part(*x, *wide, across, w);
+                part(*y, *high, down, h).for_each(|row| px[row * w..][columns.clone()].fill(*ink));
+            }
+            Mark::Text(text) => {
+                let ink = text.ink;
+                for piece in glyphs::draw(&text.text, text.face(down), 0.0, (text.x * across, text.y * down)).1 {
                     let mix = |px: &mut [u32], at: usize| {
                         let (colour, a) = match &piece.ink {
                             Ink::Grey(strength) => ([16, 8, 0].map(|shift| (ink >> shift & 255) * strength[at] as u32), strength[at] as u32),

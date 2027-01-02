@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const NAME: &str = "ksuite";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ABOUT: &str = "A bar, Start, Files and everyday programs in one look";
-const MORE: &str = "Files, Notepad, Photos, Paint, Calculator, Clock, Terminal, Task Manager and a\n bar with Start, for desktops with Wayland or X11. They bring along everything\n they need.";
+const MORE: &str = "A bar with Start, Files, Settings, Write, Notepad, Photos, Paint, Player,\n Terminal, Task Manager and a dozen more, for desktops with Wayland or X11. They\n bring along everything they need.";
 const SITE: &str = "https://github.com/orangeapple5021621/ksuite";
 const MAKER: &str = "orangeapple5021621 <301081538+orangeapple5021621@users.noreply.github.com>";
 
@@ -76,7 +76,7 @@ impl Tree {
     /// https://manpages.debian.org/stable/dpkg-dev/deb.5.en.html
     pub fn for_debian(&self) -> Result<Package> {
         let about = format!(
-            "Package: {NAME}\nVersion: {VERSION}\nArchitecture: amd64\nMaintainer: {MAKER}\nInstalled-Size: {}\nRecommends: xdg-utils\nSuggests: pkexec, ffmpeg, tesseract-ocr\nSection: x11\nPriority: optional\nHomepage: {SITE}\nDescription: {ABOUT}\n {MORE}\n",
+            "Package: {NAME}\nVersion: {VERSION}\nArchitecture: amd64\nMaintainer: {MAKER}\nInstalled-Size: {}\nRecommends: xdg-utils\nSuggests: pkexec, ffmpeg, tesseract-ocr, sane-utils\nSection: x11\nPriority: optional\nHomepage: {SITE}\nDescription: {ABOUT}\n {MORE}\n",
             self.size().div_ceil(1024)
         );
         let control = Self::default().packed(&[("./control", about.into())], "")?;
@@ -94,7 +94,7 @@ impl Tree {
     /// https://man.archlinux.org/man/PKGBUILD.5 and https://wiki.archlinux.org/title/Creating_packages
     pub fn for_arch(&self) -> Result<Package> {
         let about = format!(
-            "pkgname = {NAME}\npkgbase = {NAME}\nxdata = pkgtype=pkg\npkgver = {VERSION}-1\npkgdesc = {ABOUT}\nurl = {SITE}\nbuilddate = {}\npackager = {MAKER}\nsize = {}\narch = x86_64\nlicense = MIT\noptdepend = xdg-utils: open files and addresses with other programs\noptdepend = polkit: change what only an administrator may\noptdepend = ffmpeg: play and record films, and show pictures of them in Files\noptdepend = tesseract: copy text off the screen\n",
+            "pkgname = {NAME}\npkgbase = {NAME}\nxdata = pkgtype=pkg\npkgver = {VERSION}-1\npkgdesc = {ABOUT}\nurl = {SITE}\nbuilddate = {}\npackager = {MAKER}\nsize = {}\narch = x86_64\nlicense = MIT\noptdepend = xdg-utils: open files and addresses with other programs\noptdepend = polkit: change what only an administrator may\noptdepend = ffmpeg: play and record films, and show pictures of them in Files\noptdepend = tesseract: copy text off the screen\noptdepend = sane: take pages from a scanner\n",
             now(), self.size()
         );
         let list = self.list(about.as_bytes())?;

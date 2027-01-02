@@ -44,6 +44,9 @@ mod leave;
 #[path = "linux/menus.rs"]
 mod menus;
 #[cfg(not(windows))]
+#[path = "linux/news.rs"]
+mod news;
+#[cfg(not(windows))]
 #[path = "linux/players.rs"]
 mod players;
 

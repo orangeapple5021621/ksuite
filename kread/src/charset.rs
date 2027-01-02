@@ -1,8 +1,8 @@
 //! Text in the alphabets that came before UTF-8, which old mails and help files are full of.
 
-use windows::Win32::Globalization::{GetLocaleInfoW, MultiByteToWideChar, LOCALE_IDEFAULTANSICODEPAGE, LOCALE_RETURN_NUMBER, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+pub use kit::old::of_language;
+use kit::old::{read, WESTERN};
 
-const WESTERN: u32 = 1252;
 const UTF_8: u32 = 65001;
 
 /// Windows' number for an alphabet, by the name it has in mails and web pages.
@@ -37,25 +37,6 @@ fn page_of(name: &str) -> Option<u32> {
     })
 }
 
-/// The alphabet that Windows used where a language is spoken.
-pub fn of_language(language: u32) -> u32 {
-    let mut page = [0u16; 2];
-    let _ = unsafe { GetLocaleInfoW(language & 0xFFFF, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER, Some(&mut page)) };
-    Some(page[0] as u32).filter(|page| *page != 0).unwrap_or(WESTERN)
-}
-
-fn turned(bytes: &[u8], page: u32) -> Option<String> {
-    if bytes.is_empty() {
-        return Some(String::new());
-    }
-    unsafe {
-        let count = MultiByteToWideChar(page, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, None);
-        let mut units = vec![0; usize::try_from(count).ok().filter(|count| *count > 0)?];
-        MultiByteToWideChar(page, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut units));
-        Some(String::from_utf16_lossy(&units))
-    }
-}
-
 /// Text that says itself what it is written in, or is what is `usual` where it comes from.
 fn sure(bytes: &[u8]) -> Option<String> {
     let wide = |of: &[u8], join: fn([u8; 2]) -> u16| String::from_utf16_lossy(&of.chunks_exact(2).map(|pair| join([pair[0], pair[1]])).collect::<Vec<_>>());
@@ -79,7 +60,7 @@ pub fn decode(bytes: &[u8], name: Option<&str>, usual: u32) -> String {
         }
     }
     let page = told.filter(|page| *page != UTF_8).unwrap_or(usual);
-    turned(bytes, page).or_else(|| turned(bytes, WESTERN)).unwrap_or_default()
+    read(page, bytes).or_else(|| read(WESTERN, bytes)).unwrap_or_default()
 }
 
 /// A web page, which says near its beginning what it is written in.

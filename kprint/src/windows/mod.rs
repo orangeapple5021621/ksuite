@@ -9,6 +9,8 @@ pub use desk::Desk;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED};
 pub use work::{open, pictures_in, sheet_size};
 
+/// What others hand over whole sheets as.
+pub const SHEET: &str = "emf";
 pub const OFF: &str = "Printing is switched off. Start \u{201C}Print Spooler\u{201D} in Settings > Tools > Services.";
 pub const NOBODY: &str = "No printer on this PC. Settings > Devices adds one.";
 

@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn the_nicest_body_is_shown_and_the_rest_is_attached() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        crate::native::begin();
         let mail = format!("From: =?utf-8?q?J=C3=B6?= <j@x.y>\nTo: b@x.y\nSubject: S\nDate: Tue, 3 Dec 2024 12:00:00 +0000\nContent-Type: multipart/mixed; boundary=m\n\n--m\nContent-Type: multipart/related; boundary=r\n\n--r\nContent-Type: multipart/alternative; boundary=a\n\n--a\nContent-Type: text/plain\n\nplain\n--a\nContent-Type: text/html\n\n<p>page <img src='cid:pic' width=40 height=40><img src='https://x.y/p.png'></p>\n--a--\n--r\nContent-Type: image/png; name=p.png\nContent-ID: <pic>\nContent-Transfer-Encoding: base64\n\n{DOT}\n--r--\n--m\nContent-Type: application/pdf\nContent-Disposition: attachment; filename=\"..\\\\a.pdf\"\nContent-Transfer-Encoding: base64\n\nAAEC\n--m\nContent-Type: message/rfc822\n\nSubject: Inner\n\nx\n--m--");
         let (letter, attached) = from_mail(mail.as_bytes()).unwrap();
         let text = words(&letter);
@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn mails_of_outlook_are_read() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        crate::native::begin();
         let files = [
             ("__properties_version1.0", list(&[(0x40, 0x0039, 133_777_008_000_000_000), (3, 0x3FFD, 1251)])),
             ("__substg1.0_0037001F", wide("Привет")),

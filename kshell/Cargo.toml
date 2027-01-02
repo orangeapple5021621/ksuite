@@ -7,7 +7,7 @@ edition = "2021"
 kit.workspace = true
 
 [target.'cfg(not(windows))'.dependencies]
-kit = { workspace = true, features = ["icons", "sound"] }
+kit = { workspace = true, features = ["icons", "newer", "sound"] }
 ksuite-names = { workspace = true }
 rustix = { version = "1.1", features = ["event", "process"] }
 

@@ -8,6 +8,13 @@ pub use crate::signs::{go_to, shows};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
+/// Whether people use Letter where they say they are, and not A4.
+#[cfg(not(windows))]
+pub fn is_letter_country() -> bool {
+    let place = ["LC_ALL", "LC_PAPER", "LANG"].iter().filter_map(|name| std::env::var(name).ok()).find(|place| !place.is_empty()).unwrap_or_default();
+    ["_US", "_CA", "_MX", "_PH", "_CO", "_VE", "_CL", "_GT", "_CR", "_PR"].iter().any(|land| place.contains(land))
+}
+
 pub fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }

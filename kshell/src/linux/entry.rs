@@ -1,6 +1,6 @@
 //! Everything that this program is started for on Linux.
 
-use crate::{bar, flyout, ground, keys, level, notices, start, wallpaper, TAPPED};
+use crate::{bar, flyout, ground, keys, level, news, notices, start, wallpaper, TAPPED};
 use kit::Win;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -16,6 +16,7 @@ pub fn main() {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match arguments[..] {
         ["--thumbnails"] => _ = wallpaper::build(),
+        ["--newer"] => news::look(),
         ["--wallpaper", choice] => wallpaper::apply(choice),
         ["--shot-bar", cursor, path] => bar::shot(cursor, path).unwrap(),
         ["--shot-flyout", kind, path] => flyout::shot(kind.parse().unwrap_or(0), bar::sample(), path).unwrap(),
@@ -77,6 +78,11 @@ pub fn own() -> PathBuf {
 /// Takes note of the end of what the copy before this one had started.
 fn bury() {
     while let Ok(Some(_)) = rustix::process::wait(rustix::process::WaitOptions::NOHANG) {}
+}
+
+/// Whether a newer package has put another one in its place.
+pub fn is_replaced() -> bool {
+    std::env::current_exe().is_ok_and(|path| path.to_string_lossy().ends_with(" (deleted)")) && own().exists()
 }
 
 /// Becomes a new copy of this program, with whatever the settings say now.

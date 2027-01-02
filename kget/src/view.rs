@@ -2,25 +2,22 @@
 
 mod draw;
 
-use crate::catalogue::{self, Catalogue, Entry};
-use crate::jobs::{self, Job, What, Worker};
-use crate::offer::{Installer, Offer};
-use crate::store::{self, Wish};
-use crate::there::{self, There};
-use crate::work::State;
-use crate::{keeps, portable};
+use crate::about::{About, Group};
+use crate::jobs::{self, Job, State, What, Worker};
+use crate::native::catalogue::{self, Catalogue, Entry};
+use crate::native::store::{self, Wish};
+use crate::native::there::{self, There};
+use crate::native::{self, known};
+use crate::keeps;
 use kit::motion::Scroll;
 use kit::window::{key_down, Pointer};
 use kit::{Button, Canvas, Event, Hit, Input, Rect, Shelf, Spring, Style, Text, Win};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const START: u32 = WM_APP + 80;
@@ -74,12 +71,14 @@ enum Hot {
 
 /// What was asked and came back.
 enum News {
-    /// The list, what of it is on this PC, and why the list is not the newest.
-    List(Result<(Arc<Catalogue>, Vec<There>, Option<String>), String>),
+    /// The list, what it has for the first page, and why it is not the newest.
+    List(Result<(Arc<Catalogue>, Vec<Group>, Option<String>), String>),
     About(String, Result<About, String>),
     /// What a product of the Store is called.
     Product(String, Option<String>),
     Job(jobs::News),
+    /// Nothing more comes of what was looked for.
+    Over,
 }
 
 /// What somebody followed a link to the Store for.
@@ -87,33 +86,6 @@ struct Product {
     id: String,
     name: Option<String>,
     is_coming: bool,
-}
-
-/// A program and what this PC would get.
-#[derive(Clone)]
-struct About {
-    offer: Offer,
-    /// Where the installer comes from, or why there is none.
-    from: Result<Source, String>,
-}
-
-#[derive(Clone)]
-struct Source {
-    site: String,
-    /// What else has to be installed with it.
-    needs: Vec<String>,
-    /// What starts it in a terminal.
-    commands: Vec<String>,
-}
-
-impl Source {
-    fn from(one: &Installer, name: impl Fn(&String) -> Option<String>) -> Self {
-        Self {
-            site: host(&one.address),
-            needs: one.needs.iter().filter_map(name).collect(),
-            commands: one.files.iter().map(|(_, command)| command.clone()).filter(|command| !command.is_empty()).collect(),
-        }
-    }
 }
 
 enum List {
@@ -128,7 +100,10 @@ pub struct View {
     is_looking: bool,
     /// Why the list is not the newest.
     stale: Option<String>,
+    front: Vec<Group>,
     there: Vec<There>,
+    /// Whether `there` was looked up already.
+    is_known: bool,
     kept: Vec<String>,
     jobs: Vec<Job>,
     worker: Option<Worker>,
@@ -160,7 +135,9 @@ impl View {
             list: List::Coming,
             is_looking: false,
             stale: None,
+            front: Vec::new(),
             there: Vec::new(),
+            is_known: false,
             kept: keeps::all(),
             jobs: Vec::new(),
             worker: None,
@@ -190,6 +167,7 @@ impl View {
     fn fulfil(&mut self, wish: Wish) {
         match wish {
             Wish::Page(page) => self.go_to(page),
+            #[cfg(windows)]
             Wish::Words(words) => {
                 self.go_to(Page::Front);
                 self.write(&words);
@@ -224,7 +202,7 @@ impl View {
         let (send, window) = (self.news.0.clone(), win.hwnd.0 as isize);
         move |news| {
             let _ = send.send(news);
-            let _ = unsafe { PostMessageW(Some(HWND(window as _)), START, WPARAM(1), LPARAM(0)) };
+            Win { hwnd: HWND(window as _) }.post(START, 1, 0);
         }
     }
 
@@ -237,11 +215,17 @@ impl View {
             self.list = List::Coming;
         }
         std::thread::spawn(move || {
-            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            tell(News::List(catalogue::load(is_new).map(|(all, problem)| {
-                let there = there::all(&all);
-                (Arc::new(all), there, problem.map(|problem| problem.to_string()))
-            }).map_err(|error| error.to_string())));
+            native::begin();
+            // What is there already does until a newer one has come.
+            for is_new in [Some(is_new), (!is_new && catalogue::is_behind()).then_some(true)].into_iter().flatten() {
+                let (all, problem) = match catalogue::load(is_new) {
+                    Ok((all, problem)) => (Arc::new(all), problem.map(|problem| problem.to_string())),
+                    Err(error) => return tell(News::List(Err(error.to_string()))),
+                };
+                tell(News::List(Ok((all.clone(), known::groups(&all), problem))));
+                tell(News::Job(jobs::News::There(there::all(&all))));
+            }
+            tell(News::Over);
         });
     }
 
@@ -256,32 +240,40 @@ impl View {
             return;
         }
         self.about.remove(id);
+        #[cfg(not(windows))]
+        let all = if id.starts_with('/') { self.with_file(&id.clone(), all) } else { all };
+        let Page::One(id) = &self.page else { return };
         let (id, tell, old) = (id.clone(), self.teller(win), self.there_of(id).cloned());
         std::thread::spawn(move || {
             let Some(entry) = all.named(&id) else { return tell(News::About(id, Err("The list does not have it".into()))) };
-            let about = all.describe(entry).map(|offer| About {
-                from: offer.best(&there::place(old.as_ref())).map(|one| Source::from(one, |id| Some(all.named(id)?.name.clone()))).map_err(String::from),
-                offer,
-            });
-            tell(News::About(id, about.map_err(|error| error.to_string())));
+            let about = all.about(entry, old.as_ref()).map_err(|error| error.to_string());
+            tell(News::About(id, about));
         });
+    }
+
+    /// A file that was opened is no part of the list, and is put there.
+    #[cfg(not(windows))]
+    fn with_file(&mut self, file: &str, mut all: Arc<Catalogue>) -> Arc<Catalogue> {
+        if all.named(file).is_none() {
+            Arc::make_mut(&mut all).take_in(file);
+            self.list = List::Here(all.clone());
+        }
+        all
     }
 
     fn hear(&mut self, win: Win) {
         while let Ok(news) = self.news.1.try_recv() {
             match news {
-                News::List(Ok((all, there, problem))) => {
-                    self.is_looking = false;
-                    self.stale = problem;
+                News::List(Ok((all, front, problem))) => {
+                    (self.stale, self.front) = (problem, front);
                     self.list = List::Here(all);
-                    self.there = there;
                     self.search();
-                    self.look(win);
                 }
                 News::List(Err(problem)) => {
                     self.is_looking = false;
                     self.list = List::Missing(problem);
                 }
+                News::Over => self.is_looking = false,
                 News::About(id, about) => _ = self.about.insert(id, about),
                 News::Product(id, name) => {
                     let Some(mut product) = self.product.take_if(|product| product.id == id) else { continue };
@@ -292,13 +284,18 @@ impl View {
                     self.product = Some(product);
                 }
                 News::Job(jobs::News::There(there)) => {
-                    self.there = there;
+                    (self.there, self.is_known) = (there, true);
                     // What an installer would do depends on what is there.
                     self.about.retain(|_, about| about.is_ok());
+                    self.look(win);
                 }
                 News::Job(jobs::News::State(at, state, link)) => {
                     self.jobs[at].state = state;
                     self.jobs[at].link = link;
+                    // With a new place for programs the list is another one.
+                    if self.jobs[at].id == native::ADDS_MORE && self.jobs[at].state.is_over() {
+                        self.load(win, false);
+                    }
                 }
             }
         }
@@ -306,6 +303,11 @@ impl View {
 
     fn there_of(&self, id: &str) -> Option<&There> {
         self.there.iter().filter(|there| there.id.as_deref() == Some(id)).max_by_key(|there| there.newer.is_some())
+    }
+
+    /// Whether a file holds another version of what is installed.
+    fn replaces(&self, file: &str, package: &str) -> bool {
+        file.starts_with('/') && self.there.iter().any(|there| there.package == package)
     }
 
     /// What is being done with a program of the catalogue, or with one that is installed.
@@ -325,13 +327,17 @@ impl View {
 
     /// The installed ones that could be newer, and those that shall stay as they are.
     fn newer(&self) -> (Vec<usize>, Vec<usize>) {
-        let all = self.there.iter().enumerate().filter(|(_, there)| there.newer.is_some()).map(|(at, _)| at);
-        all.partition(|at| self.there[*at].id.as_ref().is_some_and(|id| !self.kept.iter().any(|own| own.eq_ignore_ascii_case(id)) && keeps::reason(id).is_none()))
+        let all = self.there.iter().enumerate().filter(|(_, there)| there.is_outdated()).map(|(at, _)| at);
+        all.partition(|at| self.there[*at].stays().is_none() && self.there[*at].id.as_ref().is_some_and(|id| !self.kept.iter().any(|own| own.eq_ignore_ascii_case(id))))
     }
 
     fn begin(&mut self, win: Win, job: Job) {
         let Some(all) = self.all() else { return };
-        let is_going = |own: &Job| !own.state.is_over() && own.id == job.id && own.old.as_ref().map(|old| &old.entry.key) == job.old.as_ref().map(|old| &old.entry.key);
+        let is_same = |own: &Job| match (&own.old, &job.old) {
+            (Some(own), Some(old)) => own.is(old),
+            (own, old) => own.is_none() && old.is_none(),
+        };
+        let is_going = |own: &Job| !own.state.is_over() && own.id == job.id && is_same(own);
         if self.jobs.iter().any(is_going) {
             return;
         }
@@ -343,7 +349,7 @@ impl View {
 
     fn renew(&mut self, win: Win, at: usize) {
         let there = self.there[at].clone();
-        if let Some(id) = there.id.clone().filter(|id| keeps::reason(id).is_none()) {
+        if let Some(id) = there.id.clone().filter(|_| there.stays().is_none()) {
             self.begin(win, Job::new(What::Renew, &id, &there.name.clone(), Some(there)));
         }
     }
@@ -446,15 +452,14 @@ impl View {
             Hot::RenewAll => self.newer().0.into_iter().for_each(|at| self.renew(win, at)),
             Hot::Remove(at) => {
                 let there = self.there[at].clone();
-                let words = if portable::name(&there.entry.key).is_some() { portable::GOES } else { "Its settings may stay on this PC." };
-                let asked = kit::Dialog::new(format!("Remove {}?", there.name), words).buttons(&["Remove", "Cancel"]).warns();
+                let asked = kit::Dialog::new(format!("Remove {}?", there.name), there.farewell()).buttons(&["Remove", "Cancel"]).warns();
                 if asked.ask(Some(win)).button == 0 {
                     self.begin(win, Job::new(What::Remove, &there.id.clone().unwrap_or_default(), &there.name.clone(), Some(there)));
                 }
             }
             Hot::Stop(at) => self.jobs[at].stop(),
-            Hot::Open(link) => open(&link.to_string_lossy()),
-            Hot::Site(address) => open(&address),
+            Hot::Open(link) => native::work::open(win, &link),
+            Hot::Site(address) => kit::open(&address),
             Hot::Keep(id) => {
                 let is_kept = self.kept.iter().any(|own| own.eq_ignore_ascii_case(&id));
                 keeps::change(&id, !is_kept);
@@ -520,12 +525,8 @@ impl View {
     }
 }
 
-fn open(target: &str) {
-    unsafe { ShellExecuteW(None, PCWSTR::null(), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-}
-
 /// The website that something comes from, without the way to it.
-fn host(address: &str) -> String {
+pub fn host(address: &str) -> String {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
     rest.split(['/', '?', '#']).next().unwrap_or(rest).trim_start_matches("www.").to_string()
 }

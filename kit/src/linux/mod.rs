@@ -21,6 +21,8 @@ mod glass;
 mod flac;
 #[cfg(feature = "pictures")]
 pub mod glyphs;
+#[cfg(feature = "pictures")]
+pub mod sheets;
 pub mod gpu;
 #[cfg(feature = "pictures")]
 pub mod grab;
@@ -41,6 +43,8 @@ mod md5;
 #[cfg(feature = "sound")]
 pub mod mixer;
 pub mod mounts;
+#[cfg(feature = "newer")]
+pub mod newer;
 pub mod notices;
 pub mod old;
 pub mod pages;

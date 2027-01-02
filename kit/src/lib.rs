@@ -32,7 +32,6 @@ pub mod folder;
 pub mod fonts;
 #[cfg(windows)]
 pub mod ghost;
-#[cfg(windows)]
 pub mod gift;
 #[cfg(windows)]
 pub mod gpu;
@@ -123,8 +122,10 @@ pub use linux::places as homes;
 pub use linux::{act, awake, bin, bus, cpu, fonts, gpu, hours, hypr, ini, keep, kinds, mounts, notices, old, pages, sight, tap, tasks, turns, uri, window};
 #[cfg(all(not(windows), feature = "fetch"))]
 pub use linux::fetch;
+#[cfg(all(not(windows), feature = "newer"))]
+pub use linux::newer;
 #[cfg(all(not(windows), feature = "pictures"))]
-pub use linux::{glyphs, grab, outlines, pictures};
+pub use linux::{glyphs, grab, outlines, pictures, sheets};
 #[cfg(all(not(windows), feature = "icons"))]
 pub use linux::{apps, defaults, ffmpeg, icon, looks, program, small, startup};
 #[cfg(all(not(windows), feature = "sound"))]

@@ -5,6 +5,9 @@ use kit::address::decoded;
 use windows::core::HSTRING;
 use windows::Data::Json::JsonObject;
 
+pub const NAME: &str = "Microsoft's Store";
+/// What is said where nothing was found.
+pub const NOTHING: &str = "Nothing is called that. What is only in Microsoft's Store is not in this list.";
 const LINK: &str = "ms-windows-store:";
 /// More than any answer is long.
 const MOST: usize = 1 << 20;

@@ -3,16 +3,10 @@
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+use windows::Win32::UI::Shell::FOLDERID_Downloads;
 
 pub fn downloads() -> Option<PathBuf> {
-    unsafe {
-        let path = SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None).ok()?;
-        let folder = path.to_string().ok().map(PathBuf::from);
-        CoTaskMemFree(Some(path.0.cast()));
-        folder
-    }
+    crate::folder::known(&FOLDERID_Downloads)
 }
 
 /// A name that somebody else chose, without anything that leads elsewhere.
@@ -38,8 +32,10 @@ pub fn create(folder: &Path, name: &str) -> io::Result<(PathBuf, File)> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
-/// Windows warns before it starts something that came from outside.
+/// Windows warns before it starts something that came from outside. On Linux no new file can be started at all.
+#[cfg_attr(not(windows), allow(unused_variables))]
 pub fn mark(path: &Path) {
+    #[cfg(windows)]
     let _ = std::fs::write(format!("{}:Zone.Identifier", path.display()), "[ZoneTransfer]\r\nZoneId=3\r\n");
 }
 

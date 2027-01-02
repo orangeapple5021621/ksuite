@@ -1,9 +1,8 @@
 //! How the window looks.
 
 use super::*;
-use crate::known::{self, GROUPS};
-use crate::offer::Kind;
-use kit::{art, theme, Align, Color, Icon};
+use crate::about::Card;
+use kit::{theme, Align, Color, Icon};
 
 pub const HEADER: f32 = 56.0;
 const EDGE: f32 = 24.0;
@@ -16,8 +15,6 @@ const TITLE: Style = Style::ui(15.0, 600);
 const PLAIN: Style = Style::ui(13.5, 450);
 const SMALL: Style = Style::ui(12.5, 450);
 const PUSH: Style = Style::ui(13.0, 600);
-/// Windows' own picture for programs.
-const PROGRAM: art::Art = ("imageres.dll", 87);
 
 /// A line in one of the lists.
 struct Line<'a> {
@@ -45,7 +42,7 @@ impl View {
             moving |= glow.step(dt, 0.14, 1.0);
         });
         self.glow.retain(|hot, glow| glow.x > 0.001 || over.as_ref() == Some(hot));
-        if self.jobs.iter().any(|job| matches!(job.state, State::Asking | State::Installing | State::Removing | State::Shows)) {
+        if self.jobs.iter().any(|job| job.state.is_endless()) {
             self.turn = (self.turn + dt * 0.9).fract();
             moving = true;
         }
@@ -59,7 +56,7 @@ impl View {
         self.hot.retain(|(area, _)| area.bottom() > HEADER);
         self.hot.iter_mut().filter(|(area, _)| area.y < HEADER).for_each(|(area, _)| (area.h, area.y) = (area.bottom() - HEADER, HEADER));
         self.draw_head(c, w);
-        moving || self.scroll.is_past(self.most)
+        moving || self.icons.is_waiting() || self.scroll.is_past(self.most)
     }
 
     fn draw_head(&mut self, c: &mut Canvas, w: f32) {
@@ -142,22 +139,24 @@ impl View {
         let columns = (area.w / 280.0).floor().clamp(1.0, 4.0) as usize;
         let wide = (area.w - GAP * (columns - 1) as f32) / columns as f32;
         let mut y = area.y;
-        for (group, all) in GROUPS {
-            self.text.draw(c, group, TITLE, (area.x + 2.0, y + 18.0), Align::Left, theme::ink());
+        let front = std::mem::take(&mut self.front);
+        for group in front.iter().filter(|group| !group.cards.is_empty()) {
+            self.text.draw(c, group.name, TITLE, (area.x + 2.0, y + 18.0), Align::Left, theme::ink());
             y += 38.0;
-            let entries: Vec<(String, String, &str)> = self.all().map(|list| all.iter().filter_map(|(id, words)| Some((id.to_string(), list.named(id)?.name.clone(), *words))).collect()).unwrap_or_default();
-            for (at, (id, name, words)) in entries.iter().enumerate() {
-                let card = Rect::new(area.x + (at % columns) as f32 * (wide + GAP), y + (at / columns) as f32 * (CARD + GAP), wide, CARD);
-                if card.bottom() > 0.0 && card.y < c.h as f32 {
-                    self.draw_card(c, card, id, spoken(name), words);
+            for (at, card) in group.cards.iter().enumerate() {
+                let place = Rect::new(area.x + (at % columns) as f32 * (wide + GAP), y + (at / columns) as f32 * (CARD + GAP), wide, CARD);
+                if place.bottom() > 0.0 && place.y < c.h as f32 {
+                    self.draw_card(c, place, card);
                 }
             }
-            y += entries.len().div_ceil(columns) as f32 * (CARD + GAP) + 10.0;
+            y += group.cards.len().div_ceil(columns) as f32 * (CARD + GAP) + 10.0;
         }
+        self.front = front;
         y
     }
 
-    fn draw_card(&mut self, c: &mut Canvas, card: Rect, id: &str, name: &str, words: &str) {
+    fn draw_card(&mut self, c: &mut Canvas, card: Rect, one: &Card) {
+        let id = one.id.as_str();
         c.fill(card, 14.0, theme::card());
         self.hover(c, card, 14.0, Hot::Entry(id.into()));
         let y = card.centre().1;
@@ -169,15 +168,23 @@ impl View {
                 self.text.draw(c, "\u{E73E}", Style::icon(14.0), (right - 8.0, y), Align::Centre, theme::accent());
                 right -= 24.0;
             }
+            None if !self.is_known => {}
             None => {
                 let push = Rect::new(right - 52.0, y - 15.0, 52.0, 30.0);
                 self.draw_push(c, push, "Get", Hot::Get(id.into()), false);
                 right = push.x - 10.0;
             }
         }
-        let (x, wide) = (card.x + 16.0, right - card.x - 20.0);
-        self.text.draw_fit(c, name, STRONG, (x, y - 10.0), wide, theme::ink());
-        self.text.draw_fit(c, words, SMALL, (x, y + 11.0), wide, theme::muted());
+        let mut x = card.x + 16.0;
+        if !one.icon.is_empty() {
+            self.draw_icon(c, Rect::around(x + 15.0, y, 32.0, 32.0), &one.icon);
+            x += 44.0;
+        }
+        let wide = right - x - 4.0;
+        self.text.draw_fit(c, spoken(&one.name), STRONG, (x, y - 10.0), wide, theme::ink());
+        let problem = self.job_of(id).and_then(|at| if let State::Failed(problem) = &self.jobs[at].state { Some(problem.clone()) } else { None });
+        let (words, ink) = problem.as_deref().map_or((one.words, theme::muted()), |problem| (problem, theme::danger()));
+        self.text.draw_fit(c, words, SMALL, (x, y + 11.0), wide, ink);
     }
 
     fn draw_found(&mut self, c: &mut Canvas, area: Rect) -> f32 {
@@ -185,16 +192,16 @@ impl View {
         let site = self.product.as_ref().map(|product| ("Open its page", Hot::Site(store::site(&product.id))));
         let end = if found.is_empty() {
             let words = match &self.product {
-                Some(product) if product.is_coming => "Asking Microsoft's Store what this is\u{2026}".into(),
-                Some(Product { name: Some(name), .. }) => format!("{name} is only in Microsoft's Store, which also has a page for the browser."),
-                Some(_) => "Microsoft's Store does not say what this is.".into(),
-                None => "Nothing is called that. What is only in Microsoft's Store is not in this list.".into(),
+                Some(product) if product.is_coming => format!("Asking {} what this is\u{2026}", store::NAME),
+                Some(Product { name: Some(name), .. }) => format!("{name} is only in {}, which also has a page for the browser.", store::NAME),
+                Some(_) => format!("{} does not say what this is.", store::NAME),
+                None => store::NOTHING.into(),
             };
             self.draw_note(c, area, &words, site)
         } else {
             let mut y = area.y;
             if let (Some((_, site)), Some(name)) = (site, self.product.as_ref().and_then(|product| product.name.clone())) {
-                let line = Line { name: &name, about: "The link was for this. Its page in Microsoft's Store opens in the browser".into(), icon: "", to: Some(site.clone()), job: None, push: Some(("Open its page", site, true)), is_chosen: self.at == 0 };
+                let line = Line { name: &name, about: format!("The link was for this. Its page in {} opens in the browser", store::NAME), icon: "", to: Some(site.clone()), job: None, push: Some(("Open its page", site, true)), is_chosen: self.at == 0 };
                 self.draw_line(c, Rect::new(area.x, y, area.w, ROW), line);
                 y += ROW;
             }
@@ -202,15 +209,16 @@ impl View {
                 if self.is_seen(c, y) {
                     let there = self.there_of(&one.id).cloned();
                     let place = there.as_ref().and_then(|there| self.there.iter().position(|own| own == there));
-                    let words = known::words_of(&one.id).map_or_else(|| one.id.clone(), String::from);
                     let (state, push) = match &there {
-                        Some(there) if there.newer.is_some() => (format!("Installed, {} to {}", there.version, one.version), place.filter(|_| keeps::reason(&one.id).is_none()).map(|at| ("Update", Hot::Renew(at), true))),
+                        Some(there) if there.newer.is_some() => (format!("Installed, {}", there.change()), place.filter(|_| there.stays().is_none()).map(|at| ("Update", Hot::Renew(at), true))),
                         Some(there) => (format!("Installed, {}", there.version), None),
                         None if self.is_unrecognised(&one.id) => (format!("Installed, {}", one.version), None),
-                        None => (one.version.clone(), Some(("Get", Hot::Get(one.id.clone()), false))),
+                        None => (one.version.clone(), Some(("Get", Hot::Get(one.id.clone()), false)).filter(|_| self.is_known)),
                     };
-                    let icon = there.map(|there| there.icon).unwrap_or_default();
-                    let line = Line { name: spoken(&one.name), about: format!("{words}  \u{B7}  {state}"), icon: &icon, to: Some(Hot::Entry(one.id.clone())), job: self.job_of(&one.id), push, is_chosen: at + self.lead() == self.at };
+                    let icon = there.map_or_else(|| one.icon().into(), |there| there.icon);
+                    let words = one.words();
+                    let about = [words.as_str(), &state, one.origin()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("  \u{B7}  ");
+                    let line = Line { name: spoken(&one.name), about, icon: &icon, to: Some(Hot::Entry(one.id.clone())), job: self.job_of(&one.id), push, is_chosen: at + self.lead() == self.at };
                     self.draw_line(c, Rect::new(area.x, y, area.w, ROW), line);
                 }
                 y += ROW;
@@ -247,9 +255,9 @@ impl View {
         if self.is_looking {
             return self.draw_note(c, area, "Looking for newer versions\u{2026}", None);
         }
-        let stale = self.stale.as_ref().map(|why| format!("No newer list came. {why}."));
+        let stale = self.stale.clone();
         if newer.is_empty() && kept.is_empty() {
-            return self.draw_note(c, area, stale.as_deref().unwrap_or("Every program that the list knows is up to date"), Some(("Look again", Hot::Again)));
+            return self.draw_note(c, area, stale.as_deref().unwrap_or("Everything that the list knows is up to date"), Some(("Look again", Hot::Again)));
         }
         let mut y = area.y;
         if let Some(stale) = &stale {
@@ -258,8 +266,8 @@ impl View {
         }
         let words = match newer.len() {
             0 => "Everything else is up to date".to_string(),
-            1 => "One program can be newer".into(),
-            count => format!("{count} programs can be newer"),
+            1 => "There is one update".into(),
+            count => format!("There are {count} updates"),
         };
         self.text.draw(c, &words, TITLE, (area.x + 2.0, y + 22.0), Align::Left, theme::ink());
         let mut right = area.right();
@@ -279,8 +287,8 @@ impl View {
             self.text.draw(c, "Stay as they are", TITLE, (area.x + 2.0, y + 18.0), Align::Left, theme::ink());
             y += 38.0;
             for at in kept {
-                let id = self.there[at].id.clone().unwrap_or_default();
-                y = self.draw_newer_line(c, area, y, at, Some(keeps::reason(&id).unwrap_or("Because you said so")));
+                let why = self.there[at].stays().unwrap_or("Because you said so");
+                y = self.draw_newer_line(c, area, y, at, Some(why));
             }
         }
         y
@@ -289,7 +297,7 @@ impl View {
     fn draw_newer_line(&mut self, c: &mut Canvas, area: Rect, y: f32, at: usize, why: Option<&'static str>) -> f32 {
         if self.is_seen(c, y) {
             let there = self.there[at].clone();
-            let versions = format!("{} to {}", there.version, there.newer.clone().unwrap_or_default());
+            let versions = there.change();
             let about = why.map_or(versions.clone(), |why| format!("{versions}  \u{B7}  {why}"));
             let push = why.is_none().then_some(("Update", Hot::Renew(at), false));
             let line = Line { name: &there.name, about, icon: &there.icon, to: there.id.clone().map(Hot::Entry), job: self.job_on(&there), push, is_chosen: false };
@@ -299,9 +307,12 @@ impl View {
     }
 
     fn draw_there(&mut self, c: &mut Canvas, area: Rect) -> f32 {
+        if !self.is_known {
+            return self.draw_note(c, area, "Looking what is there\u{2026}", None);
+        }
         let there = std::mem::take(&mut self.there);
         let mut y = area.y;
-        for (at, one) in there.iter().enumerate() {
+        for (at, one) in there.iter().enumerate().filter(|(_, one)| one.is_program()) {
             if self.is_seen(c, y) {
                 let about = [one.maker.as_str(), &one.version].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("  \u{B7}  ");
                 let line = Line { name: &one.name, about, icon: &one.icon, to: one.id.as_ref().map(|_| Hot::There(at)), job: self.job_on(one), push: Some(("Remove", Hot::Remove(at), false)), is_chosen: false };
@@ -351,7 +362,7 @@ impl View {
     }
 
     fn draw_icon(&mut self, c: &mut Canvas, area: Rect, path: &str) {
-        let usual = art::name(PROGRAM, 56.0);
+        let usual = native::picture_of_programs();
         let is_missing = !path.is_empty() && matches!(self.icons.get(path), Icon::Missing);
         if let Icon::Ready(icon) = self.icons.get(if path.is_empty() || is_missing { &usual } else { path }) {
             c.sprite(icon, area, 1.0);
@@ -394,13 +405,16 @@ impl View {
     }
 
     fn draw_one(&mut self, c: &mut Canvas, area: Rect, id: &str) -> f32 {
-        let Some(entry) = self.all().and_then(|all| all.named(id).cloned()) else { return self.draw_note(c, area, "The list does not have this program", None) };
+        let Some(entry) = self.all().and_then(|all| all.named(id).cloned()) else {
+            let words = if id.starts_with('/') { "Reading the file\u{2026}" } else { "The list does not have this program" };
+            return self.draw_note(c, area, words, None);
+        };
         let place = self.there_of(id).cloned().and_then(|there| self.there.iter().position(|own| *own == there));
         let there = place.map(|at| self.there[at].clone());
         let about = self.about.get(id).cloned();
         let offer = about.as_ref().and_then(|about| about.as_ref().ok());
         let icon = Rect::new(area.x, area.y + 12.0, 56.0, 56.0);
-        self.draw_icon(c, icon, there.as_ref().map_or("", |there| &there.icon));
+        self.draw_icon(c, icon, there.as_ref().map_or(entry.icon(), |there| &there.icon));
 
         let mut right = area.right();
         let y = icon.centre().1;
@@ -414,19 +428,21 @@ impl View {
             _ => {
                 let mut pushes: Vec<(&str, Hot, bool)> = Vec::new();
                 let is_unrecognised = self.is_unrecognised(id);
-                let link = job.as_ref().and_then(|(_, job)| job.link.clone()).filter(|_| there.is_some() || is_unrecognised);
+                let link = job.as_ref().and_then(|(_, job)| job.link.clone()).filter(|_| there.is_some() || is_unrecognised).or_else(|| there.as_ref()?.link());
                 match (&there, place) {
                     (Some(there), Some(at)) => {
-                        if there.newer.is_some() && keeps::reason(id).is_none() {
+                        if there.newer.is_some() && there.stays().is_none() {
                             pushes.push(("Update", Hot::Renew(at), true));
                         }
                         if let Some(link) = link {
                             pushes.push(("Open", Hot::Open(link), pushes.is_empty()));
                         }
-                        pushes.push(("Remove", Hot::Remove(at), false));
+                        if there.may_go() {
+                            pushes.push(("Remove", Hot::Remove(at), false));
+                        }
                     }
                     _ if is_unrecognised => pushes.extend(link.map(|link| ("Open", Hot::Open(link), true))),
-                    _ if offer.is_none_or(|about| about.from.is_ok()) => pushes.push(("Get", Hot::Get(id.into()), true)),
+                    _ if self.is_known && offer.is_none_or(|about| about.from.is_ok()) => pushes.push((if offer.is_some_and(|about| self.replaces(id, &about.offer.name)) { "Update" } else { "Get" }, Hot::Get(id.into()), true)),
                     _ => {}
                 }
                 for (name, hot, is_main) in pushes {
@@ -476,6 +492,7 @@ impl View {
         let offer = &about.offer;
         let web = |address: &str| (address.starts_with("https://") || address.starts_with("http://")).then(|| Hot::Site(address.into()));
         let mut facts: Vec<(&str, String, Option<Hot>)> = vec![("Version", offer.version.clone(), web(&offer.news))];
+        facts.retain(|(_, version, _)| !version.is_empty());
         if let Some(there) = there {
             facts.push(("On this PC", there.version.clone(), None));
         }
@@ -497,13 +514,13 @@ impl View {
         if !offer.hint.is_empty() {
             facts.push(("Good to know", offer.hint.clone(), None));
         }
-        if there.is_some_and(|there| there.kind == Kind::Portable) {
-            facts.push(("Kept in", "A folder of its own, without an installer".into(), None));
+        if let Some(place) = there.and_then(There::place) {
+            facts.push(("Kept in", place.into(), None));
         }
         const NAMES: f32 = 130.0;
         let wide = area.w - NAMES - 60.0;
         let rows: Vec<(&str, Vec<String>, Option<Hot>)> = facts.into_iter().map(|(name, words, hot)| (name, self.text.in_lines(&words, PLAIN, wide, 4), hot)).collect();
-        let keeps = there.is_some() && keeps::reason(&offer.id).is_none();
+        let keeps = there.is_some_and(There::may_stay);
         let tall = |lines: usize| lines.max(1) as f32 * LINE + 20.0;
         let card = Rect { h: rows.iter().map(|(_, lines, _)| tall(lines.len())).sum::<f32>() + 8.0 + if keeps { 44.0 } else { 0.0 }, ..area };
         c.fill(card, 16.0, theme::card());
@@ -564,13 +581,15 @@ fn spoken(name: &str) -> &str {
 fn said(state: &State) -> Option<String> {
     Some(match state {
         State::Waiting => "Waiting for its turn".into(),
-        State::Asking => "Looking it up\u{2026}".into(),
+        State::Asking => if cfg!(windows) { "Looking it up\u{2026}" } else { "Asking whether it may\u{2026}" }.into(),
         State::Loading(there, Some(size)) => format!("Getting it: {} of {}", kit::amount(*there), kit::amount(*size)),
+        State::Loading(0, None) => "Getting it\u{2026}".into(),
         State::Loading(there, None) => format!("Getting it: {}", kit::amount(*there)),
         State::Installing => "Installing\u{2026}".into(),
+        #[cfg(windows)]
         State::Shows => "Its own installer is open and asks the rest".into(),
         State::Removing => "Removing\u{2026}".into(),
-        State::Done(true) => "Done. Start Windows anew before you use it.".into(),
+        State::Done(true) => if cfg!(windows) { "Done. Start Windows anew before you use it." } else { "Done. Start the PC anew to use what is new." }.into(),
         State::Failed(reason) => reason.clone(),
         State::Done(false) | State::Stopped => return None,
     })
@@ -586,7 +605,7 @@ pub fn picture(index: &std::path::Path, page: &str, words: &str, w: i32, h: i32,
         _ => Wish::Page(Page::Front),
     });
     if let Some(all) = Catalogue::open(index) {
-        view.there = there::all(&all);
+        (view.there, view.front, view.is_known) = (there::all(&all), known::groups(&all), true);
         view.list = List::Here(Arc::new(all));
     }
     if page == "found" {
@@ -597,9 +616,8 @@ pub fn picture(index: &std::path::Path, page: &str, words: &str, w: i32, h: i32,
         name.iter().for_each(|name| view.write(name));
         view.product = Some(Product { id, name, is_coming: false });
     }
-    if let Some(offer) = std::env::var_os("KGET_ONE").and_then(|file| Offer::from(&crate::yaml::read(&std::fs::read_to_string(file).ok()?)?)) {
-        let from = offer.best(&there::place(None)).map(|one| Source::from(one, |id| Some(id.clone()))).map_err(String::from);
-        view.about.insert(words.into(), Ok(About { offer, from }));
+    if let Some(about) = catalogue::example() {
+        view.about.insert(words.into(), Ok(about));
         let mut job = Job::new(What::Get, "7zip.7zip", "", None);
         job.state = State::Loading(31 << 20, Some(92 << 20));
         view.jobs.push(job);
