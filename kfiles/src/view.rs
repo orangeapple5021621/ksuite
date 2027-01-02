@@ -1,17 +1,19 @@
 //! The window: places on the left, files on the right, everything else on demand.
 
 use crate::ask::{Ask, Mode};
-use crate::phone::{self, Meets};
-use crate::{archive, bin, unpack};
-use crate::folder::{self, By, Entry, Search, Watch};
+use crate::deeds::{self, Picked, SharedDrops};
+use crate::folder::{self, By, Entry, Search};
 use crate::icons::Icons;
-use crate::native::{Listing, Wishes};
+use crate::native::listing::{Listing, Wishes};
+use crate::native::names::{begins_a_place, expand, home, name_of, place_named, tidy, FORBIDDEN, FORBIDDEN_IN_PATHS};
+use crate::native::phone::{self, Meets};
+use crate::native::watch::Watch;
+use crate::native::{bin, carry, shell, SYSTEM};
 use crate::places::{self, Kind, Place};
-use crate::shell::{self, Picked, SharedDrops};
-use crate::work;
-use kit::window::{key_down, later, modal};
+use crate::{archive, unpack, work};
 use kit::canvas::Cut;
 use kit::popup::{self, Item};
+use kit::window::{key_down, later, modal};
 use kit::{theme, Align, Button, Canvas, Color, Event, Hit, Input, Magnet, Rect, Scroll, Shuffle, Spot, Spring, Stretch, Style, Text, View, Win};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -43,7 +45,7 @@ const TAKEN: u32 = WM_APP + 12;
 const PHONES: u32 = WM_APP + 13;
 /// Goes off once the first folder has faded in.
 const ARRIVED: usize = 1;
-/// Goes off when the Recycle Bin has settled after a change.
+/// Goes off when the bin has settled after a change.
 const SETTLED: usize = 2;
 /// Goes off when nothing was plugged in or out for a moment.
 const PLUGGED: usize = 3;
@@ -133,7 +135,7 @@ enum Hot {
     Place(usize),
     By(By),
     Item(usize),
-    /// The footer of the Recycle Bin.
+    /// The footer of the bin.
     PutBack,
     Unpack,
     Empty,
@@ -221,7 +223,7 @@ pub struct Files {
     watches: Vec<Watch>,
     listing: Option<Listing>,
     /// How the program that waits for this window has written the folder.
-    address: Option<shell::Entry>,
+    address: Option<shell::Address>,
     wishes: Wishes,
     search: Search,
     find: Input,
@@ -263,17 +265,17 @@ pub fn first_folder() -> PathBuf {
     let wanted = settings.text("files start");
     let named = places::all().into_iter().find(|p| p.name.eq_ignore_ascii_case(wanted)).map(|p| p.path);
     let path = named.unwrap_or_else(|| PathBuf::from(wanted));
-    if shell::is_folder(&path) == Some(true) { path } else { std::env::var("USERPROFILE").unwrap_or_default().into() }
+    if deeds::is_folder(&path) == Some(true) { path } else { home() }
 }
 
-fn name_of(folder: &Path) -> String {
+fn title_of(folder: &Path) -> String {
     if bin::is(folder) {
-        return "Recycle Bin".into();
+        return bin::NAME.into();
     }
     if phone::is(folder) && folder.parent().is_none_or(|above| above.as_os_str().is_empty()) {
         return "Phones and cameras".into();
     }
-    folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().trim_end_matches('\\').to_string()
+    name_of(folder)
 }
 
 impl Files {
@@ -337,7 +339,7 @@ impl Files {
         self
     }
 
-    pub fn awaited(mut self, address: Option<shell::Entry>) -> Self {
+    pub fn awaited(mut self, address: Option<shell::Address>) -> Self {
         self.address = address;
         self
     }
@@ -419,7 +421,7 @@ impl Files {
             None => [Watch::new(&self.here, win, CHANGED), Watch::above(&self.here, win, ABOVE)].into_iter().flatten().collect(),
         };
         if self.ask.is_none() {
-            win.title(&name_of(&self.here));
+            win.title(&title_of(&self.here));
         }
         self.load(win);
         if let Some(listing) = &self.listing {
@@ -470,7 +472,7 @@ impl Files {
         }
         self.problem = result.as_ref().err().map(|e| match e.kind() {
             std::io::ErrorKind::NotFound => "This folder does not exist any more".into(),
-            std::io::ErrorKind::PermissionDenied => "Windows does not let you look in here".into(),
+            std::io::ErrorKind::PermissionDenied => format!("{SYSTEM} does not let you look in here"),
             _ => e.to_string(),
         });
         if self.problem.is_some() && phone::is(&self.here) {
@@ -827,7 +829,7 @@ impl Files {
         }
         let path = ask.finish(&path);
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if name.is_empty() || name.contains(['<', '>', ':', '"', '|', '?', '*', '/']) {
+        if name.is_empty() || name.contains(FORBIDDEN) {
             self.problem = Some("This name does not work".into());
             return None;
         }
@@ -838,7 +840,7 @@ impl Files {
             }
         } else if let Err(e) = std::fs::File::create_new(&path) {
             self.problem = Some(match e.kind() {
-                std::io::ErrorKind::PermissionDenied => "Windows does not let you save here".into(),
+                std::io::ErrorKind::PermissionDenied => format!("{SYSTEM} does not let you save here"),
                 std::io::ErrorKind::NotFound => "This folder does not exist".into(),
                 _ => "This name does not work".into(),
             });
@@ -863,7 +865,7 @@ impl Files {
         let area = self.hot.iter().find(|(_, hot)| *hot == Hot::Type).map(|(r, _)| *r).unwrap_or_default();
         let (point, kind) = (win.screen(area.x, area.y), ask.kind);
         later(move || {
-            if let Some(kind) = shell::choice(win, point, &labels, Some(kind)) {
+            if let Some(kind) = deeds::choice(win, point, &labels, Some(kind)) {
                 win.post(PICKED, 100 + kind, 0);
             }
         });
@@ -875,7 +877,7 @@ impl Files {
             _ if !self.grid.area.has(x, y) || self.entries.is_empty() => return,
             _ => None,
         };
-        let labels = if over.is_some() { vec!["Put back".into(), "Delete for good".into()] } else { vec!["Empty the Recycle Bin".into()] };
+        let labels = if over.is_some() { vec!["Put back".into(), "Delete for good".into()] } else { vec![format!("Empty the {}", bin::NAME)] };
         match over {
             Some(i) if !self.chosen.contains(&self.entries[i].path) => self.choose_only(i),
             None => self.chosen.clear(),
@@ -883,7 +885,7 @@ impl Files {
         }
         let point = win.screen(x, y);
         later(move || {
-            if let Some(picked) = shell::choice(win, point, &labels, None) {
+            if let Some(picked) = deeds::choice(win, point, &labels, None) {
                 win.post(PICKED, if over.is_none() { 22 } else { 20 + picked }, 0);
             }
         });
@@ -956,7 +958,7 @@ impl Files {
         if self.in_bin() || self.is_fixed() {
             return;
         }
-        let made = if phone::is(&self.here) { phone::new_folder(&self.here) } else { shell::new_folder(&self.here) };
+        let made = if phone::is(&self.here) { phone::new_folder(&self.here) } else { deeds::new_folder(&self.here) };
         match made {
             Ok(path) => {
                 self.expected = Some((path, true));
@@ -1045,6 +1047,7 @@ impl Files {
                     let own = if pinned { vec![Item::new(1, "Remove from the sidebar").glyph("\u{E77A}")] } else { Vec::new() };
                     match shell::menu(win, &here, std::slice::from_ref(&path), point, own, &|| ()) {
                         Picked::Own(_) => places::toggle_pin(&path),
+                        Picked::Open if shell::is_asleep(&path) => wake(win, path),
                         Picked::Open => new_window(win, &path),
                         _ => {}
                     }
@@ -1092,7 +1095,7 @@ impl Files {
             }
             Hot::Place(i) => {
                 let path = self.places[i].path.clone();
-                self.go(win, path);
+                if shell::is_asleep(&path) { wake(win, path) } else { self.go(win, path) }
             }
             Hot::By(by) => {
                 self.taste.down = if by == self.taste.by { !self.taste.down } else { by != By::Name };
@@ -1131,7 +1134,7 @@ impl Files {
             self.taste.size = win.outer_size();
         }
         self.keep_taste();
-        // Must happen while Windows' services still run; at the very end of the program it hangs.
+        // Must happen while the system's services still run; at the very end of the program it hangs.
         self.listing = None;
         kit::window::quit();
     }
@@ -1139,9 +1142,9 @@ impl Files {
     /// Goes to a typed path, or opens the file it names.
     fn go_typed(&mut self, win: Win, text: &str) {
         let text = expand(text.trim().trim_matches('"'));
-        let path = PathBuf::from(if text.ends_with(':') { format!("{text}\\") } else { text });
+        let path = place_named(&text);
         self.field = None;
-        let Some(is_folder) = shell::is_folder(&path) else { return self.problem = Some(format!("{} does not answer", path.display())) };
+        let Some(is_folder) = deeds::is_folder(&path) else { return self.problem = Some(format!("{} does not answer", path.display())) };
         if is_folder || self.ask.is_none() && (bin::is(&path) || phone::is(&path) || archive::split(&path).is_some_and(|(archive, inside)| !inside.is_empty() || archive::opens(&archive))) {
             self.go(win, tidy(&path));
         } else if self.ask.is_some() {
@@ -1302,7 +1305,7 @@ impl Files {
             Some(Field::Path(input)) => input.char(c),
             // Enter also arrives as a letter, and must not take back what it has just asked.
             Some(Field::Save) if !c.is_control() => {
-                if let (Some(ask), false) = (&mut self.ask, r#"/*?"<>|"#.contains(c)) {
+                if let (Some(ask), false) = (&mut self.ask, FORBIDDEN_IN_PATHS.contains(c)) {
                     ask.replaces = None;
                     ask.name.char(c);
                 }
@@ -1324,10 +1327,9 @@ impl Files {
         self.typed.0.extend(c.to_lowercase());
         self.typed.1 = Instant::now();
         let typed = &self.typed.0;
-        let is_drive = typed.len() == 2 && typed.ends_with(':') && typed.starts_with(|c: char| c.is_ascii_alphabetic());
-        if is_drive || typed == r"\\" {
+        if let Some(beginning) = begins_a_place(typed) {
             let mut input = Input::default();
-            typed.to_uppercase().chars().for_each(|c| input.char(c));
+            beginning.chars().for_each(|c| input.char(c));
             self.field = Some(Field::Path(input));
         } else if let Some(at) = self.entries.iter().position(|e| e.name.to_lowercase().starts_with(typed)) {
             self.choose_only(at);
@@ -1422,7 +1424,7 @@ impl Files {
                         let into = folder.clone();
                         // What comes from a phone need not go back there.
                         drops.borrow_mut().own = true;
-                        unpack::drag_later(win, &folder, picks, move || phone::fetch(&paths, &into, Meets::Replaces).is_some());
+                        carry::drag_later(win, &folder, picks, move || phone::fetch(&paths, &into, Meets::Replaces).is_some());
                         drops.borrow_mut().own = false;
                     });
                 } else if !self.in_bin() && !phone::is(&self.here) {
@@ -1471,26 +1473,18 @@ impl Files {
 /// Opens another window of this program.
 fn new_window(_: Win, folder: &Path) {
     if let Ok(program) = std::env::current_exe() {
-        let _ = std::process::Command::new(program).arg(folder).spawn();
+        let _ = kit::begin(std::process::Command::new(program).arg(folder));
     }
 }
 
-/// The path with backslashes only; Windows finds no icons under names typed with a slash.
-pub fn tidy(path: &Path) -> PathBuf {
-    PathBuf::from(path.to_string_lossy().replace('/', "\\")).components().collect()
-}
-
-/// Fills in names such as %appdata%.
-fn expand(text: &str) -> String {
-    let mut parts = text.split('%');
-    let mut out = parts.next().unwrap_or_default().to_string();
-    while let Some(name) = parts.next() {
-        match (std::env::var(name), parts.next()) {
-            (Ok(value), Some(rest)) => out += &(value + rest),
-            (_, rest) => out += &format!("%{name}{}", rest.map_or(String::new(), |r| format!("%{r}"))),
+/// Opens a drive and goes there. Both may take their time.
+fn wake(win: Win, drive: PathBuf) {
+    let window = win.hwnd.0 as isize;
+    std::thread::spawn(move || {
+        if let Some(folder) = shell::wake(&drive) {
+            Win { hwnd: HWND(window as *mut _) }.post(UNPACKED, 0, Box::into_raw(Box::new(folder)) as isize);
         }
-    }
-    out
+    });
 }
 
 /// Asking the devices takes a moment, so it is done on a thread.
@@ -1527,6 +1521,7 @@ impl View for Files {
                 let here = std::mem::take(&mut self.here);
                 self.open_folder(win, here);
                 win.timer(ARRIVED, 250, 0);
+                shell::follow(win);
                 look_for_phones(win);
             }
             Event::User(PHONES, ..) => {
@@ -1563,7 +1558,7 @@ impl View for Files {
                 }
                 self.load(win);
             }
-            // Telling Explorer about the window takes several frames, which would show while it appears.
+            // Telling the others about the window takes several frames, which would show while it appears.
             Event::Timer(ARRIVED) => {
                 win.stop_timer(ARRIVED);
                 if self.ask.is_some() {
@@ -1829,7 +1824,7 @@ impl Files {
             input.draw(c, &mut self.text, PLAIN, Rect::new(area.x + 14.0, area.y, area.w - 28.0, area.h), theme::ink());
             return self.hot.push((area, Hot::Path));
         }
-        let names: Vec<String> = self.here.ancestors().filter(|a| !a.as_os_str().is_empty()).map(name_of).collect();
+        let names: Vec<String> = self.here.ancestors().filter(|a| !a.as_os_str().is_empty()).map(title_of).collect();
         let mut wide = Vec::new();
         let mut room = area.w - 24.0;
         for (i, name) in names.iter().enumerate() {
@@ -1888,7 +1883,7 @@ impl Files {
             (Some(problem), true) => problem.as_str(),
             (_, true) if self.loading.is_some() => "Opening\u{2026}",
             (_, true) if !self.find.is_empty() => "Nothing found",
-            (_, true) if self.in_bin() => "The Recycle Bin is empty",
+            (_, true) if self.in_bin() => bin::NOTHING,
             (_, true) if self.inside.is_some() => "This archive is empty",
             (_, true) if self.ask.as_ref().is_some_and(|ask| ask.mode == Mode::Folder) => "No folders in here",
             (_, true) if !self.all.is_empty() => "Nothing that fits in here",
@@ -2014,7 +2009,7 @@ impl Files {
             _ => {
                 let chosen: Vec<&Entry> = self.entries.iter().filter(|e| self.chosen.contains(&e.path)).collect();
                 let line = match chosen[..] {
-                    [] if mode == Mode::Folder => name_of(&self.here),
+                    [] if mode == Mode::Folder => title_of(&self.here),
                     [] => String::new(),
                     [one] => one.name.clone(),
                     _ => format!("{} files", chosen.len()),
@@ -2336,6 +2331,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn explorer_hears_of_the_window_once_it_has_appeared() {
         let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
         let folder = Folder::new("listed", 1);
@@ -2346,13 +2342,6 @@ mod tests {
         files.event(win, Event::Timer(ARRIVED));
         assert!(files.listing.is_some());
         win.close();
-    }
-
-    #[test]
-    fn slashes_are_turned_the_way_windows_needs_them() {
-        for (typed, wanted) in [("C:/Windows/Fonts/", "C:\\Windows\\Fonts"), ("C:\\", "C:\\"), ("//server/share/a", "\\\\server\\share\\a")] {
-            assert_eq!(tidy(Path::new(typed)).as_os_str(), wanted);
-        }
     }
 
     #[test]
@@ -2522,11 +2511,11 @@ mod tests {
         assert_eq!(files.save_as(NOWHERE), Some(folder.0.join("file 1.txt")));
         files.event(NOWHERE, Event::Char('x'));
         assert_eq!(files.ask.as_ref().unwrap().button(), "Save", "another name is another question");
-        files.ask.as_mut().unwrap().call("a|b");
+        files.ask.as_mut().unwrap().call(&format!("a{}b", FORBIDDEN_IN_PATHS.chars().next().unwrap()));
         assert!(files.save_as(NOWHERE).is_none() && files.problem.is_some());
         files.ask.as_mut().unwrap().call("Inner folder");
         assert!(files.save_as(NOWHERE).is_none() && files.here == folder.0.join("Inner folder"));
-        files.ask.as_mut().unwrap().call("..\\file 0.txt");
+        files.ask.as_mut().unwrap().call(&format!("..{}file 0.txt", std::path::MAIN_SEPARATOR));
         files.event(NOWHERE, Event::Key(VK_RETURN.0));
         files.event(NOWHERE, Event::Char('\r'));
         assert!(files.ask.as_ref().unwrap().replaces.is_some());
@@ -2610,6 +2599,7 @@ mod tests {
     /// `cargo test -p kfiles crowded -- --ignored --nocapture`: a folder with many thousand things in it,
     /// and what is left behind after many changes of folder.
     #[test]
+    #[cfg(windows)]
     #[ignore = "a measurement, not a check"]
     fn crowded_folders_and_long_use() {
         use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_GDIOBJECTS};
@@ -2733,19 +2723,16 @@ mod tests {
     #[test]
     fn the_beginning_of_a_path_opens_its_field() {
         let folder = Folder::new("typing a path", 3);
-        for (typed, path) in [(r"c:\a", Some(r"C:\a")), (r"\\b", Some(r"\\b")), ("fi", None), (":", None)] {
+        #[cfg(windows)]
+        let cases = [(r"c:\a", Some(r"C:\a")), (r"\\b", Some(r"\\b")), ("fi", None), (":", None)];
+        #[cfg(not(windows))]
+        let cases = [("/a", Some("/a")), ("~/b", Some("~/b")), ("fi", None), (":", None)];
+        for (typed, path) in cases {
             let mut files = folder.open();
             typed.chars().for_each(|c| files.event(NOWHERE, Event::Char(c)));
             let field = files.field.as_ref().and_then(|field| if let Field::Path(input) = field { Some(input.text()) } else { None });
             assert_eq!(field, path, "{typed}");
         }
-    }
-
-    #[test]
-    fn typed_paths_understand_variables() {
-        std::env::set_var("KFILES_TEST", "C:\\x");
-        assert_eq!(expand("%KFILES_TEST%\\y"), "C:\\x\\y");
-        assert_eq!(expand("100% sure"), "100% sure");
     }
 
     /// `cargo test -p kfiles cost -- --ignored --nocapture`

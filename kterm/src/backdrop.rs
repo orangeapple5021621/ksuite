@@ -2,18 +2,17 @@
 //! desktop's own, or two colours that run into each other.
 
 use crate::look::{Backing, Behind, Look};
+use crate::native;
 use crate::schemes::mix;
 use gif::{ColorOutput, DecodeOptions, Decoder, DisposalMethod};
+use kit::Win;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use windows::core::*;
-use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, WPARAM};
-use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::System::Com::*;
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 /// Pictures larger than this are made smaller when they are read.
 const LARGEST: u32 = 2560;
@@ -22,10 +21,10 @@ const ENDINGS: [&str; 9] = ["gif", "png", "jpg", "jpeg", "webp", "bmp", "tif", "
 const HASTY: u64 = 100;
 
 /// Pixels without any that can be seen through, blue in the lowest byte.
-struct Picture {
-    w: usize,
-    h: usize,
-    px: Vec<u32>,
+pub struct Picture {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u32>,
 }
 
 /// A moving picture that is unpacked one step at a time.
@@ -148,7 +147,7 @@ impl Backdrop {
         std::thread::spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             let _ = send.send(look(chosen, shown, before));
-            let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), message, WPARAM(0), LPARAM(0)) };
+            Win { hwnd: HWND(window as *mut _) }.post(message, 0, 0);
         });
     }
 
@@ -182,7 +181,7 @@ impl Backdrop {
 
 fn look(chosen: Option<PathBuf>, shown: usize, before: Option<PathBuf>) -> Read {
     let all = match chosen {
-        None => wallpaper().into_iter().collect(),
+        None => native::desk::wallpaper().into_iter().collect(),
         Some(folder) if folder.is_dir() => pictures(&folder),
         Some(file) => vec![file],
     };
@@ -190,14 +189,6 @@ fn look(chosen: Option<PathBuf>, shown: usize, before: Option<PathBuf>) -> Read 
     let is_same = file.is_some() && file == before;
     let source = file.as_deref().filter(|_| !is_same).and_then(read);
     Read { file, source, is_same, has_others: all.len() > 1 }
-}
-
-/// Where the desktop's picture is kept.
-fn wallpaper() -> Option<PathBuf> {
-    let own = kit::settings::folder().join("lock.jpg");
-    let chosen = kit::registry::text(kit::registry::USER, r"Control Panel\Desktop", "WallPaper").map(PathBuf::from).filter(|path| path.is_file());
-    let copy = PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Themes\TranscodedWallpaper");
-    chosen.or_else(|| [copy, own].into_iter().find(|path| path.is_file()))
 }
 
 pub fn is_picture(path: &Path) -> bool {
@@ -217,56 +208,7 @@ fn read(path: &Path) -> Option<Source> {
             return Some(Source::Reel(Box::new(reel)));
         }
     }
-    unsafe { still(&bytes, LARGEST) }.ok().map(Source::Still)
-}
-
-/// Reads any kind of picture that Windows knows.
-unsafe fn still(bytes: &[u8], largest: u32) -> Result<Picture> {
-    let tools: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-    let stream = tools.CreateStream()?;
-    stream.InitializeFromMemory(bytes)?;
-    let frame = tools.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
-    let (mut w, mut h) = (0, 0);
-    frame.GetSize(&mut w, &mut h)?;
-    let turned = tools.CreateBitmapFlipRotator()?;
-    turned.Initialize(&frame, turn(&frame))?;
-    let is_sideways = turn(&frame).0 & 1 == 1;
-    if is_sideways {
-        std::mem::swap(&mut w, &mut h);
-    }
-    let part = (largest as f32 / w.max(h) as f32).min(1.0);
-    let (small_w, small_h) = (((w as f32 * part) as u32).max(1), ((h as f32 * part) as u32).max(1));
-    let kind = &GUID_WICPixelFormat32bppPBGRA;
-    let mut source: IWICBitmapSource = WICConvertBitmapSource(kind, &turned)?;
-    if part < 1.0 {
-        let scaler = tools.CreateBitmapScaler()?;
-        scaler.Initialize(&source, small_w, small_h, WICBitmapInterpolationModeFant)?;
-        source = scaler.cast()?;
-    }
-    let count = small_w as usize * small_h as usize;
-    let mut raw = vec![0u8; count * 4];
-    source.CopyPixels(std::ptr::null(), small_w * 4, &mut raw)?;
-    if count == 0 {
-        return Err(E_FAIL.into());
-    }
-    let px = raw.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
-    Ok(Picture { w: small_w as usize, h: small_h as usize, px })
-}
-
-/// How a camera was held is only noted in the file.
-unsafe fn turn(frame: &IWICBitmapFrameDecode) -> WICBitmapTransformOptions {
-    let noted = || {
-        let value = frame.GetMetadataQueryReader().ok()?;
-        let mut note = windows::Win32::System::Com::StructuredStorage::PROPVARIANT::default();
-        value.GetMetadataByName(w!("System.Photo.Orientation"), &mut note).ok()?;
-        u32::try_from(&note).ok()
-    };
-    match noted() {
-        Some(3) => WICBitmapTransformRotate180,
-        Some(6) => WICBitmapTransformRotate90,
-        Some(8) => WICBitmapTransformRotate270,
-        _ => WICBitmapTransformRotate0,
-    }
+    native::desk::still(&bytes, LARGEST).map(Source::Still)
 }
 
 impl Reel {

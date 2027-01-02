@@ -4,47 +4,34 @@
 mod bar;
 mod card;
 mod choose;
-mod clip;
 mod edit;
-mod eye;
-mod few;
-mod film;
 mod grab;
 mod keep;
 mod marks;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod native;
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
 mod note;
-mod player;
-mod press;
 mod read;
 mod sample;
 mod save;
 mod shape;
-mod shorten;
 mod unread;
 mod wishes;
 
 use card::{Card, Next, What};
 use choose::{Choose, Mode, Taken};
-use grab::{Desk, Shot};
+use grab::Shot;
 use keep::Kept;
+use native::with_com;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::channel;
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-use windows::Win32::System::Ole::OleInitialize;
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use wishes::Wishes;
-
-/// Runs `job` on a thread that may use what Windows offers as objects.
-pub fn with_com<T>(job: impl FnOnce() -> T) -> T {
-    let is_ready = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-    let result = job();
-    if is_ready {
-        unsafe { CoUninitialize() };
-    }
-    result
-}
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -54,7 +41,7 @@ fn main() {
     if words.first().is_some_and(|word| ["--shot", "--film-for"].contains(word)) {
         return try_out(&words);
     }
-    let _ = unsafe { OleInitialize(None) };
+    native::prepare();
     kit::crash::recover(&[]);
     if begin(&words) {
         kit::window::run();
@@ -66,126 +53,125 @@ fn begin(words: &[&str]) -> bool {
     let wishes = Wishes::load();
     if let ["--edit", file] = words {
         let file = std::path::absolute(file).unwrap_or_default();
-        let is_film = file.extension().is_some_and(|kind| ["mp4", "m4v", "mov", "mkv", "wmv", "avi"].iter().any(|film| kind.eq_ignore_ascii_case(film)));
-        if is_film {
-            return shorten::Shorten::open(file, wishes.copies).is_ok();
+        if native::is_film(&file) {
+            return native::shorten(file, wishes.copies);
         }
         return save::open(&file).and_then(|shot| edit::Edit::open(shot, Some(file)).map_err(std::io::Error::other)).is_ok();
     }
     let link = words.first().filter(|word| word.starts_with("ms-screen"));
     let mode = match words {
         _ if link.is_some_and(|link| link.contains("type=recording")) => Mode::Film,
-        ["--film"] => Mode::Film,
+        ["--film"] if native::FILMS => Mode::Film,
         ["--text"] => Mode::Text,
         ["--colour"] => Mode::Colour,
         _ => Mode::Area,
     };
     let window_of = |what: &str| if let [word, window] = words { (*word == what).then(|| HWND(window.parse::<isize>().unwrap_or(0) as *mut _)) } else { None };
-    let (film_of, picture_of) = (window_of("--film-of"), window_of("--picture-of"));
-    if mode == Mode::Film || film_of.is_some() {
-        // The same keys end a film.
-        if let Some(film) = window(w!("ksnip film")) {
-            let _ = unsafe { PostMessageW(Some(film), film::STOP, WPARAM(0), LPARAM(0)) };
-            return false;
-        }
-    }
-    if let Some(open) = window(w!("ksnip choose")) {
-        let _ = unsafe { PostMessageW(Some(open), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    let (film_of, picture_of) = (window_of("--film-of"), window_of("--picture-of").or_else(|| (words == ["--front"]).then(native::front)));
+    // The same keys end a film.
+    if (mode == Mode::Film || film_of.is_some()) && native::stop_film() || native::stop_choosing() {
         return false;
     }
     keep::tidy();
+    let saves = Wishes { saves: true, ..wishes.clone() };
     if let ["--whole"] = words {
-        clear_screen();
-        let kept = Kept::new(Desk::take().shot, &Wishes { saves: true, ..wishes.clone() });
-        return show(What::Picture(Rc::new(kept)), wishes).is_ok();
+        native::clear_screen();
+        return match native::grab::whole() {
+            Some(desk) => show_picture(desk.shot, &saves, wishes).is_ok(),
+            None => ask_desktop(mode, wishes),
+        };
     }
+    #[cfg(windows)]
     if let Some(window) = film_of {
-        clear_screen();
-        film(grab::place_of(window), wishes);
+        native::clear_screen();
+        film(native::grab::place_of(window), wishes);
         return true;
     }
     if let Some(window) = picture_of {
-        clear_screen();
-        let (saves, shot) = (Wishes { saves: true, ..wishes.clone() }, picture_of_window(window));
-        return show(What::Picture(Rc::new(Kept::new(shot, &saves))), wishes).is_ok();
+        native::clear_screen();
+        let shot = native::grab::picture_of(window);
+        return if shot.w > 0 { show_picture(shot, &saves, wishes).is_ok() } else { ask_desktop(mode, wishes) };
     }
-    choose(mode, wishes);
-    true
+    choose(mode, wishes)
 }
 
-fn picture_of_window(window: HWND) -> Shot {
-    let area = grab::place_of(window);
-    if kit::sight::stage() == kit::sight::Stage::Exclusive {
-        if let Ok(shot) = with_com(|| eye::still(kit::window::monitor_at(POINT { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 }))) {
-            return shot;
-        }
+/// Returns true if there is something to wait for.
+fn choose(mode: Mode, wishes: Wishes) -> bool {
+    native::clear_screen();
+    if let Some(shot) = if mode == Mode::Film { None } else { native::grab::untouchable() } {
+        Kept::new(shot, &wishes).wait();
+        return false;
     }
-    let desk = Desk::take();
-    desk.shot.cut(desk.inside(area))
+    let Ok(desks) = native::grab::desks() else { return ask_desktop(mode, wishes) };
+    let windows = native::grab::windows();
+    let (open, agreed) = (Rc::new(RefCell::new(Vec::<kit::Win>::new())), Rc::new(RefCell::new((mode, wishes.clone()))));
+    let is_shared = desks.len() > 1;
+    for desk in desks {
+        let (all, old) = (open.clone(), wishes.clone());
+        let done = move |taken| {
+            all.take().into_iter().for_each(kit::Win::close);
+            took(taken, old);
+        };
+        let window = Choose::new(desk, windows.clone(), agreed.clone(), is_shared, done).open();
+        open.borrow_mut().extend(window);
+    }
+    let is_open = !open.borrow().is_empty();
+    is_open
 }
 
-fn window(title: PCWSTR) -> Option<HWND> {
-    unsafe { FindWindowW(w!("ksuite"), title).ok() }
+/// For desktops that let nobody look at their screens, but have a tool of their own.
+fn ask_desktop(mode: Mode, wishes: Wishes) -> bool {
+    let shown = match native::asked(mode == Mode::Colour) {
+        Ok(Taken::Nothing) => return false,
+        Ok(Taken::Picture(shot)) if mode == Mode::Text => read_out(shot),
+        Ok(taken) => return took(taken, wishes),
+        Err(_) => note::Note::show("\u{E783}", "This desktop does not show its screen to programs", None, kit::window::quit),
+    };
+    shown.is_ok()
 }
 
-/// Takes what is still shown of the last picture off the screen, so that it is not on the next one.
-fn clear_screen() {
-    const PATIENCE: u32 = 300;
-    let mut was_there = false;
-    while let Some(card) = window(w!("ksnip card")).filter(|_| !was_there) {
-        was_there = true;
-        unsafe { SendMessageTimeoutW(card, WM_CLOSE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, PATIENCE, None) };
-    }
-    if was_there {
-        std::thread::sleep(std::time::Duration::from_millis(30));
-    }
-}
-
-fn choose(mode: Mode, wishes: Wishes) {
-    clear_screen();
-    // A window over such a game would throw it off the screen, so all of it is taken at once.
-    if mode != Mode::Film && kit::sight::stage() == kit::sight::Stage::Exclusive {
-        if let Ok(shot) = with_com(|| eye::still(kit::window::monitor_at(kit::window::pointer()))) {
-            Kept::new(shot, &wishes).wait();
-        }
-        return kit::window::quit();
-    }
-    let (desk, windows) = (Desk::take(), grab::windows());
-    let open = Choose::new(desk, windows, mode, wishes.clone(), move |taken| took(taken, wishes)).open();
-    if open.is_err() {
-        kit::window::quit();
-    }
-}
-
-fn took(taken: Taken, old: Wishes) {
+/// Returns true if there is something to wait for.
+fn took(taken: Taken, old: Wishes) -> bool {
     // The bar may have changed them.
     let wishes = Wishes { saves: old.saves, copies: old.copies, ..Wishes::load() };
-    let shown = match taken {
-        Taken::Nothing => return kit::window::quit(),
+    let goes = match taken {
+        Taken::Nothing => false,
         Taken::Folder => {
             let folder = wishes.pictures();
             let _ = std::fs::create_dir_all(&folder);
             save::start(&folder, None);
-            return kit::window::quit();
+            false
         }
-        Taken::Later(mode, seconds) => note::Clock::start(seconds, move |comes| if comes { choose(mode, Wishes { delay: 0, ..wishes }) } else { kit::window::quit() }),
-        Taken::Picture(shot) => show(What::Picture(Rc::new(Kept::new(shot, &wishes))), wishes),
+        Taken::Later(mode, seconds) => later(seconds, move || choose(mode, Wishes { delay: 0, ..wishes })),
+        Taken::Picture(shot) => show_picture(shot, &wishes.clone(), wishes).is_ok(),
         Taken::Colour(colour) => {
             let words = choose::hex(colour);
             kit::input::copy(&words);
-            note::Note::show("", format!("{words} copied"), Some(colour), kit::window::quit)
+            note::Note::show("", format!("{words} copied"), Some(colour), kit::window::quit).is_ok()
         }
-        Taken::Text(shot) => read_out(shot),
-        Taken::Film(area) if wishes.delay > 0 => note::Clock::start(wishes.delay, move |comes| if comes { film(area, wishes) } else { kit::window::quit() }),
-        Taken::Film(area) => return film(area, wishes),
+        Taken::Text(shot) => read_out(shot).is_ok(),
+        Taken::Film(area) if wishes.delay > 0 => later(wishes.delay, move || film(area, wishes)),
+        Taken::Film(area) => film(area, wishes),
     };
-    if shown.is_err() {
+    if !goes {
         kit::window::quit();
     }
+    goes
 }
 
-fn film(area: RECT, wishes: Wishes) {
-    let begun = film::Film::start(area, wishes.clone(), move |film| match film {
+/// Does it once the clock has counted down.
+fn later(seconds: u32, job: impl FnOnce() -> bool + 'static) -> bool {
+    let end = move |comes: bool| {
+        if !comes || !job() {
+            kit::window::quit();
+        }
+    };
+    note::Clock::start(seconds, end).is_ok()
+}
+
+fn film(area: RECT, wishes: Wishes) -> bool {
+    let kept = wishes.clone();
+    native::film(area, kept, move |film| match film {
         Some((path, shot)) => {
             if wishes.copies {
                 save::copy_file(&path);
@@ -193,10 +179,12 @@ fn film(area: RECT, wishes: Wishes) {
             let _ = show(What::Film(path, Rc::new(shot)), wishes);
         }
         None => kit::window::quit(),
-    });
-    if begun.is_err() {
-        kit::window::quit();
-    }
+    }).is_ok()
+}
+
+/// Keeps it as `how` says, and shows it.
+fn show_picture(shot: Shot, how: &Wishes, wishes: Wishes) -> windows::core::Result<()> {
+    show(What::Picture(Rc::new(Kept::new(shot, how))), wishes)
 }
 
 fn show(what: What, wishes: Wishes) -> windows::core::Result<()> {
@@ -206,7 +194,7 @@ fn show(what: What, wishes: Wishes) -> windows::core::Result<()> {
         kept.iter().for_each(|kept| kept.wait());
         let opened = match next {
             Next::Edit(kept) => edit::Edit::open((*kept.shot).clone(), kept.file().filter(|_| kept.is_saved.get())).is_ok(),
-            Next::Shorten(film) => shorten::Shorten::open(film, copies).is_ok(),
+            Next::Shorten(film) => native::shorten(film, copies),
             Next::Nothing => false,
         };
         if !opened {
@@ -223,18 +211,15 @@ fn read_out(shot: Shot) -> windows::core::Result<()> {
     });
     let (text, missed) = found.recv().unwrap_or_default();
     if text.is_empty() {
-        return note::Note::show("\u{E783}", "No text found there", None, kit::window::quit);
+        return note::Note::show("\u{E783}", native::text::nothing(), None, kit::window::quit);
     }
     kit::input::copy(&text);
     note::Note::show("\u{E73E}", format!("Copied{}: {text}", read::missing(missed)), None, kit::window::quit)
 }
 
 fn try_out(words: &[&str]) {
-    if let ["--film-for", seconds, x, y, w, h, out] = *words {
-        let [x, y, w, h] = [x, y, w, h].map(|n| n.parse::<i32>().unwrap_or(0));
-        let area = RECT { left: x, top: y, right: x + w, bottom: y + h };
-        let filmed = with_com(|| film::film_for(seconds.parse().unwrap_or(3.0), area, std::path::Path::new(out), &Wishes { microphone: false, ..Default::default() }));
-        std::process::exit(filmed.map_or_else(|problem| problem.code().0, |_| 0));
+    if native::try_film(words) {
+        return;
     }
     let ["--shot", what, w, h, scale, out] = *words else { return };
     let ([w, h], scale) = ([w, h].map(|n| n.parse::<i32>().unwrap_or(900)), scale.parse().unwrap_or(1.0f32));
@@ -252,10 +237,11 @@ fn try_out(words: &[&str]) {
         "card-film" => small(&|| card::picture(true, true)),
         "note" => small(&|| note::picture(false)),
         "clock" => small(&|| note::picture(true)),
-        "shorten" => small(&|| shorten::picture(w, h)),
         "edit" | "crop" | "ask" => small(&|| edit::picture(what, w, h)),
-        "film-sign" => small(&film::picture),
-        _ => return,
+        _ => match kit::scale::at(scale, || native::film_picture(what, w, h)) {
+            Some(canvas) => canvas,
+            None => return,
+        },
     };
     let _ = canvas.save(out);
 }

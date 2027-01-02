@@ -1,10 +1,7 @@
-//! The time in other cities. Which hour it is there comes from Windows, with its rules for summer time.
+//! The time in other cities. Which hour it is there comes from the system, with its rules for summer time.
 
-use std::collections::HashMap;
-use std::sync::OnceLock;
+use crate::hours;
 use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
-use windows::Win32::System::Time::*;
 
 /// Windows' names for zones, and who lives by them.
 const ZONES: [(&str, &str); 77] = [
@@ -143,37 +140,24 @@ pub fn find(words: &str) -> Vec<&'static str> {
     all.into_iter().map(|(_, city)| city).collect()
 }
 
+/// How many minutes have passed on a clock since some day long ago.
 fn minutes(time: &SYSTEMTIME) -> i64 {
-    let mut since = Default::default();
-    let _ = unsafe { SystemTimeToFileTime(time, &mut since) };
-    ((since.dwHighDateTime as i64) << 32 | since.dwLowDateTime as i64) / 600_000_000
+    day_number(time.wYear as i64, time.wMonth as i64, time.wDay as i64) * 24 * 60 + time.wHour as i64 * 60 + time.wMinute as i64
 }
 
-/// Every zone that Windows knows, by its name. Reading them goes through a hundred keys of the registry.
-fn zones() -> &'static HashMap<String, DYNAMIC_TIME_ZONE_INFORMATION> {
-    static ZONES: OnceLock<HashMap<String, DYNAMIC_TIME_ZONE_INFORMATION>> = OnceLock::new();
-    ZONES.get_or_init(|| {
-        let all = (0..).map_while(|i| {
-            let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
-            (unsafe { EnumDynamicTimeZoneInformation(i, &mut zone) } == 0).then_some(zone)
-        });
-        all.map(|zone| (String::from_utf16_lossy(zone.TimeZoneKeyName.split(|unit| *unit == 0).next().unwrap_or_default()), zone)).collect()
-    })
+/// Days since the first of January 1970. Years begin with March here, so that a leap day comes last.
+pub(crate) fn day_number(year: i64, month: i64, day: i64) -> i64 {
+    let (year, month) = (year - (month <= 2) as i64, (month + 9) % 12);
+    year * 365 + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + (month * 153 + 2) / 5 + day - 1 - 719_468
 }
 
 /// What clocks show now in one of Windows' zones.
 pub fn in_zone(name: &str) -> Option<There> {
-    let zone = zones().get(name)?;
-    let (there, here) = unsafe {
-        let mut there = SYSTEMTIME::default();
-        SystemTimeToTzSpecificLocalTimeEx(Some(zone), &GetSystemTime(), &mut there).ok()?;
-        (minutes(&there), minutes(&GetLocalTime()))
-    };
+    let now = hours::now();
+    let (there, here) = (minutes(&hours::in_zone(name, now)?), minutes(&hours::local(now)));
     const DAY: i64 = 24 * 60;
     let of_day = there.rem_euclid(DAY) as u16;
-    // Zones differ by quarters of an hour, but the clock may move on between the two readings.
-    let ahead = ((there - here) as f32 / 5.0).round() as i32 * 5;
-    Some(There { hour: of_day / 60, minute: of_day % 60, day: (there.div_euclid(DAY) - here.div_euclid(DAY)) as i32, ahead })
+    Some(There { hour: of_day / 60, minute: of_day % 60, day: (there.div_euclid(DAY) - here.div_euclid(DAY)) as i32, ahead: (there - here) as i32 })
 }
 
 #[cfg(test)]
@@ -186,6 +170,11 @@ mod tests {
             assert!(in_zone(zone).is_some(), "{zone}");
         }
         assert!(in_zone("Nowhere").is_none());
+    }
+
+    #[test]
+    fn days_are_counted_right() {
+        assert_eq!([(1970, 1, 1), (2000, 2, 29), (2000, 3, 1), (2027, 1, 1), (1969, 12, 31)].map(|(y, m, d)| day_number(y, m, d)), [0, 11016, 11017, 20819, -1]);
     }
 
     #[test]

@@ -6,30 +6,18 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
-use windows::core::{Result, GUID, HSTRING};
-use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::core::Result;
 
-/// Media Foundation counts in tenths of a microsecond.
+#[cfg(windows)]
+mod foundation;
+#[cfg(windows)]
+pub use foundation::*;
+
+#[cfg(not(windows))]
+pub use crate::linux::tape::*;
+
+/// Places in a recording are counted in tenths of a microsecond.
 pub const SECOND: i64 = 10_000_000;
-const SOUND: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
-
-/// Runs `job` while this thread may read and write films and sound.
-pub fn with_media<T>(job: impl FnOnce() -> Result<T>) -> Result<T> {
-    unsafe {
-        let is_ready = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
-        let result = MFStartup(MF_VERSION, MFSTARTUP_LITE).and_then(|()| {
-            let result = job();
-            let _ = MFShutdown();
-            result
-        });
-        if is_ready {
-            CoUninitialize();
-        }
-        result
-    }
-}
 
 /// A clock that stands still during pauses.
 pub struct Clock {
@@ -116,12 +104,15 @@ pub struct Mixer {
 impl Mixer {
     /// `frames` were heard up to `now`, counted in moments since the beginning.
     pub fn add(&mut self, source: usize, now: u64, frames: &[Frame]) {
-        /// Sound arrives in uneven lumps, but follows on without a break.
-        const SLACK: u64 = RATE as u64 / 15;
+        /// Sound arrives in uneven lumps, but follows on without a break. Only Windows leaves out what is silent.
+        const SLACK: u64 = RATE as u64 / if cfg!(windows) { 15 } else { 5 };
         let guess = now.saturating_sub(frames.len() as u64);
-        let start = self.ends[source].filter(|end| end.abs_diff(guess) < SLACK).unwrap_or(guess);
-        self.ends[source] = Some(start + frames.len() as u64);
-        for (i, frame) in frames.iter().enumerate().filter_map(|(i, frame)| Some(((start + i as u64).checked_sub(self.done)? as usize, frame))) {
+        let end = self.ends[source];
+        let start = end.filter(|end| end.abs_diff(guess) < SLACK).unwrap_or(guess);
+        // A device that counts too fast is never heard twice at once.
+        let heard = end.map_or(0, |end| end.saturating_sub(start)) as usize;
+        self.ends[source] = end.max(Some(start + frames.len() as u64));
+        for (i, frame) in frames.iter().enumerate().skip(heard).filter_map(|(i, frame)| Some(((start + i as u64).checked_sub(self.done)? as usize, frame))) {
             if self.ahead.len() <= i {
                 self.ahead.resize(i + 1, [0.0; 2]);
             }
@@ -141,152 +132,17 @@ impl Mixer {
     }
 }
 
-/// Sixteen bits for each side, as files have them. What is too loud bends instead of crackling.
+/// Sixteen bits, as files have them. What is too loud bends instead of crackling.
+pub fn bent(x: f32) -> i16 {
+    let bent = if x.abs() <= 0.8 { x } else { x.signum() * (0.8 + 0.2 * ((x.abs() - 0.8) / 0.2).tanh()) };
+    (bent * 32767.0) as i16
+}
+
 pub fn small(frames: &[Frame]) -> Vec<u8> {
-    let bend = |x: f32| if x.abs() <= 0.8 { x } else { x.signum() * (0.8 + 0.2 * ((x.abs() - 0.8) / 0.2).tanh()) };
-    frames.iter().flatten().flat_map(|x| ((bend(*x) * 32767.0) as i16).to_le_bytes()).collect()
+    frames.iter().flatten().flat_map(|x| bent(*x).to_le_bytes()).collect()
 }
-
-/// Sound as an encoder takes it, or as it lies in an M4A or MP4.
-pub fn sound_kind(kind: &GUID, bytes: u32) -> Result<IMFMediaType> {
-    unsafe {
-        let about = MFCreateMediaType()?;
-        about.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-        about.SetGUID(&MF_MT_SUBTYPE, kind)?;
-        about.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-        about.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-        about.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
-        about.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bytes)?;
-        if *kind == MFAudioFormat_PCM {
-            about.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4)?;
-        }
-        Ok(about)
-    }
-}
-
-/// Adds a stream of sound to a file. The number is what it is written to with.
-pub fn add_sound(writer: &IMFSinkWriter) -> Result<u32> {
-    /// The best that Windows' encoder makes: 86 MB an hour.
-    const BYTES: u32 = 24_000;
-    unsafe {
-        let stream = writer.AddStream(&sound_kind(&MFAudioFormat_AAC, BYTES)?)?;
-        writer.SetInputMediaType(stream, &sound_kind(&MFAudioFormat_PCM, RATE * 4)?, None)?;
-        Ok(stream)
-    }
-}
-
-/// Writes what is heard from a moment on.
-pub fn write_sound(writer: &IMFSinkWriter, stream: u32, frames: &[Frame], at: i64) -> Result<()> {
-    if frames.is_empty() {
-        return Ok(());
-    }
-    unsafe {
-        let sample = packed(&small(frames))?;
-        sample.SetSampleTime(at)?;
-        sample.SetSampleDuration(frames.len() as i64 * SECOND / RATE as i64)?;
-        writer.WriteSample(stream, &sample)
-    }
-}
-
-pub fn packed(bytes: &[u8]) -> Result<IMFSample> {
-    unsafe {
-        let buffer = MFCreateMemoryBuffer(bytes.len() as u32)?;
-        let mut to = std::ptr::null_mut();
-        buffer.Lock(&mut to, None, None)?;
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
-        buffer.Unlock()?;
-        buffer.SetCurrentLength(bytes.len() as u32)?;
-        let sample = MFCreateSample()?;
-        sample.AddBuffer(&buffer)?;
-        Ok(sample)
-    }
-}
-
-/// A file of sound that is being written, an M4A by its name.
-pub struct Tape {
-    writer: IMFSinkWriter,
-    stream: u32,
-    frames: u64,
-}
-
-impl Tape {
-    pub fn create(path: &Path) -> Result<Self> {
-        unsafe {
-            let writer = MFCreateSinkWriterFromURL(&HSTRING::from(path), None, None)?;
-            let stream = add_sound(&writer)?;
-            writer.BeginWriting()?;
-            Ok(Self { writer, stream, frames: 0 })
-        }
-    }
-
-    pub fn add(&mut self, frames: &[Frame]) -> Result<()> {
-        write_sound(&self.writer, self.stream, frames, self.frames as i64 * SECOND / RATE as i64)?;
-        self.frames += frames.len() as u64;
-        Ok(())
-    }
-
-    /// How many moments are on it.
-    pub fn frames(&self) -> u64 {
-        self.frames
-    }
-
-    pub fn finish(self) -> Result<()> {
-        unsafe { self.writer.Finalize() }
-    }
-}
-
-/// The sound of a file, ready for a speaker.
-pub struct Played(IMFSourceReader);
 
 impl Played {
-    pub fn open(path: &Path) -> Result<Self> {
-        unsafe {
-            let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path), None)?;
-            reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
-            reader.SetStreamSelection(SOUND, true)?;
-            let wanted = MFCreateMediaType()?;
-            wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-            wanted.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
-            wanted.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2)?;
-            wanted.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-            reader.SetCurrentMediaType(SOUND, None, &wanted)?;
-            Ok(Self(reader))
-        }
-    }
-
-    pub fn long(&self) -> i64 {
-        let long = unsafe { self.0.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION) };
-        long.ok().and_then(|long| u64::try_from(&long).ok()).unwrap_or(0) as i64
-    }
-
-    /// Goes to a moment and hands over what is heard around it.
-    pub fn go(&self, to: i64) -> Result<Option<(i64, Vec<Frame>)>> {
-        unsafe { self.0.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(to))? };
-        self.next()
-    }
-
-    /// What is heard next, and when.
-    pub fn next(&self) -> Result<Option<(i64, Vec<Frame>)>> {
-        loop {
-            let (mut flags, mut at, mut sample) = (0, 0, None);
-            unsafe {
-                self.0.ReadSample(SOUND, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample))?;
-                let Some(sample) = sample else {
-                    if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                        return Ok(None);
-                    }
-                    continue;
-                };
-                let buffer = sample.ConvertToContiguousBuffer()?;
-                let (mut first, mut long) = (std::ptr::null_mut(), 0);
-                buffer.Lock(&mut first, None, Some(&mut long))?;
-                let frames = std::slice::from_raw_parts(first.cast::<Frame>(), long as usize / size_of::<Frame>()).to_vec();
-                buffer.Unlock()?;
-                return Ok(Some((at, frames)));
-            }
-        }
-    }
-
     /// Hands everything between two moments to `take`, until that returns false.
     pub fn between(&self, from: i64, to: i64, mut take: impl FnMut(&[Frame]) -> Result<bool>) -> Result<()> {
         /// Right after a jump the decoder lacks what came before, and is too loud for a moment.
@@ -354,6 +210,13 @@ mod tests {
         let all = mixer.take(60_000);
         assert_eq!((all[0], all[49], all[50], all[39_899], all[39_900]), ([0.3; 2], [0.3; 2], [0.0; 2], [0.0; 2], [0.1; 2]));
         assert!(mixer.take(10).is_empty());
+        // One that is far ahead of the clock has to wait for it.
+        let mut mixer = Mixer::default();
+        mixer.add(0, 20_000, &[[0.5; 2]; 20_000]);
+        mixer.add(0, 10_000, &[[0.5; 2]; 1000]);
+        mixer.add(0, 20_500, &[[0.5; 2]; 1000]);
+        let all = mixer.take(21_000);
+        assert!(all[..20_500].iter().all(|frame| *frame == [0.5; 2]));
     }
 
     #[test]
@@ -377,7 +240,7 @@ mod tests {
 
     #[test]
     fn what_is_written_is_read_again() {
-        let path = std::env::temp_dir().join(format!("kit tape {}.m4a", std::process::id()));
+        let path = std::env::temp_dir().join(format!("kit tape {}.{}", std::process::id(), ENDINGS[0]));
         with_media(|| {
             let mut tape = Tape::create(&path)?;
             let tone = |loud: f32| (0..RATE as usize / 10).map(|i| [loud * (i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin(); 2]).collect::<Vec<Frame>>();

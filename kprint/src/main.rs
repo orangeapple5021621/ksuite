@@ -3,6 +3,12 @@
 //! Shows how something will look on paper, and prints it: `kprint [--name NAME] [--font FONT] [--once] FILE...`, or a folder with drawings
 //! of whole sheets.
 
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod native;
 mod page;
 mod printer;
 mod view;
@@ -10,7 +16,6 @@ mod work;
 mod worker;
 
 use std::path::{Path, PathBuf};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use worker::Job;
 
 #[derive(Default, PartialEq, Debug)]
@@ -63,7 +68,7 @@ fn main() {
             return;
         }
     }
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    native::begin();
     let wish = read(words.into_iter());
     if wish.files.is_empty() {
         return;
@@ -90,6 +95,6 @@ mod tests {
         let words = |text: &str| read(text.split(' ').map(String::from));
         let wish = words("--name Letter --once a.png b.png");
         assert_eq!((wish.name.as_str(), wish.once, wish.files.len()), ("Letter", true, 2));
-        assert_eq!(words(r"C:\x\a.txt --font Arial --unknown"), Wish { name: "a.txt".into(), font: "Arial".into(), printer: String::new(), once: false, files: vec![r"C:\x\a.txt".into()] });
+        assert_eq!(words("/x/a.txt --font Arial --unknown"), Wish { name: "a.txt".into(), font: "Arial".into(), printer: String::new(), once: false, files: vec!["/x/a.txt".into()] });
     }
 }

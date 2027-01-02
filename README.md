@@ -12,6 +12,9 @@ springs, and does nothing at all while nothing moves. All of it is sharp at ever
 or later, and takes about 420 MB. On Windows 10 it installs Kcord alone, on any 64-bit processor. The file is not signed, so Windows says "Windows protected your PC" the first time: choose
 "More info", then "Run anyway". Or build it yourself, see below.
 
+**On Linux** (Mint, Arch, Hyprland, KDE and others), 16 of the programs, among them the bar, Start, Files and Settings, come as packages
+at the same place. There they replace nothing. See [K Suite on Linux](linux/README.md).
+
 It changes a lot: it takes the place of the taskbar, Start, Explorer's windows, Settings and more, removes Edge, the Xbox app and
 other extras, and turns off ads and reports to Microsoft. Updates and virus protection stay on. Every part has a switch in
 Settings. Settings > Apps > "K Suite" removes it again, and Windows gets its own programs and settings back; the extras are in the

@@ -7,10 +7,14 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-[dependencies]
+[target.'cfg(not(windows))'.dependencies]
+ksuite-names = { workspace = true }
+kit = { workspace = true, features = ["icons"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-core = "0.62.2"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",
@@ -24,6 +28,6 @@ features = [
   "Win32_UI_WindowsAndMessaging",
 ]
 
-[dev-dependencies.windows]
+[target.'cfg(windows)'.dev-dependencies.windows]
 workspace = true
 features = ["Win32_System_Registry", "Win32_UI_Controls_Dialogs"]

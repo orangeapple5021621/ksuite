@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DFE2E9"/></linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8D95A6"/><stop offset="1" stop-color="#4A4D57"/></linearGradient>
+    <linearGradient id="bright" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C9CED8"/><stop offset="1" stop-color="#7D8494"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFA24D"/><stop offset="1" stop-color="#F26A0A"/></linearGradient>
+  </defs>
+  <rect fill="url(#white)" x="8" y="12" width="98" height="80" rx="10"/>
+  <rect fill="none" stroke="#A9AFBB" stroke-width="5" stroke-dasharray="10 7" stroke-linecap="round" x="21" y="25" width="72" height="54" rx="4"/>
+  <path fill="url(#steel)" d="M48 30c-4 9-2 16 2 22l33 42 8-7z"/>
+  <path fill="url(#bright)" d="M113 30c4 9 2 16-2 22L78 94l-8-7z"/>
+  <circle fill="#2F323A" cx="80.500" cy="76" r="3.500"/>
+  <circle fill="none" stroke="url(#orange)" stroke-width="9" cx="62" cy="101" r="13.500"/>
+  <circle fill="none" stroke="url(#orange)" stroke-width="9" cx="99" cy="101" r="13.500"/>
+</svg>

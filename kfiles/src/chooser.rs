@@ -1,18 +1,14 @@
-//! Asks which program should open a file, all files of a kind, or an address, where Windows would ask itself.
+//! Asks which program should open a file, all files of a kind, or an address, where the system would ask itself.
 
-use crate::openers::{self, Program, Programs};
-use crate::shell;
+use crate::deeds::{finish_opening, say};
+use crate::native::openers::{self, Program, Programs};
 use kit::address::{self, Address, Choice, Way};
 use kit::window::key_down;
 use kit::{theme, Align, Button, Canvas, Event, Hit, Rect, Scroll, Spring, Sprite, Style, Text, Win};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use windows::core::*;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const WIDE: i32 = 440;
@@ -77,7 +73,7 @@ enum Row {
     Ask,
     /// Shows the programs that are made for something else.
     More,
-    /// A program that Windows has not heard of.
+    /// A program that the system has not heard of.
     Look,
     /// Somewhere a program for it can be found.
     Get(String),
@@ -133,7 +129,7 @@ struct Chooser {
 
 impl Chooser {
     fn for_file(file: PathBuf) -> Self {
-        let kind = file.extension().map(|kind| format!(".{}", kind.to_string_lossy().to_lowercase())).unwrap_or_default();
+        let kind = openers::kind_of(&file);
         let (mut programs, mut about) = (openers::all(&kind), file.file_name().unwrap_or_default().to_string_lossy().into_owned());
         if let Some((words, like)) = inside(&start_of(&file)).filter(|_| programs.able.is_empty()) {
             about += &format!("  \u{B7}  Inside it is {words}.");
@@ -141,12 +137,12 @@ impl Chooser {
                 programs = openers::all(like);
             }
         }
-        let can_keep = !kind.is_empty() && !kit::app::is_chosen(&kind);
+        let can_keep = !kind.is_empty() && openers::can_keep(&kind);
         Self { what: What::File(file), can_keep, ..Self::new("Open with".into(), about, kind, programs) }
     }
 
     fn for_kind(kind: String) -> Self {
-        let (programs, is_file) = (openers::all(&kind), kind.starts_with('.'));
+        let (programs, is_file) = (openers::all(&kind), openers::is_of_files(&kind));
         let mut new = Self { always: true, ..Self::new(String::new(), "From now on".into(), kind, programs) };
         new.title = format!("Open {} with", new.those);
         if !is_file {
@@ -186,7 +182,7 @@ impl Chooser {
         rows.extend((!unable.is_empty()).then_some(Row::More));
         rows.push(Row::Look);
         rows.extend(kit::sibling("kget.exe").map(Row::Get));
-        let those = if kind.starts_with('.') { format!("{kind} files") } else { address::named(&kind) };
+        let those = if openers::is_of_files(&kind) { openers::those(&kind) } else { address::named(&kind) };
         Self {
             what: What::Kind,
             title,
@@ -222,14 +218,14 @@ impl Chooser {
                         self.rows.splice(at..=at, more.into_iter().map(Row::of));
                     }
                     Row::Look => {
-                        if let Some(program) = look(win) {
+                        if let Some(program) = openers::look(win) {
                             self.rows.insert(0, Row::of(Program::File(program)));
                             self.at = 0;
                             self.scroll.go(0.0);
                         }
                     }
                     Row::Get(get) => {
-                        let _ = std::process::Command::new(get).spawn();
+                        let _ = kit::begin(&mut std::process::Command::new(get));
                         kit::window::quit();
                     }
                 }
@@ -260,14 +256,14 @@ impl Chooser {
             What::Kind => true,
         };
         if !opens {
-            return shell::say("It does not start", &format!("{name} could not be started."));
+            return say("It does not start", &format!("{name} could not be started."));
         }
-        if !self.kind.starts_with('.') {
+        if !openers::is_of_files(&self.kind) {
             return program.choice(&self.kind).map_or_else(kit::window::quit, |choice| self.keep(choice));
         }
         let is_kept = !self.always || program.always(&self.kind);
         if !is_kept {
-            self.regret();
+            openers::regret(&self.kind, matches!(self.what, What::File(_)));
         }
         kit::window::quit();
     }
@@ -278,22 +274,6 @@ impl Chooser {
             choice.keep(&self.kind);
         }
         kit::window::quit();
-    }
-
-    /// For some kinds Windows only takes the word of its own Settings, and does not say so before.
-    fn regret(&self) {
-        let kind = &self.kind;
-        if matches!(self.what, What::File(_)) {
-            return shell::say("Only this once", &format!("Windows keeps to something else for {kind} files."));
-        }
-        let title = "Windows guards this kind";
-        match kit::sibling("kshell.exe").filter(|_| kit::pages::has_windows_settings()) {
-            Some(bar) => {
-                shell::say(title, &format!("Its own page opens now. Type {kind} there to change what opens these files."));
-                let _ = std::process::Command::new(bar).args(["--open", "windows:defaultapps", "open"]).spawn();
-            }
-            None => shell::say(title, &format!("To change what opens {kind} files, bring Windows' own Settings back in Settings under Look, choose there and remove them again. Your choice stays.")),
-        }
     }
 
     /// Goes to a row and brings it into view.
@@ -314,21 +294,6 @@ impl Chooser {
 
     fn at(&self, x: f32, y: f32) -> Option<Hot> {
         self.hot.iter().rev().find(|(area, _)| area.has(x, y)).map(|(_, hot)| *hot)
-    }
-}
-
-/// Asks for the file of a program.
-fn look(win: Win) -> Option<PathBuf> {
-    unsafe {
-        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Programs"), pszSpec: w!("*.exe") }]).ok()?;
-        let start: IShellItem = SHGetKnownFolderItem(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None).ok()?;
-        dialog.SetDefaultFolder(&start).ok()?;
-        dialog.Show(Some(win.hwnd)).ok()?;
-        let path = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let text = path.to_string();
-        CoTaskMemFree(Some(path.0.cast()));
-        text.ok().map(PathBuf::from)
     }
 }
 
@@ -488,7 +453,7 @@ pub fn show_address(address: Address) {
         Some(choice) if follow(&address, &choice) => {
             // Nothing else would show that something has happened.
             if choice == Choice::Way(Way::Copy) {
-                shell::say("It is copied", &address.essence());
+                say("It is copied", &address.essence());
             }
         }
         _ => bring(Chooser::for_address(address)),
@@ -520,7 +485,7 @@ fn bring(chooser: Chooser) {
     win.show(SW_SHOWNORMAL);
     win.focus();
     kit::window::run();
-    shell::finish_opening();
+    finish_opening();
 }
 
 /// How it looks, for checks.

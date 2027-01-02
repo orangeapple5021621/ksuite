@@ -2,28 +2,28 @@
 //! background and ways to put windows side by side.
 
 use crate::bar::Shared;
+#[cfg(windows)]
+use crate::screens;
 use crate::status::{self, Channel, Order, MONTHS};
-use crate::host::slate::Icon;
-use crate::tray::{self, Click};
-use crate::running::{self, Task};
-use crate::{apps, clocks, screens, snap, spawn, volume, wallpaper};
+use crate::tray::{self, Click, Icon};
+use crate::{apps, clocks, spawn, volume, wallpaper};
 use kit::window::{pointer, trim_memory};
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Color, Event, Rect, Spring, Sprite, Style, Text, View, Win};
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Globalization::{GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
-use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const OPEN: u32 = WM_APP + 7;
 pub const ATTACH: u32 = WM_APP + 8;
 const TRAY: u32 = WM_APP + 41;
 
-/// The size of one layout, the room between two, and the line above them.
-const LAYOUT: (f32, f32) = (116.0, 72.0);
-const LAYOUT_GAP: f32 = 14.0;
-const HEAD: f32 = 50.0;
+#[cfg(not(windows))]
+#[path = "linux/flyout.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "windows/flyout.rs"]
+mod native;
 
 /// Space around the card for its shadow.
 const MARGIN: f32 = 28.0;
@@ -37,12 +37,24 @@ pub enum Kind {
     Sound,
     Wallpapers,
     Power,
-    Screens,
     Tray,
+    #[cfg(windows)]
+    Screens,
+    #[cfg(windows)]
     Layouts,
 }
 
-const KINDS: [Kind; 7] = [Kind::Calendar, Kind::Sound, Kind::Wallpapers, Kind::Power, Kind::Screens, Kind::Tray, Kind::Layouts];
+const KINDS: &[Kind] = &[
+    Kind::Calendar,
+    Kind::Sound,
+    Kind::Wallpapers,
+    Kind::Power,
+    Kind::Tray,
+    #[cfg(windows)]
+    Kind::Screens,
+    #[cfg(windows)]
+    Kind::Layouts,
+];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hot {
@@ -61,9 +73,11 @@ enum Hot {
     Slider(usize),
     Wallpaper(usize),
     Power(usize),
-    Screens(usize),
     Tray(usize),
+    #[cfg(windows)]
+    Screens(usize),
     /// Which layout, and which part of it.
+    #[cfg(windows)]
     Part(usize, usize),
 }
 
@@ -71,6 +85,7 @@ static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 pub fn create() -> Result<Win> {
     let win = Win::overlay("kshell flyout", WS_EX_TOPMOST, Box::new(Flyout::default()))?;
+    win.be_brief(true);
     WINDOW.store(win.hwnd.0 as isize, Relaxed);
     Ok(win)
 }
@@ -81,6 +96,7 @@ pub fn open(kind: Kind, at: POINT) {
     win.post(OPEN, kind as usize, (at.y as isize) << 32 | at.x as u32 as isize);
 }
 
+#[cfg(windows)]
 pub fn open_in_the_middle(kind: Kind) {
     let area = kit::window::monitor_at_cursor();
     open(kind, POINT { x: area.centre().0 as i32, y: area.y as i32 });
@@ -115,11 +131,8 @@ pub struct Flyout {
     /// The row that waits for a second click, or that is in use already.
     confirming: Option<usize>,
     programs: Vec<(Icon, String)>,
-    /// The windows that still have no place, the next one first, and the layout that is being filled with them.
-    windows: Vec<Task>,
-    filling: Option<(usize, Vec<usize>)>,
-    first: Option<HWND>,
-    is_tall: bool,
+    #[cfg(windows)]
+    own: native::Own,
     anchor: POINT,
 }
 
@@ -129,12 +142,14 @@ impl Flyout {
             Kind::Calendar => (292.0, 322.0 + if self.lines() == 0 { 0.0 } else { 14.0 + self.lines() as f32 * 30.0 }),
             Kind::Sound => (320.0, 150.0 + self.channels.len() as f32 * 44.0),
             Kind::Power => (200.0, 16.0 + POWER_ORDER.len() as f32 * 40.0),
+            #[cfg(windows)]
             Kind::Screens => (232.0, 16.0 + screens::WAYS.len() as f32 * 40.0),
             Kind::Tray => {
                 let count = self.programs.len().max(1);
                 (16.0 + count.div_ceil(COLUMN) as f32 * 244.0, 16.0 + count.min(COLUMN) as f32 * 40.0)
             }
-            Kind::Layouts => (LAYOUT.0 * 3.0 + LAYOUT_GAP * 2.0 + PAD * 2.0, HEAD + LAYOUT.1 * 2.0 + LAYOUT_GAP + PAD),
+            #[cfg(windows)]
+            Kind::Layouts => native::LAYOUTS,
             Kind::Wallpapers => {
                 let columns = self.pictures.len().clamp(1, 5) as f32;
                 let rows = self.pictures.len().div_ceil(5).max(1) as f32;
@@ -160,12 +175,11 @@ impl Flyout {
             }
             Kind::Sound => self.channels = status::mixer().unwrap_or_default(),
             Kind::Wallpapers => self.pictures = wallpaper::thumbnails(),
+            #[cfg(windows)]
             Kind::Screens => self.confirming = screens::now(),
             Kind::Tray => self.programs = programs(),
-            Kind::Layouts => {
-                self.windows = running::list().into_iter().filter(|task| snap::is_flexible(task.window)).collect();
-                self.is_tall = self.windows.first().is_some_and(|task| snap::is_tall(task.window));
-            }
+            #[cfg(windows)]
+            Kind::Layouts => self.own = native::Own::new(),
             Kind::Power => {}
         }
         self.open.to = 1.0;
@@ -204,7 +218,7 @@ impl Flyout {
         match which.checked_sub(1) {
             None => volume::set(level),
             Some(channel) => {
-                let _ = unsafe { self.channels[channel].control.SetMasterVolume(level, std::ptr::null()) };
+                self.channels[channel].set(level);
             }
         }
     }
@@ -231,22 +245,19 @@ impl Flyout {
             }
             Hot::Slider(_) => {}
             // It leaves by itself once the program shows something.
-            Hot::Tray(i) => self.click(i, Click::Left),
+            Hot::Tray(i) => self.click(win, i, Click::Left),
             Hot::Wallpaper(i) => {
                 spawn(&["--wallpaper", &self.pictures[i].0]);
                 self.close(win);
             }
+            #[cfg(windows)]
             Hot::Screens(i) => {
                 spawn(&["--screens", screens::WAYS[i].1]);
                 return self.close(win);
             }
+            #[cfg(windows)]
             Hot::Part(layout, part) => {
-                self.put(layout, part);
-                let is_full = self.filling.as_ref().is_some_and(|(layout, used)| used.len() == snap::LAYOUTS[*layout].len());
-                if is_full || self.windows.is_empty() {
-                    if let Some(first) = self.first {
-                        kit::window::switch_to(first);
-                    }
+                if self.put(layout, part) {
                     return self.close(win);
                 }
             }
@@ -254,7 +265,7 @@ impl Flyout {
             Hot::Power(i) => {
                 let row = POWER_ORDER[i];
                 if row == 2 || row == 3 || self.confirming == Some(i) {
-                    spawn(&["--open", apps::POWER[row].1, "open"]);
+                    native::leave(row);
                     return self.close(win);
                 }
                 self.confirming = Some(i);
@@ -280,8 +291,10 @@ impl Flyout {
             Kind::Sound => self.sound(c, &mut text, card, seen),
             Kind::Wallpapers => self.wallpapers(c, card, seen),
             Kind::Power => self.power(c, &mut text, card, seen),
+            #[cfg(windows)]
             Kind::Screens => self.screens(c, &mut text, card, seen),
             Kind::Tray => self.tray(c, &mut text, card, seen),
+            #[cfg(windows)]
             Kind::Layouts => self.layouts(c, &mut text, card, seen),
         });
         self.text = Some(text);
@@ -297,10 +310,10 @@ impl Flyout {
     }
 
     fn calendar(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
-        let now = unsafe { GetLocalTime() };
+        let now = kit::clock::local(kit::clock::now());
         let months = now.wYear as i32 * 12 + now.wMonth as i32 - 1 + self.month;
         let (year, month) = (months.div_euclid(12), months.rem_euclid(12) as u32);
-        let first_day = first_day_of_week();
+        let first_day = native::first_day_of_week();
         let title = format!("{} {year}", MONTHS[month as usize]);
         let top = card.y + 30.0;
         text.draw(c, &title, Style::ui(15.0, 650), (card.x + PAD + 4.0, top), Align::Left, theme::ink().fade(seen));
@@ -387,7 +400,7 @@ impl Flyout {
         let level = if status.muted { 0.0 } else { status.volume };
         self.slider(c, text, card, y + 62.0, "Volume", level, 0, seen);
         for i in 0..self.channels.len() {
-            let level = unsafe { self.channels[i].control.GetMasterVolume() }.unwrap_or(0.0);
+            let level = self.channels[i].level();
             let name = self.channels[i].name.clone();
             self.slider(c, text, card, y + 106.0 + i as f32 * 44.0, &name, level, i + 1, seen);
         }
@@ -422,15 +435,9 @@ impl Flyout {
 
     fn power(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
         for (i, entry) in POWER_ORDER.iter().enumerate() {
-            let (name, _, glyph, _) = apps::POWER[*entry];
+            let (name, glyph) = (apps::POWER[*entry].0, apps::POWER[*entry].2);
             let sure = self.confirming == Some(i);
             self.row(c, text, card, i, (glyph, if sure { "Click again" } else { name }), sure.then(theme::danger), Hot::Power(i), seen);
-        }
-    }
-
-    fn screens(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
-        for (i, (name, _, glyph)) in screens::WAYS.iter().enumerate() {
-            self.row(c, text, card, i, (glyph, name), (self.confirming == Some(i)).then(theme::accent), Hot::Screens(i), seen);
         }
     }
 
@@ -453,68 +460,9 @@ impl Flyout {
         }
     }
 
-    /// Gives the next window that part of the screen. Those after it can have the other parts.
-    fn put(&mut self, layout: usize, part: usize) {
-        if self.windows.is_empty() {
-            return;
-        }
-        let window = self.windows.remove(0).window;
-        snap::lay_into(window, self.share(layout, part));
-        self.first.get_or_insert(window);
-        self.filling.get_or_insert((layout, Vec::new())).1.push(part);
-        self.over = None;
-    }
-
-    fn share(&self, layout: usize, part: usize) -> [f32; 4] {
-        let share = snap::LAYOUTS[layout][part];
-        if self.is_tall { snap::on_its_side(share) } else { share }
-    }
-
-    fn layouts(&mut self, c: &mut Canvas, text: &mut Text, card: Rect, seen: f32) {
-        let Some(task) = self.windows.first().cloned() else {
-            text.draw(c, "No window that could be moved", Style::ui(12.5, 500), card.centre(), Align::Centre, theme::muted().fade(seen));
-            return;
-        };
-        let (left, y) = (card.x + PAD, card.y + HEAD / 2.0);
-        if let Some(icon) = task.icon() {
-            c.sprite(&icon, Rect::around(left + 11.0, y, 22.0, 22.0), seen);
-        }
-        let asks = if self.filling.is_some() { "Where should this one go?" } else { "" };
-        let wide = if asks.is_empty() { 0.0 } else { text.draw(c, asks, Style::ui(12.0, 450), (card.right() - PAD, y - 0.5), Align::Right, theme::muted().fade(seen)) + 12.0 };
-        text.draw_fit(c, &task.title, Style::ui(13.0, 600), (left + 32.0, y - 0.5), card.w - PAD * 2.0 - 32.0 - wide, theme::ink().fade(seen));
-        let area = Rect { y: card.y + HEAD, h: card.h - HEAD - PAD, x: left, w: card.w - PAD * 2.0 };
-        match self.filling.clone() {
-            Some((layout, used)) => {
-                let wide = area.h * LAYOUT.0 / LAYOUT.1;
-                self.layout(c, layout, &used, Rect { x: area.centre().0 - wide / 2.0, w: wide, ..area }, seen);
-            }
-            None => (0..snap::LAYOUTS.len()).for_each(|i| {
-                let at = ((i % 3) as f32 * (LAYOUT.0 + LAYOUT_GAP), (i / 3) as f32 * (LAYOUT.1 + LAYOUT_GAP));
-                self.layout(c, i, &[], Rect::new(area.x + at.0, area.y + at.1, LAYOUT.0, LAYOUT.1), seen);
-            }),
-        }
-    }
-
-    fn layout(&mut self, c: &mut Canvas, layout: usize, used: &[usize], area: Rect, seen: f32) {
-        for part in 0..snap::LAYOUTS[layout].len() {
-            let [x, y, w, h] = self.share(layout, part);
-            let tile = Rect::new(area.x + area.w * x, area.y + area.h * y, area.w * w, area.h * h).inset(1.5);
-            let hot = Hot::Part(layout, part);
-            let color = match () {
-                _ if used.contains(&part) => theme::accent().fade(0.35),
-                _ if self.over == Some(hot) => theme::accent(),
-                _ => theme::shade(26),
-            };
-            c.fill(tile, 5.0, color.fade(seen));
-            if !used.contains(&part) {
-                self.hot.push((tile, hot));
-            }
-        }
-    }
-
-    fn click(&self, i: usize, click: Click) {
+    fn click(&self, win: Win, i: usize, click: Click) {
         if let Some((icon, _)) = self.programs.get(i) {
-            tray::click(icon.line, click, pointer());
+            tray::click(win, icon, click, pointer());
         }
     }
 
@@ -534,7 +482,7 @@ impl Flyout {
 
     /// The arrow keys walk through what there is to choose.
     fn walk(&mut self, down: bool) {
-        let all: Vec<Hot> = self.hot.iter().map(|(_, hot)| *hot).filter(|hot| matches!(hot, Hot::Power(_) | Hot::Screens(_) | Hot::Tray(_) | Hot::Part(..))).collect();
+        let all: Vec<Hot> = self.hot.iter().map(|(_, hot)| *hot).filter(|hot| is_listed(hot)).collect();
         let now = all.iter().position(|hot| Some(*hot) == self.over);
         self.over = match now {
             _ if all.is_empty() => return,
@@ -586,12 +534,12 @@ impl View for Flyout {
             }
             Event::Double(x, y) if self.kind == Kind::Tray => {
                 if let Some((_, Hot::Tray(i))) = self.at(x, y) {
-                    self.click(i, Click::Double);
+                    self.click(win, i, Click::Double);
                 }
             }
             Event::Up(Button::Right, x, y) => {
                 if let Some((_, Hot::Tray(i))) = self.at(x, y) {
-                    self.click(i, Click::Right);
+                    self.click(win, i, Click::Right);
                 }
             }
             Event::Down(Button::Left, x, y) | Event::Double(x, y) => {
@@ -627,6 +575,7 @@ impl View for Flyout {
                 self.walk(key == 40);
                 win.redraw();
             }
+            #[cfg(windows)]
             Event::Key(key @ (37 | 39)) if self.kind == Kind::Layouts => {
                 self.walk(key == 39);
                 win.redraw();
@@ -657,17 +606,20 @@ impl Flyout {
     }
 }
 
+/// Whether the arrow keys lead to it.
+fn is_listed(hot: &Hot) -> bool {
+    match hot {
+        Hot::Power(_) | Hot::Tray(_) => true,
+        #[cfg(windows)]
+        Hot::Screens(_) | Hot::Part(..) => true,
+        _ => false,
+    }
+}
+
 fn programs() -> Vec<(Icon, String)> {
     let mut all: Vec<(Icon, String)> = tray::icons().into_iter().map(|icon| (tray::name(&icon), icon)).map(|(name, icon)| (icon, name)).collect();
     all.sort_by_key(|(_, name)| name.to_lowercase());
     all
-}
-
-fn first_day_of_week() -> u32 {
-    let mut value = [0u16; 4];
-    unsafe { GetLocaleInfoEx(None, LOCALE_IFIRSTDAYOFWEEK, Some(&mut value)) };
-    // Windows counts from Monday, the calendar from Sunday.
-    (value[0].saturating_sub(b'0' as u16) as u32 + 1) % 7
 }
 
 /// 0 is Sunday (Sakamoto's method).
@@ -692,7 +644,17 @@ pub fn shot(kind: usize, hub: Shared, path: &str) -> std::io::Result<()> {
     let mut flyout = Flyout { hub: Some(hub), ..Default::default() };
     flyout.prepare(KINDS[kind.min(KINDS.len() - 1)]);
     flyout.open = Spring::at(1.0);
-    flyout.over = Some([Hot::Later, Hot::Play, Hot::Wallpaper(1), Hot::Power(1), Hot::Screens(0), Hot::Tray(1), Hot::Part(3, 1)][kind.min(KINDS.len() - 1)]);
+    flyout.over = Some(match flyout.kind {
+        Kind::Calendar => Hot::Later,
+        Kind::Sound => Hot::Play,
+        Kind::Wallpapers => Hot::Wallpaper(1),
+        Kind::Power => Hot::Power(1),
+        Kind::Tray => Hot::Tray(1),
+        #[cfg(windows)]
+        Kind::Screens => Hot::Screens(0),
+        #[cfg(windows)]
+        Kind::Layouts => Hot::Part(3, 1),
+    });
     let (w, h) = flyout.size();
     let mut canvas = Canvas::new((w + MARGIN * 2.0) as i32, (h + MARGIN * 2.0) as i32);
     flyout.draw(&mut canvas);
@@ -709,26 +671,5 @@ mod tests {
         assert_eq!(weekday(2024, 2, 29), 4);
         assert_eq!(weekday(2000, 1, 1), 6);
         assert_eq!((days_in(2024, 2), days_in(2100, 2), days_in(2000, 2), days_in(2026, 12)), (29, 28, 29, 31));
-    }
-
-    /// `cargo test --release -p kshell cost -- --ignored --nocapture`
-    #[test]
-    #[ignore = "a measurement, not a check"]
-    fn flyout_cost() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
-        for kind in KINDS {
-            let mut flyout = Flyout { hub: Some(crate::bar::sample()), ..Default::default() };
-            let begin = std::time::Instant::now();
-            flyout.prepare(kind);
-            let ready = begin.elapsed();
-            let (w, h) = flyout.size();
-            let mut canvas = Canvas::new((w + MARGIN * 2.0) as i32, (h + MARGIN * 2.0) as i32);
-            flyout.draw(&mut canvas);
-            let first = begin.elapsed();
-            flyout.open.jump(1.0);
-            let begin = std::time::Instant::now();
-            (0..100).for_each(|_| flyout.draw(&mut canvas));
-            println!("{kind:?}: ready after {ready:.1?}, first frame after {first:.1?}, then {:.1?} a frame", begin.elapsed() / 100);
-        }
     }
 }

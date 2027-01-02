@@ -2,15 +2,22 @@
 //! clicked, so watching costs nothing.
 
 pub use kit::mullvad::Tunnel;
-use std::ffi::c_void;
+use kit::Win;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
-use windows::Win32::Foundation::*;
-use windows::Win32::NetworkManagement::IpHelper::{NotifyIpInterfaceChange, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE};
-use windows::Win32::Networking::WinSock::AF_UNSPEC;
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::WM_APP;
+
+#[cfg(not(windows))]
+#[path = "linux/vpn.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "windows/vpn.rs"]
+mod native;
+
+pub use native::open_app;
 
 pub const CHANGED: u32 = WM_APP + 12;
 
@@ -31,11 +38,6 @@ pub fn toggle() {
     order(Order::Toggle);
 }
 
-/// Opens Mullvad's own window, for everything beyond on and off.
-pub fn open_app() {
-    crate::spawn(&["--run", &kit::mullvad::app().to_string_lossy()]);
-}
-
 fn order(order: Order) {
     if let Some(orders) = &*ORDERS.lock().unwrap() {
         let _ = orders.send(order);
@@ -52,12 +54,11 @@ pub fn watch(target: HWND) {
     let target = target.0 as isize;
     let tell = move |state: Tunnel| {
         if STATE.swap(state as u8, Relaxed) != state as u8 {
-            let _ = unsafe { PostMessageW(Some(HWND(target as *mut _)), CHANGED, WPARAM(0), LPARAM(0)) };
+            Win { hwnd: HWND(target as *mut _) }.post(CHANGED, 0, 0);
         }
     };
     let _ = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || {
-        let mut handle = HANDLE::default();
-        let _ = unsafe { NotifyIpInterfaceChange(AF_UNSPEC, Some(network_changed), None, false, &mut handle) };
+        native::follow(|| order(Order::Look));
         let mut now = Tunnel::Unknown;
         let mut wait = Duration::ZERO;
         loop {
@@ -91,8 +92,4 @@ pub fn watch(target: HWND) {
             };
         }
     });
-}
-
-unsafe extern "system" fn network_changed(_: *const c_void, _: *const MIB_IPINTERFACE_ROW, _: MIB_NOTIFICATION_TYPE) {
-    order(Order::Look);
 }

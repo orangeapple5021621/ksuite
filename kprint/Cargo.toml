@@ -7,7 +7,14 @@ edition = "2021"
 kit = { workspace = true }
 kpick = { path = "../kpick" }
 
-[dependencies.windows]
+[target.'cfg(not(windows))'.dependencies]
+kit = { workspace = true, features = ["icons", "pictures"] }
+ksuite-names = { workspace = true }
+flate2 = "1"
+pdf-writer = "0.16"
+subsetter = { version = "0.2", default-features = false }
+
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",

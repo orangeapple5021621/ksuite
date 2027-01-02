@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A4D57"/><stop offset="1" stop-color="#24262C"/></linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7F8FA"/><stop offset="1" stop-color="#CFD3DC"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFA24D"/><stop offset="1" stop-color="#F26A0A"/></linearGradient>
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DADDE5"/></linearGradient>
+  </defs>
+  <rect fill="url(#dark)" x="20" y="8" width="88" height="112" rx="13"/>
+  <path fill="none" stroke="#FFF" stroke-opacity=".28" stroke-width="1.5" d="M21 21a12 12 0 0 1 12-12h62a12 12 0 0 1 12 12"/>
+  <rect fill="url(#glass)" x="31" y="19" width="66" height="27" rx="5"/>
+  <path fill="none" stroke="#33363E" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" d="M87 26v13"/>
+  <path fill="none" stroke="#33363E" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M69 26.500h9v5.800h-9v6h9"/>
+  <g fill="url(#key)"><rect x="32" y="57" width="13" height="11" rx="3"/><rect x="49" y="57" width="13" height="11" rx="3"/><rect x="66" y="57" width="13" height="11" rx="3"/><rect x="32" y="72" width="13" height="11" rx="3"/><rect x="49" y="72" width="13" height="11" rx="3"/><rect x="66" y="72" width="13" height="11" rx="3"/><rect x="32" y="87" width="13" height="11" rx="3"/><rect x="49" y="87" width="13" height="11" rx="3"/><rect x="66" y="87" width="13" height="11" rx="3"/><rect x="32" y="102" width="13" height="11" rx="3"/><rect x="49" y="102" width="13" height="11" rx="3"/><rect x="66" y="102" width="13" height="11" rx="3"/></g>
+  <g fill="url(#orange)"><rect x="83" y="57" width="14" height="11" rx="3"/><rect x="83" y="72" width="14" height="11" rx="3"/><rect x="83" y="87" width="14" height="26" rx="3"/></g>
+</svg>

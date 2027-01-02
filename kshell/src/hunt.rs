@@ -3,15 +3,18 @@
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
-use std::os::windows::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{PathBuf, MAIN_SEPARATOR};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::core::HSTRING;
-use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM};
-use windows::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 use windows::Win32::UI::Shell::*;
+
+#[cfg(not(windows))]
+#[path = "linux/hunt.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "windows/hunt.rs"]
+mod native;
 
 /// The most that are told about.
 const MOST: usize = 8;
@@ -125,10 +128,8 @@ impl Ground {
     /// Each folder with how far away it counts as.
     fn new(roots: Vec<(PathBuf, u8)>) -> Self {
         let mut ground = Self::default();
-        // Nobody looks for a part of Windows, and the suite keeps those that it has replaced.
-        let place = |name| std::env::var_os(name).map(PathBuf::from);
-        let (windows, kept) = (place("SystemRoot"), place("ProgramFiles").map(|programs| programs.join("K Suite")));
-        for root in roots.iter().map(|(root, _)| root).chain(&windows).chain(&kept) {
+        let left_out = native::left_out();
+        for root in roots.iter().map(|(root, _)| root).chain(&left_out) {
             let name = root.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
             ground.known.entry(name).or_default().push(root.clone());
         }
@@ -155,7 +156,7 @@ impl Ground {
 
     fn judge(&self, at: u32, sought: &Sought) -> Option<(i32, u32)> {
         let entry = &self.entries[at as usize];
-        let name = self.name(entry).rsplit('\\').next().unwrap_or_default();
+        let name = self.name(entry).rsplit(MAIN_SEPARATOR).next().unwrap_or_default();
         sought.score(name, entry.depth).map(|score| (score, at))
     }
 
@@ -169,7 +170,7 @@ impl Ground {
         for entry in inside {
             let Ok(about) = entry.metadata() else { continue };
             let name = entry.file_name().to_string_lossy().into_owned();
-            let is_hidden = about.file_attributes() & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0 || name.starts_with(['.', '$']);
+            let is_hidden = native::is_hidden(&about) || name.starts_with(['.', '$']);
             let lower = name.to_lowercase();
             let is_known = || self.known.get(&lower).is_some_and(|roots| roots.iter().any(|root| root.as_os_str().eq_ignore_ascii_case(entry.path())));
             if is_hidden || DULL.contains(&lower.as_str()) || is_known() {
@@ -217,12 +218,8 @@ impl Ground {
 /// Where people keep things, then everything else of theirs, then all drives. Few look for a file of a program.
 fn roots() -> Vec<(PathBuf, u8)> {
     let own = [&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Videos, &FOLDERID_Music];
-    let programs = ["ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os).map(PathBuf::from);
-    let letters = unsafe { GetLogicalDrives() };
-    let drives = (0..26).filter(|at| letters >> at & 1 == 1).map(|at| format!("{}:\\", (b'A' + at) as char));
-    let here = drives.filter(|drive| [DRIVE_FIXED, DRIVE_REMOVABLE].contains(&unsafe { GetDriveTypeW(&HSTRING::from(drive)) }));
     let near = own.into_iter().filter_map(kit::folder::known).map(|root| (root, 0)).chain(kit::folder::known(&FOLDERID_Profile).map(|root| (root, 2)));
-    let mut all: Vec<(PathBuf, u8)> = near.chain(here.map(|drive| (drive.into(), 3))).chain(programs.map(|root| (root, 9))).collect();
+    let mut all: Vec<(PathBuf, u8)> = near.chain(native::farther()).collect();
     all.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
     all.dedup_by(|later, first| later.0 == first.0);
     let there = kit::in_time(PATIENCE, all.clone(), |(root, _)| root.is_dir());
@@ -247,7 +244,7 @@ mod tests {
     fn it_goes_through_the_folders() {
         let home = std::env::temp_dir().join(format!("kshell hunt {}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
-        for folder in [r"Letters\Old", r"build\deep", "node_modules", "Letters"] {
+        for folder in ["Letters/Old", "build/deep", "node_modules", "Letters"] {
             std::fs::create_dir_all(home.join(folder)).unwrap();
             std::fs::write(home.join(folder).join("garden plan.txt"), "").unwrap();
         }
@@ -259,7 +256,7 @@ mod tests {
         words.send("garden".to_string()).unwrap();
         let (ground, into) = (Ground::new(vec![(home.join("Letters"), 0), (home.clone(), 2)]), answer.clone());
         let worker = std::thread::spawn(move || ground.search(&asked, &into, &move || _ = told.send(())));
-        let wanted = [r"Letters\garden plan.txt", r"Letters\Old\garden plan.txt"].map(|file| home.join(file));
+        let wanted = [vec!["Letters"], vec!["Letters", "Old"]].map(|folders| folders.iter().fold(home.clone(), |path, folder| path.join(folder)).join("garden plan.txt"));
         let found = || answer.lock().unwrap().1.iter().map(|found| found.path.clone()).collect::<Vec<_>>();
         while found() != wanted {
             heard.recv_timeout(Duration::from_secs(5)).unwrap();

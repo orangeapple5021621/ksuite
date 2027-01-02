@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DFE2E9"/></linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFB366"/><stop offset="1" stop-color="#E0670C"/></linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#E9EBF0"/><stop offset="1" stop-color="#9CA2AF"/></linearGradient>
+    <linearGradient id="hair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A4D57"/><stop offset="1" stop-color="#1D1F24"/></linearGradient>
+  </defs>
+  <path fill="#A9AFBB" d="M63 22c-33 0-54 20-54 46 0 25 21 44 48 44 9 0 13-5 13-11 0-8-6-9-6-17 0-7 6-11 14-11h17c13 0 22-7 22-18 0-20-23-33-54-33z"/>
+  <path fill="url(#white)" d="M63 17c-33 0-54 20-54 46 0 25 21 44 48 44 9 0 13-5 13-11 0-8-6-9-6-17 0-7 6-11 14-11h17c13 0 22-7 22-18 0-20-23-33-54-33z"/>
+  <circle fill="#F2483F" cx="29" cy="61" r="8.5"/>
+  <circle fill="#FFB224" cx="42" cy="40" r="8.5"/>
+  <circle fill="#35B36B" cx="66" cy="32" r="8.5"/>
+  <circle fill="#3D8BF2" cx="90" cy="40" r="8.5"/>
+  <circle fill="#8C5BE8" cx="36" cy="83" r="8.5"/>
+  <g transform="rotate(42 92 84)"><path fill="url(#wood)" d="M88 39a4 4 0 0 1 8 0l3 37H85z"/><rect fill="url(#steel)" x="84" y="74" width="16" height="15" rx="2"/><path fill="url(#hair)" d="M84 89h16c1 12-3 18-8 27-5-9-9-15-8-27z"/></g>
+</svg>

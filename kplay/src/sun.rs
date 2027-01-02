@@ -1,7 +1,6 @@
 //! Songs in the format that Sun's computers wrote, which Windows' player does not know: a short head, then plain samples.
 
-use crate::feed::Sound;
-use crate::synth::RATE;
+use crate::sound::{Sound, RATE};
 use std::path::Path;
 use std::time::Duration;
 

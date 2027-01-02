@@ -5,6 +5,7 @@ mod file;
 mod list;
 mod native;
 mod page;
+#[cfg(windows)]
 mod plum;
 mod print;
 mod stick;
@@ -13,8 +14,6 @@ mod view;
 use kit::{Event, Win};
 use std::path::PathBuf;
 use view::{Note, Taste};
-use windows::core::PCWSTR;
-use windows::Win32::System::Environment::GetCommandLineW;
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::Shell::DragAcceptFiles;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -35,8 +34,24 @@ pub fn notepad() {
     if let ["--shot", path, layout, out] = arguments[..] {
         return view::shot(path.as_ref(), layout, out);
     }
-    let line = unsafe { String::from_utf16_lossy(PCWSTR(GetCommandLineW().0).as_wide()) };
-    run(wish(&line));
+    run(asked(&arguments));
+}
+
+#[cfg(windows)]
+fn asked(_: &[&str]) -> Wish {
+    use windows::{core::PCWSTR, Win32::System::Environment::GetCommandLineW};
+    wish(&unsafe { String::from_utf16_lossy(PCWSTR(GetCommandLineW().0).as_wide()) })
+}
+
+#[cfg(not(windows))]
+fn asked(arguments: &[&str]) -> Wish {
+    match arguments {
+        [] => Wish::Continue,
+        ["--new"] => Wish::New,
+        ["--draft", path] => Wish::Draft(path.into()),
+        ["--print", path] => Wish::Print(path.into()),
+        [path, ..] => Wish::Open(path.into()),
+    }
 }
 
 pub fn sticky() {
@@ -55,6 +70,7 @@ pub fn sticky() {
 /// What the command line asks for. When it stands in for Windows' Notepad, it is told so, and the name of
 /// that program follows in whatever way it was called; and like that one, it takes paths with spaces
 /// without quote marks.
+#[cfg(windows)]
 fn wish(line: &str) -> Wish {
     let mut rest = without_first(line.trim());
     if first_of(rest) == "--instead" {
@@ -80,10 +96,12 @@ fn wish(line: &str) -> Wish {
 }
 
 /// A quoted path ends at its quote mark, whatever follows it.
+#[cfg(windows)]
 fn first_path(rest: &str, whole: &str) -> PathBuf {
     if rest.starts_with('"') { first_of(rest).into() } else { whole.into() }
 }
 
+#[cfg(windows)]
 fn first_of(line: &str) -> &str {
     match line.strip_prefix('"') {
         Some(quoted) => quoted.split('"').next().unwrap_or_default(),
@@ -91,6 +109,7 @@ fn first_of(line: &str) -> &str {
     }
 }
 
+#[cfg(windows)]
 fn without_first(line: &str) -> &str {
     let long = first_of(line).len() + if line.starts_with('"') { 2 } else { 0 };
     line.get(long..).unwrap_or_default().trim()
@@ -141,7 +160,7 @@ fn run(wish: Wish) {
     kit::window::run();
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

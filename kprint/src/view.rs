@@ -1,6 +1,7 @@
 //! The window: the page on the left, and everything there is to choose on the right.
 
-use crate::printer::{chosen, Abilities, Choices, Size};
+use crate::native;
+use crate::printer::{self, chosen, Abilities, Choices, Size};
 use crate::work::Kind;
 use crate::worker::{self, Ask, Job, Told};
 use kit::popup::{self, Item, Mark};
@@ -21,8 +22,6 @@ const ROW: f32 = 46.0;
 const PLAIN: Style = Style::ui(13.0, 400);
 const TOLD: u32 = WM_APP + 71;
 const GONE: usize = 1;
-/// Papers that people have at home, by their numbers in Windows.
-const USUAL: [i16; 9] = [9, 1, 5, 8, 11, 3, 7, 27, 20];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Hot {
@@ -64,7 +63,7 @@ pub struct Sheet {
     kind: Kind,
     ask: Option<(Sender<Ask>, Receiver<Told>)>,
     printers: Option<Vec<String>>,
-    /// Windows' print service.
+    /// The service for printers.
     is_off: bool,
     can: Abilities,
     choices: Choices,
@@ -272,9 +271,9 @@ impl Sheet {
             Hot::Paper => {
                 let now = self.choices.paper.unwrap_or(self.can.paper);
                 let item = |(number, name): &(i16, String)| Item::new(*number as u16 as u32 + 1, name).mark(Mark::Dot, *number == now);
-                let known = |number: &i16| USUAL.iter().position(|usual| usual == number);
+                let known = |number: &i16| printer::USUAL.iter().position(|usual| usual == number);
                 let (mut usual, others): (Vec<_>, Vec<_>) = self.can.papers.iter().cloned().partition(|(number, _)| known(number).is_some() || *number == now);
-                usual.sort_by_key(|(number, _)| known(number).unwrap_or(USUAL.len()));
+                usual.sort_by_key(|(number, _)| known(number).unwrap_or(printer::USUAL.len()));
                 let mut items: Vec<Item> = usual.iter().map(item).collect();
                 match others.len() {
                     0 => {}
@@ -432,8 +431,8 @@ impl Sheet {
         let low = stage.bottom() - 32.0;
         let nobody = self.printers.as_ref().is_some_and(Vec::is_empty);
         let about = match (nobody, self.seen.is_some(), self.problem.is_empty()) {
-            (true, ..) if self.is_off => "Printing is switched off. Start \u{201C}Print Spooler\u{201D} in Settings > Tools > Services.".into(),
-            (true, ..) => "No printer on this PC. Settings > Devices adds one.".into(),
+            (true, ..) if self.is_off => native::OFF.into(),
+            (true, ..) => native::NOBODY.into(),
             (_, false, true) => "One moment".into(),
             (_, false, false) => self.problem.clone(),
             _ => format!("Page {} of {}", self.page + 1, self.count),

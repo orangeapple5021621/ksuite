@@ -30,8 +30,9 @@ mod tests {
 
     #[test]
     fn links_name_their_file() {
+        let usual = std::env::temp_dir().join("a b.png");
         assert_eq!(linked("ms-photos:viewer?source=x&fileName=C%3A%5CMy%20pictures%5C%C3%A4.png"), Some(PathBuf::from(r"C:\My pictures\ä.png")));
         assert_eq!((linked("ms-photos:"), linked("ms-photos:viewer?fileName=%4")), (None, None));
-        assert_eq!(linked(r"C:\a b.png"), Some(PathBuf::from(r"C:\a b.png")));
+        assert_eq!(linked(&usual.to_string_lossy()), Some(usual));
     }
 }

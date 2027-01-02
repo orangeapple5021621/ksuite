@@ -4,7 +4,6 @@ mod adjust;
 mod area;
 mod blend;
 mod blur;
-mod clip;
 mod editor;
 mod effect;
 mod effects;
@@ -14,6 +13,12 @@ mod gradient;
 mod icons;
 mod letters;
 mod mask;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod native;
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
 mod ora;
 mod panel;
 mod path;

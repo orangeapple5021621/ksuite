@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::SystemTime;
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Tells its windows from the others of the suite.
@@ -155,7 +154,10 @@ impl Stick {
         self.keep_look();
         let Ok(win) = Win::framed("Sticky note", SIZE.0, SIZE.1, Box::new(Note::stuck(self))) else { return };
         match place {
-            Some(place) => put(win, seen(place)),
+            Some(place) => {
+                let (x, y, w, h) = seen(place);
+                win.place(x, y, w, h);
+            }
             None => step_aside(win),
         }
         win.sign(OWN);
@@ -164,22 +166,13 @@ impl Stick {
         win.lively(kit::act::HOME);
         win.show(SW_SHOWNOACTIVATE);
         if is_on_top {
-            stay_on_top(win, true);
+            win.stay_on_top(true);
         }
     }
 }
 
-fn put(win: Win, (x, y, w, h): (i32, i32, i32, i32)) {
-    let _ = unsafe { SetWindowPos(win.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
-}
-
-pub fn stay_on_top(win: Win, on: bool) {
-    let _ = unsafe { SetWindowPos(win.hwnd, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
-}
-
 pub fn place_of(win: Win) -> Option<(i32, i32, i32, i32)> {
-    let mut area = RECT::default();
-    unsafe { GetWindowRect(win.hwnd, &mut area) }.ok()?;
+    let area = win.area()?;
     (!win.minimised() && !win.maximised()).then_some((area.left, area.top, area.right - area.left, area.bottom - area.top))
 }
 
@@ -199,7 +192,8 @@ fn step_aside(win: Win) {
     while taken.iter().any(|(left, top, ..)| (left - x).abs() < APART && (top - y).abs() < APART) {
         (x, y) = (x + APART, y + APART);
     }
-    put(win, seen((x, y, w, h)));
+    let (x, y, w, h) = seen((x, y, w, h));
+    win.place(x, y, w, h);
 }
 
 fn window_of(id: &str) -> Option<Win> {
@@ -269,6 +263,7 @@ pub fn run(word: &str) {
     if kit::window::hand_over(OWN, word) {
         return;
     }
+    #[cfg(windows)]
     crate::plum::bring();
     obey(word);
     if !OPEN.with_borrow(Vec::is_empty) {

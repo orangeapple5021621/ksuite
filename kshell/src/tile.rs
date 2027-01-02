@@ -1,7 +1,8 @@
 //! Icons for what has no good one of its own, in the shape of the suite's icons.
 
-use crate::apps::ICON;
+use crate::roll::ICON;
 use kit::{rgb, theme, Align, Canvas, Rect, Sprite, Style, Text};
+#[cfg(windows)]
 use std::path::{Path, PathBuf};
 
 const WHOLE: Rect = Rect { x: 0.0, y: 0.0, w: ICON as f32, h: ICON as f32 };
@@ -26,6 +27,7 @@ fn written(what: &str, style: Style, text: &mut Text) -> Sprite {
 }
 
 /// The cover that Steam keeps of a game, or None if `path` is no game of Steam.
+#[cfg(windows)]
 pub fn cover(path: &str) -> Option<Sprite> {
     let number = path.strip_prefix("steam://rungameid/")?;
     let steam = kit::registry::text(kit::registry::USER, r"Software\Valve\Steam", "SteamPath")?;
@@ -35,6 +37,7 @@ pub fn cover(path: &str) -> Option<Sprite> {
 }
 
 /// Newer games keep their pictures one folder further down.
+#[cfg(windows)]
 fn find(folder: &Path) -> Option<PathBuf> {
     let inside: Vec<PathBuf> = std::fs::read_dir(folder).ok()?.flatten().map(|entry| entry.path()).collect();
     let is_cover = |path: &&PathBuf| path.file_stem().is_some_and(|name| name == "library_600x900" || name == "library_capsule");
@@ -58,6 +61,7 @@ mod tests {
             assert_eq!((tile.px.len(), tile.px[0] >> 24), (ICON * ICON, 0));
             assert!(tile.px.iter().any(|p| *p == 0xFFFF_FFFF), "the sign is missing");
         }
+        #[cfg(windows)]
         assert!(cover("C:\\Windows").is_none());
     }
 }

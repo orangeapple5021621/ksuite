@@ -14,7 +14,9 @@ const LINE: f32 = 19.0;
 const FIELD: f32 = 36.0;
 const TICK: f32 = 30.0;
 const PUSH: f32 = 34.0;
+/// How high a card is at least, and a line on it.
 const CARD: f32 = 88.0;
+const CARD_LINE: f32 = 19.0;
 const PICTURE: f32 = 48.0;
 const SMALL: Style = Style::ui(12.0, 400);
 const STRONG: Style = Style::ui(12.0, 600);
@@ -171,7 +173,7 @@ impl Sheet {
             if let Some(c) = &mut c {
                 self.draw_cards(c, y + 8.0);
             }
-            y += CARD + 16.0;
+            y += self.card() + 16.0;
         }
         if let Some((input, is_secret)) = &self.dialog.field {
             let area = Rect::new(PAD, y + 8.0, WIDE - PAD * 2.0, FIELD);
@@ -234,22 +236,28 @@ impl Sheet {
         y + PUSH + PAD - 4.0
     }
 
+    /// How high the cards are, which is the same for all.
+    fn card(&self) -> f32 {
+        let lines = self.dialog.cards.iter().map(|card| card.about.len() + 1).max().unwrap_or(0);
+        CARD.max(lines as f32 * CARD_LINE + 30.0)
+    }
+
     fn draw_cards(&mut self, c: &mut Canvas, y: f32) {
         const GAP: f32 = 12.0;
         let count = self.dialog.cards.len() as f32;
-        let wide = (WIDE - PAD * 2.0 - GAP * (count - 1.0)) / count;
+        let (wide, tall) = ((WIDE - PAD * 2.0 - GAP * (count - 1.0)) / count, self.card());
         for (i, card) in self.dialog.cards.iter().enumerate() {
-            let area = Rect::new(PAD + i as f32 * (wide + GAP), y, wide, CARD);
+            let area = Rect::new(PAD + i as f32 * (wide + GAP), y, wide, tall);
             c.fill(area, 10.0, theme::raised());
             c.stroke(area, 10.0, 1.0, theme::line());
             if let Some(picture) = &card.picture {
                 c.sprite(picture, Rect::around(area.x + 12.0 + PICTURE / 2.0, area.centre().1, PICTURE, PICTURE), 1.0);
             }
             let (x, rows) = (area.x + PICTURE + 24.0, card.about.len() as f32);
-            let (wide, mut y) = (area.right() - 10.0 - x, area.centre().1 - rows * 9.0);
+            let (wide, mut y) = (area.right() - 10.0 - x, area.centre().1 - rows * CARD_LINE / 2.0);
             self.text.draw_fit(c, &card.name, LABEL, (x, y), wide, theme::ink());
             for (line, speaks) in &card.about {
-                y += 19.0;
+                y += CARD_LINE;
                 self.text.draw_fit(c, line, if *speaks { STRONG } else { SMALL }, (x, y), wide, if *speaks { theme::ink() } else { theme::muted() });
             }
         }
@@ -389,6 +397,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     #[ignore = "only draws: set DIALOG_SHOT to a folder"]
     fn pictures() {
         let to = std::env::var("DIALOG_SHOT").unwrap();

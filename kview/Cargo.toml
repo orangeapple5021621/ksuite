@@ -9,7 +9,11 @@ kpaint = { path = "../kpaint" }
 kpick = { path = "../kpick" }
 image-webp = "0.2"
 
-[dependencies.windows]
+[target.'cfg(not(windows))'.dependencies]
+ksuite-names = { workspace = true }
+kit = { workspace = true, features = ["icons"] }
+
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",

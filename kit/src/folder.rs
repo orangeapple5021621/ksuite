@@ -1,22 +1,20 @@
 //! Finding the files that a program shows, one after the other as Files shows them or all of the user's.
 
+#[cfg(not(windows))]
+pub use crate::linux::folder::{changed, known, Sorted};
+#[cfg(not(windows))]
+use crate::linux::folder::is_apart;
 use crate::Win;
-use std::cmp::Ordering;
-use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use windows::core::{GUID, HSTRING};
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
-use windows::Win32::UI::Shell::*;
+#[cfg(windows)]
+pub use windows_folders::{changed, known, Sorted};
+#[cfg(windows)]
+use windows_folders::is_apart;
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Folder {
     pub files: Vec<PathBuf>,
     pub at: usize,
-}
-
-fn by_name(a: &Path, b: &Path) -> Ordering {
-    let name = |path: &Path| HSTRING::from(path.file_name().unwrap_or_default());
-    unsafe { StrCmpLogicalW(&name(a), &name(b)) }.cmp(&0)
 }
 
 impl Folder {
@@ -34,7 +32,7 @@ impl Folder {
             .filter(|path| is_ours(path) || Some(path) == shown).collect();
         // Somebody may have asked for it by another way of writing its name.
         files.extend(shown.filter(|shown| shown.is_file() && !files.iter().any(|file| is_same(file, shown))).cloned());
-        files.sort_by(|a, b| by_name(a, b));
+        files.sort_by_cached_key(|file| Sorted::new(file.file_name().unwrap_or_default()));
         let at = shown.and_then(|shown| files.iter().position(|file| is_same(file, shown))).unwrap_or(0);
         Self { files, at }
     }
@@ -64,14 +62,84 @@ impl Folder {
     }
 }
 
-/// One of the folders that Windows keeps for the user.
-pub fn known(which: &GUID) -> Option<PathBuf> {
-    unsafe {
-        let path = SHGetKnownFolderPath(which, KF_FLAG_DEFAULT, None).ok()?;
-        let text = path.to_string().ok().map(PathBuf::from);
-        CoTaskMemFree(Some(path.0.cast()));
-        text
+/// What Windows knows about folders.
+#[cfg(windows)]
+mod windows_folders {
+    use crate::Win;
+    use std::cmp::Ordering;
+    use std::ffi::OsStr;
+    use std::fs::Metadata;
+    use std::os::windows::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+    use windows::core::{GUID, HSTRING};
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
+    use windows::Win32::UI::Shell::*;
+
+    /// A name by its place in a list, where numbers in it count as numbers.
+    #[derive(PartialEq, Eq)]
+    pub struct Sorted(HSTRING);
+
+    impl Sorted {
+        pub fn new(name: &OsStr) -> Self {
+            Self(HSTRING::from(name))
+        }
     }
+
+    impl Ord for Sorted {
+        fn cmp(&self, other: &Self) -> Ordering {
+            unsafe { StrCmpLogicalW(&self.0, &other.0) }.cmp(&0)
+        }
+    }
+
+    impl PartialOrd for Sorted {
+        fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+
+    /// One of the folders that Windows keeps for the user.
+    pub fn known(which: &GUID) -> Option<PathBuf> {
+        unsafe {
+            let path = SHGetKnownFolderPath(which, KF_FLAG_DEFAULT, None).ok()?;
+            let text = path.to_string().ok().map(PathBuf::from);
+            CoTaskMemFree(Some(path.0.cast()));
+            text
+        }
+    }
+
+    pub fn to_bin(owner: Option<Win>, path: &Path) -> bool {
+        let bin = || unsafe {
+            let work: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            if let Some(owner) = owner {
+                work.SetOwnerWindow(owner.hwnd)?;
+            }
+            // Without room in the bin Windows asks before it is gone for good.
+            work.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE)?;
+            work.DeleteItem(&SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None)?, None)?;
+            work.PerformOperations()
+        };
+        bin().is_ok()
+    }
+
+    /// Hidden, or only in the cloud, from where it would be fetched to be shown, or a link that may lead in circles.
+    pub fn is_apart(_: &Path, about: &Metadata) -> bool {
+        const NOT_THERE: u32 = 0x40_0000 | 0x1000;
+        const HIDDEN: u32 = 2 | 4;
+        const ELSEWHERE: u32 = 0x400;
+        let kind = about.file_attributes();
+        kind & (HIDDEN | NOT_THERE) != 0 || (about.is_dir() && kind & ELSEWHERE != 0)
+    }
+
+    /// When a file was last changed, in steps of 100 ns since 1601.
+    pub fn changed(about: &Metadata) -> u64 {
+        about.last_write_time()
+    }
+}
+
+/// When that was, as the clock counts: in milliseconds since 1970.
+pub fn moment(changed: u64) -> u64 {
+    const FROM_1601: u64 = 11_644_473_600_000;
+    (changed / 10_000).saturating_sub(FROM_1601)
 }
 
 /// A name that nothing in the folder has yet: `Name.txt`, then `Name 2.txt`.
@@ -84,44 +152,35 @@ pub fn free(folder: &Path, name: &str, ending: &str) -> PathBuf {
     (2..).map(|i| named(&format!("{name} {i}"))).find(|path| !path.exists()).unwrap_or(first)
 }
 
+/// What the system calls the place for deleted files.
+pub const BIN: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
+
 /// Moves a file into the bin. False if it is still there.
 pub fn to_bin(owner: Option<Win>, path: &Path) -> bool {
-    let bin = || unsafe {
-        let work: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-        if let Some(owner) = owner {
-            work.SetOwnerWindow(owner.hwnd)?;
-        }
-        // Without room in the bin Windows asks before it is gone for good.
-        work.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE)?;
-        work.DeleteItem(&SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(path), None)?, None)?;
-        work.PerformOperations()
-    };
-    bin().is_ok() && !path.exists()
+    #[cfg(windows)]
+    let has_worked = windows_folders::to_bin(owner, path);
+    #[cfg(not(windows))]
+    let has_worked = owner.is_none_or(|_| true) && crate::linux::folder::to_bin(path);
+    has_worked && !path.exists()
 }
 
 /// Every file of a kind in a folder and those inside it, with when it was last changed.
 pub fn all_in(folder: &Path, is_ours: fn(&Path) -> bool) -> Vec<(u64, PathBuf)> {
     const MOST: usize = 50_000;
     const DEEPEST: usize = 12;
-    const NOT_THERE: u32 = 0x40_0000 | 0x1000;
-    const HIDDEN: u32 = 2 | 4;
-    const ELSEWHERE: u32 = 0x400;
     let (mut found, mut folders) = (Vec::new(), vec![(folder.to_path_buf(), 0)]);
     while let Some((folder, deep)) = folders.pop() {
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let Ok(about) = entry.metadata() else { continue };
-            // What is only in the cloud would be fetched to be shown, and links can lead around in circles.
-            let kind = about.file_attributes();
-            if kind & (HIDDEN | NOT_THERE) != 0 {
+            let (Ok(about), path) = (entry.metadata(), entry.path()) else { continue };
+            if is_apart(&path, &about) {
                 continue;
             }
-            let path = entry.path();
             if about.is_dir() {
-                if deep < DEEPEST && kind & ELSEWHERE == 0 {
+                if deep < DEEPEST {
                     folders.push((path, deep + 1));
                 }
             } else if is_ours(&path) && found.len() < MOST {
-                found.push((about.last_write_time(), path));
+                found.push((changed(&about), path));
             }
         }
     }

@@ -26,14 +26,20 @@ sound = [
 # Asking the firewall whether others reach a program.
 wall = ["windows/Win32_NetworkManagement_WindowsFirewall", "windows/Win32_System_Ole", "windows/Win32_System_Variant"]
 
-# Sound in files.
-tape = ["sound", "windows/Win32_Media_MediaFoundation"]
+# Reading and writing pictures, which Windows does itself.
+pictures = ["dep:gif", "dep:image", "dep:moxcms", "dep:png", "dep:swash", "dep:tiff"]
 
-[dependencies]
+# Icons of files and programs, which Windows gives out itself.
+icons = ["pictures", "dep:resvg"]
+
+# Sound in files.
+tape = ["sound", "dep:symphonia", "windows/Win32_Media_MediaFoundation"]
+
+[target.'cfg(windows)'.dependencies]
 windows-core = "0.62.2"
 windows-numerics = "0.3"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Wdk_Graphics_Direct3D",
@@ -55,6 +61,7 @@ features = [
   "Win32_System_Ioctl",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
+  "Win32_System_Power",
   "Win32_System_Registry",
   "Win32_System_SystemInformation",
   "Win32_System_SystemServices",
@@ -70,6 +77,28 @@ features = [
   "Win32_UI_WindowsAndMessaging",
 ]
 
-[dev-dependencies.windows]
+[target.'cfg(not(windows))'.dependencies]
+ksuite-names = { workspace = true }
+cosmic-text = "0.19"
+ttf-parser = "0.25"
+kbvm = { version = "0.2", default-features = false, features = ["compose", "x11"] }
+rustix = { version = "1.1", features = ["event", "fs", "mm", "net", "pipe", "process", "stdio", "system", "time"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+encoding_rs = "0.8"
+gif = { version = "0.14", default-features = false, features = ["std"], optional = true }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "tga", "tiff"], optional = true }
+moxcms = { version = "0.8", optional = true }
+png = { version = "0.18", optional = true }
+resvg = { version = "0.51", default-features = false, features = ["svgz"], optional = true }
+swash = { version = "0.2", optional = true }
+symphonia = { version = "0.6", default-features = false, features = ["all", "opt-simd"], optional = true }
+tiff = { version = "0.11", optional = true }
+xcursor = "0.3"
+x11rb = { version = "0.14", features = ["cursor", "randr", "resource_manager", "shape", "shm", "xfixes", "xinput", "xkb"] }
+
+[target.'cfg(windows)'.dev-dependencies.windows]
 workspace = true
 features = ["Win32_System_StationsAndDesktops"]

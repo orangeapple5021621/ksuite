@@ -8,10 +8,16 @@ kit.workspace = true
 kpick = { path = "../kpick" }
 image-webp = "0.2"
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ksuite-names = { workspace = true }
+kit = { workspace = true, features = ["icons"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-core = "0.62.2"
 windows-numerics = "0.3"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",

@@ -6,12 +6,9 @@ use crate::shape::fitted;
 use crate::wishes::Wishes;
 use kit::window::{pointer, screen_at, Pointer};
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Rect, Spring, Style, Text, View, Win};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
-use windows::core::{Result, HSTRING};
-use windows::Win32::System::Com::IDataObject;
-use windows::Win32::System::Ole::*;
-use windows::Win32::UI::Shell::*;
+use windows::core::{w, Result};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const SHADE: f32 = 30.0;
@@ -70,6 +67,7 @@ impl Card {
         card.seen.to = 1.0;
         let (w, h) = card.size();
         let win = Win::overlay("ksnip card", WS_EX_TOPMOST | WS_EX_NOACTIVATE, Box::new(card))?;
+        win.sign(w!("ksnip card"));
         let (area, scale) = screen_at(pointer(), true);
         let (w, h) = (w + SHADE + EDGE, h + SHADE + EDGE);
         win.lay(Rect::new(area.right() - w, area.bottom() - h, w, h), scale);
@@ -176,7 +174,7 @@ impl Card {
                 if let Some((from_x, from_y)) = self.down.filter(|from| (x - from.0).hypot(y - from.1) > 5.0) {
                     self.down = None;
                     win.capture(false);
-                    if self.place().has(from_x, from_y) && self.file().is_some_and(|file| drag(win, &file)) {
+                    if self.place().has(from_x, from_y) && self.file().is_some_and(|file| crate::native::drag(win, &file, self.shot())) {
                         self.leave(win);
                     }
                 }
@@ -199,7 +197,7 @@ impl Card {
             }
             Event::Up(Button::Right | Button::Middle, ..) | Event::Timer(LEAVE) => self.leave(win),
             // Something else is being taken, and this must not be in it.
-            Event::Close => self.end(win, Next::Nothing),
+            Event::Close | Event::User(WM_COPYDATA, ..) => self.end(win, Next::Nothing),
             _ => {}
         }
         win.redraw();
@@ -297,16 +295,6 @@ pub fn smaller(shot: &crate::grab::Shot, w: i32, h: i32, radius: f32) -> Vec<u32
         }
     }
     px
-}
-
-/// Lets the user drag the file into another program. True once it was dropped somewhere.
-fn drag(win: Win, file: &Path) -> bool {
-    let carried = || -> Result<IDataObject> {
-        unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(file), None)?.BindToHandler(None, &BHID_DataObject) }
-    };
-    let Ok(carried) = carried() else { return false };
-    let dropped = kit::window::modal(|| unsafe { SHDoDragDrop(Some(win.hwnd), &carried, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK) });
-    dropped.is_ok_and(|effect| effect != DROPEFFECT_NONE)
 }
 
 /// `--shot card` and `--shot card-film`

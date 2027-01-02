@@ -4,11 +4,18 @@ version.workspace = true
 edition = "2021"
 
 [dependencies]
-kit = { workspace = true, features = ["tape"] }
+kit.workspace = true
 kpick = { path = "../kpick" }
 rqrr = { version = "0.11", default-features = false }
 
-[dependencies.windows]
+[target.'cfg(not(windows))'.dependencies]
+ksuite-names = { workspace = true }
+kit = { workspace = true, features = ["icons", "pictures"] }
+
+[target.'cfg(windows)'.dependencies]
+kit = { workspace = true, features = ["tape"] }
+
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Foundation",

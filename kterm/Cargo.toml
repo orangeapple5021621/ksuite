@@ -8,9 +8,16 @@ kit.workspace = true
 kpick = { path = "../kpick" }
 alacritty_terminal = { version = "0.26", default-features = false }
 gif = { version = "0.14", default-features = false, features = ["std"] }
+
+[target.'cfg(not(windows))'.dependencies]
+kit = { workspace = true, features = ["icons"] }
+ksuite-names = { workspace = true }
+rustix = { version = "1.1", features = ["process", "pty", "stdio", "termios"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-core = "0.62.2"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",

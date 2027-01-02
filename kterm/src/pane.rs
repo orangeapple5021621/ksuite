@@ -2,6 +2,7 @@
 
 use crate::glyphs::{Cell, Glyphs};
 use crate::look::Look;
+use crate::native;
 use crate::moving::{self, Sparks};
 use crate::screen::{self, Found, Marks, Screen, Spot};
 use crate::session::{Session, Size, Wish};
@@ -182,11 +183,11 @@ impl Pane {
         let shell = Shell { command: self.command.clone().unwrap_or(self.shell.command.clone()), ..self.shell.clone() };
         let call = shells::call(&shell, self.folder.as_deref());
         let more: Vec<(&str, &str)> = call.more.iter().map(|(name, value)| (*name, value.as_str())).collect();
-        let start = crate::pty::Start { command: &call.command, folder: call.folder.as_deref(), more: &more, size: (size.0 as u16, size.1 as u16) };
+        let start = native::pty::Start { command: &call.command, folder: call.folder.as_deref(), more: &more, size: (size.0 as u16, size.1 as u16) };
         self.began = Instant::now();
         match Session::new(window, &start, config(&self.look)) {
             Ok(session) => (self.session, self.state) = (Some(session), State::Runs),
-            Err(error) => (self.session, self.state) = (None, State::Failed(error.message())),
+            Err(problem) => (self.session, self.state) = (None, State::Failed(problem)),
         }
     }
 
@@ -206,7 +207,7 @@ impl Pane {
         let title = self.title.as_deref().unwrap_or_default().trim();
         let last = |path: &str| path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or_default().to_string();
         let own = last(self.shell.command.trim().trim_matches('"').split('"').next().unwrap_or_default()).to_lowercase();
-        let is_shell = |title: &str| title.is_empty() || title == self.shell.name || last(title).to_lowercase() == own || title.starts_with("MINGW64:") || title == "Windows PowerShell";
+        let is_shell = |title: &str| title.is_empty() || native::desk::is_own_title(title) || title == self.shell.name || last(title).to_lowercase() == own || title.starts_with("MINGW64:") || title == "Windows PowerShell";
         // The Command Prompt puts what runs behind its own path.
         if let Some((shell, running)) = title.split_once(" - ") {
             if is_shell(shell) && !running.trim().is_empty() {
@@ -216,8 +217,8 @@ impl Pane {
         if !is_shell(title) {
             return if title.contains(['\\', '/']) && !title.contains(' ') { last(title) } else { title.into() };
         }
-        let home = std::env::var("USERPROFILE").unwrap_or_default();
-        let folder = self.folder.as_deref().filter(|folder| !folder.trim_end_matches('\\').eq_ignore_ascii_case(&home)).map(last);
+        let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
+        let folder = self.folder.as_deref().filter(|folder| !folder.trim_end_matches(['\\', '/']).eq_ignore_ascii_case(&home)).map(last);
         folder.filter(|name| !name.is_empty()).unwrap_or(self.shell.name.clone())
     }
 
@@ -262,7 +263,7 @@ impl Pane {
         for wish in wishes {
             match wish {
                 Wish::Title(title) => self.title = title,
-                Wish::Folder(folder) => self.folder = Some(shells::of_bash(&folder).filter(|_| !self.shell.command.contains("wsl")).unwrap_or(folder)),
+                Wish::Folder(folder) => self.folder = Some(shells::said(folder, &self.shell)),
                 Wish::Colour(index, answer) => {
                     let color = session.term.lock().colors()[index].unwrap_or_else(|| {
                         let color = screen::numbered(index, &self.look);
@@ -283,6 +284,8 @@ impl Pane {
             }
         }
         if wrote {
+            // Many shells never say where they are, but some systems do.
+            self.folder = session.pty.folder().or(self.folder.take());
             self.search_again();
         }
         (left, wrote)
@@ -485,7 +488,7 @@ impl Pane {
             (0..steps).for_each(|_| _ = self.tell(if lines > 0.0 { 64 } else { 65 }, true, (x, y), held));
         } else if mode.contains(TermMode::ALT_SCREEN) {
             use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
-            let key = crate::keys::told(if lines > 0.0 { VK_UP } else { VK_DOWN }, 0, false, false, false);
+            let key = crate::keys::told(if lines > 0.0 { VK_UP } else { VK_DOWN }, 0, (false, false, false), mode);
             self.write(key.repeat(count));
         } else {
             self.scroll(Scroll::Delta(lines as i32));

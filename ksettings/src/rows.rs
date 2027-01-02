@@ -1,6 +1,6 @@
 //! What a page is made of. The pages describe themselves with these, and the view draws them.
 
-use kit::art::Art;
+use crate::pages::art::Art;
 use crate::pages::Page;
 use std::sync::Arc;
 
@@ -140,24 +140,6 @@ impl Row {
         Self::new(glyph, title, Control::Link, Some(Arc::new(move |_| crate::worker::go(page))))
     }
 
-    /// Leads to another page, where the row with this title lights up.
-    pub fn lead(glyph: &'static str, title: impl Into<String>, page: Page, row: &'static str) -> Self {
-        Self::new(glyph, title, Control::Link, Some(Arc::new(move |_| crate::pages::panel::go(page, row))))
-    }
-
-    /// Leads to a page itself, and to others or to single rows by its `ways`.
-    pub fn card(glyph: &'static str, title: impl Into<String>, page: Page, ways: Vec<(&'static str, Page, &'static str)>) -> Self {
-        let names = ways.iter().map(|(name, ..)| *name).collect();
-        Self::new(glyph, title, Control::Ways(names), Some(Arc::new(move |change| match change {
-            Change::Pick(i) => crate::pages::panel::go(ways[i].1, ways[i].2),
-            _ => crate::worker::go(page),
-        })))
-    }
-
-    pub fn chart(chart: Chart, title: impl Into<String>, note: impl Into<String>) -> Self {
-        Self::new("", title, Control::Chart(chart), None).note(note)
-    }
-
     /// Opens something that is not part of this program.
     pub fn link(glyph: &'static str, title: impl Into<String>, target: impl Into<String>) -> Self {
         Self::program(glyph, title, target, "")
@@ -175,6 +157,29 @@ impl Row {
 
     pub fn icon(self, path: impl Into<String>) -> Self {
         Self { icon: Some(path.into()), ..self }
+    }
+
+}
+
+/// What only the Control Panel and the tools for Windows have.
+#[cfg(windows)]
+impl Row {
+    /// Leads to another page, where the row with this title lights up.
+    pub fn lead(glyph: &'static str, title: impl Into<String>, page: Page, row: &'static str) -> Self {
+        Self::new(glyph, title, Control::Link, Some(Arc::new(move |_| crate::pages::panel::go(page, row))))
+    }
+
+    /// Leads to a page itself, and to others or to single rows by its `ways`.
+    pub fn card(glyph: &'static str, title: impl Into<String>, page: Page, ways: Vec<(&'static str, Page, &'static str)>) -> Self {
+        let names = ways.iter().map(|(name, ..)| *name).collect();
+        Self::new(glyph, title, Control::Ways(names), Some(Arc::new(move |change| match change {
+            Change::Pick(i) => crate::pages::panel::go(ways[i].1, ways[i].2),
+            _ => crate::worker::go(page),
+        })))
+    }
+
+    pub fn chart(chart: Chart, title: impl Into<String>, note: impl Into<String>) -> Self {
+        Self::new("", title, Control::Chart(chart), None).note(note)
     }
 
     pub fn art(self, art: Art) -> Self {

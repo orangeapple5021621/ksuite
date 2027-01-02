@@ -5,11 +5,10 @@
 
 use std::cell::Cell;
 use std::sync::OnceLock;
-use windows::core::BOOL;
-use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::HiDpi::*;
+#[cfg(windows)]
+use windows::{core::BOOL, Win32::Foundation::*, Win32::Graphics::Gdi::*, Win32::UI::HiDpi::*};
 
+#[cfg(windows)]
 const USUAL_DPI: f32 = 96.0;
 
 thread_local! {
@@ -35,14 +34,17 @@ pub fn at<T>(scale: f32, job: impl FnOnce() -> T) -> T {
     result
 }
 
+#[cfg(windows)]
 pub(crate) fn of_dpi(dpi: u32) -> f32 {
     forced().unwrap_or(if dpi == 0 { 1.0 } else { dpi as f32 / USUAL_DPI })
 }
 
+#[cfg(windows)]
 pub fn of_window(window: HWND) -> f32 {
     of_dpi(unsafe { GetDpiForWindow(window) })
 }
 
+#[cfg(windows)]
 pub fn of_monitor(monitor: HMONITOR) -> f32 {
     let (mut across, mut down) = (0, 0);
     let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut across, &mut down) };
@@ -51,10 +53,17 @@ pub fn of_monitor(monitor: HMONITOR) -> f32 {
 
 /// The scale of the screen that the mouse is on.
 pub fn at_pointer() -> f32 {
-    of_monitor(crate::window::monitor_at(crate::window::pointer()))
+    crate::window::screen_at(crate::window::pointer(), true).1
 }
 
 /// The largest scale of all screens, for pictures that are made once and shown on any of them.
+#[cfg(not(windows))]
+pub fn largest() -> f32 {
+    crate::window::largest_scale()
+}
+
+/// The largest scale of all screens, for pictures that are made once and shown on any of them.
+#[cfg(windows)]
 pub fn largest() -> f32 {
     unsafe extern "system" fn look(monitor: HMONITOR, _: HDC, _: *mut RECT, found: LPARAM) -> BOOL {
         let found = &mut *(found.0 as *mut f32);

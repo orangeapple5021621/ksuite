@@ -1,5 +1,7 @@
 //! Days between two dates, and dates so many days, months and years away.
 
+use kit::clock;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Date {
     pub year: i32,
@@ -22,7 +24,7 @@ pub fn days_in(year: i32, month: i32) -> i32 {
 
 impl Date {
     pub fn today() -> Self {
-        let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let now = clock::local(clock::now());
         Self { year: now.wYear as i32, month: now.wMonth as i32, day: now.wDay as i32 }
     }
 

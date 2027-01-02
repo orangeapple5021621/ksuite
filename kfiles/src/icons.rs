@@ -1,17 +1,16 @@
 //! Pictures of files, loaded on a thread of their own so scrolling never waits.
 
 use crate::folder::Entry;
+use crate::native::looks::{self, UNIQUE};
+use crate::native::phone;
 use kit::{Sprite, Win};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM};
 use windows::Win32::System::Com::*;
 
 const LIMIT: usize = 500;
 const LARGE: i32 = 72;
-/// Files whose icon is their own, not that of their type.
-const UNIQUE: [&str; 8] = ["exe", "lnk", "url", "ico", "cur", "ani", "scr", "appref-ms"];
 const PREVIEWS: [&str; 17] = [
     "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "avif", "tif", "tiff", "jfif", "mp4", "mkv", "mov", "webm", "avi", "wmv",
 ];
@@ -87,8 +86,7 @@ impl Icons {
         let size = (size as f32 * kit::scale::now()).round() as i32;
         let ending = entry.ending();
         let preview = previews && PREVIEWS.contains(&ending.as_str()) && !entry.in_the_cloud();
-        // Only folders with a look of their own carry one of these marks.
-        let own_look = entry.folder && entry.attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM).0 != 0;
+        let own_look = entry.folder && looks::has_own(entry);
         let single = preview || own_look || UNIQUE.contains(&ending.as_str());
         let name = match (single, entry.folder) {
             // Programs of the suite and what Windows puts on the desktop wear the highlight colour.
@@ -130,6 +128,7 @@ impl Icons {
     }
 
     /// Loads everything anew.
+    #[cfg(windows)]
     pub fn forget(&mut self) {
         self.forget_waiting();
         self.ready.clear();
@@ -142,9 +141,9 @@ impl Icons {
 
 fn picture(wanted: &Wanted, standard: &mut Standard) -> Option<Picture> {
     let size = wanted.key.1;
-    let is_far = crate::phone::is(wanted.path.as_ref());
+    let is_far = phone::is(wanted.path.as_ref());
     let preview = match wanted.preview {
-        true if is_far => crate::phone::preview(wanted.path.as_ref(), size),
+        true if is_far => phone::preview(wanted.path.as_ref(), size),
         true => kit::icon::thumbnail(&wanted.path, size),
         false => None,
     };
@@ -158,33 +157,27 @@ fn picture(wanted: &Wanted, standard: &mut Standard) -> Option<Picture> {
         day = standard.own(size)?;
         return Some(Picture { night: Some(at_night(&day)), day });
     }
-    if crate::board::is_special(wanted.path.as_ref()) {
-        kit::art::recolour(&mut day, kit::theme::accent().rgb);
+    if looks::wears_accent(wanted.path.as_ref()) {
+        kit::hue::recolour(&mut day, kit::theme::accent().rgb);
     } else if wanted.kind == Kind::Folder {
-        bleach(&mut day);
+        looks::whiten(&mut day);
     }
     // Small pictures are too blurred to tell, so the large one decides for all sizes.
     let judge = || if size < LARGE && !wanted.path.is_empty() { icon(wanted, LARGE) } else { None };
-    let of_a_type = wanted.kind != Kind::Single || shows_a_type(&wanted.path);
+    let of_a_type = wanted.kind != Kind::Single || looks::shows_a_type(&wanted.path);
     let night = (of_a_type && is_paper(judge().as_ref().unwrap_or(&day))).then(|| at_night(&day));
     Some(Picture { day, night })
 }
 
 fn icon(wanted: &Wanted, size: i32) -> Option<Sprite> {
-    if crate::phone::is(wanted.path.as_ref()) {
+    if phone::is(wanted.path.as_ref()) {
         return kit::icon::of_ending(&format!(".{}", wanted.path.rsplit('.').next()?), size);
     }
     let of_kind = (wanted.kind == Kind::Common).then(|| kit::icon::of_ending(&wanted.key.0, size)).flatten();
     of_kind.or_else(|| kit::icon::load(&wanted.path, size))
 }
 
-/// Links to websites, and programs without an icon, look like every other of their kind.
-fn shows_a_type(path: &str) -> bool {
-    let path = path.to_lowercase();
-    path.ends_with(".url") || path.ends_with(".exe") && kit::icon::of_program(&path, 32).is_none()
-}
-
-/// The folder that Windows draws for every folder without a look of its own. Files draws its own instead.
+/// The folder that the system draws for every folder without a look of its own. Files draws its own instead.
 #[derive(Default)]
 struct Standard {
     known: HashMap<usize, Vec<u32>>,
@@ -192,21 +185,18 @@ struct Standard {
 
 impl Standard {
     fn is_it(&mut self, icon: &Sprite) -> bool {
-        let windows = || kit::icon::load(&std::env::var("SystemRoot").ok()?, icon.size as i32);
-        let known = self.known.entry(icon.size).or_insert_with(|| windows().map_or(Vec::new(), |folder| folder.px));
+        let known = self.known.entry(icon.size).or_insert_with(|| looks::usual_folder(icon.size as i32).map_or(Vec::new(), |folder| folder.px));
         *known == icon.px
     }
 
     fn own(&self, size: i32) -> Option<Sprite> {
-        /// In the program itself; the first one is that of Files.
-        const FOLDER: u16 = 2;
-        let own = std::env::current_exe().ok()?;
-        kit::icon::in_file(&own.to_string_lossy(), FOLDER, size).or_else(|| kit::icon::load(&std::env::var("SystemRoot").ok()?, size))
+        looks::own_folder(size).or_else(|| looks::usual_folder(size))
     }
 }
 
-/// Turns the yellow of Windows' folders white, and leaves what is painted on them.
-fn bleach(folder: &mut Sprite) {
+#[cfg(any(windows, test))]
+/// Turns the yellow of the system's folders white, and leaves what is painted on them.
+pub fn bleach(folder: &mut Sprite) {
     repaint(folder, |_, [r, g, b]| {
         let (most, least) = (r.max(g), b);
         let yellow = ramp(r - b, 40.0, 90.0) * ramp(g - b, 20.0, 50.0) * ramp(r - g, -10.0, 5.0);
@@ -271,7 +261,7 @@ fn ramp(value: f32, from: f32, to: f32) -> f32 {
 }
 
 /// Changes the colours of a picture without touching how solid each pixel is.
-fn repaint(picture: &mut Sprite, paint: impl Fn(usize, [f32; 3]) -> [f32; 3]) {
+pub fn repaint(picture: &mut Sprite, paint: impl Fn(usize, [f32; 3]) -> [f32; 3]) {
     for (at, p) in picture.px.iter_mut().enumerate().filter(|(_, p)| **p >> 24 > 0) {
         let alpha = *p >> 24;
         let solid = alpha as f32 / 255.0;

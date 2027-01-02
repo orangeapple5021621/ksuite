@@ -1,19 +1,15 @@
 //! The recordings there are, and what is found out about them while the window is open already.
 
 use crate::record::Meter;
-use kit::tape::{with_media, Played, Tape, SECOND};
+use kit::tape::{with_media, Played, Tape, ENDINGS, SECOND};
 use kit::Win;
 use std::collections::HashMap;
-use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
+use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::core::Result;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::FOLDERID_Documents;
-
-/// What Windows can read; its own recorder has made these over the years.
-const ENDINGS: [&str; 7] = ["m4a", "mp3", "wav", "wma", "flac", "aac", "3gp"];
 
 /// Where Windows' recorder keeps them too.
 pub fn folder() -> PathBuf {
@@ -40,7 +36,7 @@ impl Taped {
 /// All of them, the newest first.
 pub fn all(folder: &Path) -> Vec<Taped> {
     let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    let mut all: Vec<Taped> = files.filter(|file| is_sound(&file.path())).filter_map(|file| Some(Taped { path: file.path(), when: file.metadata().ok()?.last_write_time() })).collect();
+    let mut all: Vec<Taped> = files.filter(|file| is_sound(&file.path())).filter_map(|file| Some(Taped { path: file.path(), when: kit::folder::changed(&file.metadata().ok()?) })).collect();
     all.sort_by_key(|taped| std::cmp::Reverse(taped.when));
     all
 }
@@ -163,7 +159,7 @@ mod tests {
     fn a_part_is_cut_out() {
         let folder = std::env::temp_dir().join(format!("krec shelf {}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let (whole, part) = (folder.join("Whole.m4a"), folder.join("Part.m4a"));
+        let (whole, part) = (folder.join("Whole").with_extension(ENDINGS[0]), folder.join("Part").with_extension(ENDINGS[0]));
         with_media(|| {
             let mut tape = Tape::create(&whole)?;
             for loud in [0.05, 0.5, 0.05] {

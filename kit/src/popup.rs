@@ -1,8 +1,8 @@
 //! The suite's own menus: they open where the mouse is, with menus inside of menus, pictures, ticks and the keyboard.
 
 use crate::canvas::{rgba, Canvas, Rect, Sprite};
-use crate::window::{self, monitor_area, monitor_at, Button, Event, View, Win};
-use crate::{scale, theme, Align, Spring, Style, Text};
+use crate::window::{self, Button, Event, View, Win};
+use crate::{clicks, scale, theme, Align, Spring, Style, Text};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use windows::Win32::Foundation::*;
@@ -188,37 +188,28 @@ pub fn show(owner: Win, at: POINT, mut items: Vec<Item>) -> Option<u32> {
     let root = Rect::new(at.x as f32, at.y as f32, 0.0, 0.0);
     GONE.set(false);
     OWNER.set(owner.hwnd);
-    let front = unsafe { GetForegroundWindow() };
+    let (front, watch) = (clicks::front(), clicks::Watch::new());
     open(&model, items, root, 0);
     let first = model.borrow().levels.first().map(|level| level.win.hwnd)?;
-    let watch = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(beside), None, 0) };
     let keys = window::redirect_keys(Some(first));
-    let done = || GONE.get() || model.try_borrow().is_ok_and(|model| model.picked.is_some() || model.levels.is_empty()) || unsafe { GetForegroundWindow() } != front;
+    let done = || GONE.get() || model.try_borrow().is_ok_and(|model| model.picked.is_some() || model.levels.is_empty()) || clicks::front() != front;
     window::modal(|| window::run_until(done));
     window::redirect_keys(keys);
-    if let Ok(watch) = watch {
-        let _ = unsafe { UnhookWindowsHookEx(watch) };
-    }
+    drop(watch);
     close(&model, 0);
     let picked = model.borrow().picked;
     picked
 }
 
-/// Notices clicks anywhere beside the menu.
-unsafe extern "system" fn beside(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let is_press = matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
-    if code == HC_ACTION as i32 && is_press {
-        let under = WindowFromPoint((*(l.0 as *const MSLLHOOKSTRUCT)).pt);
-        if !OPEN.with_borrow(|open| open.contains(&under)) {
-            GONE.set(true);
-            let _ = PostMessageW(None, WM_NULL, WPARAM(0), LPARAM(0));
-            // In the window it belongs to, such a click only closes the menu.
-            if GetAncestor(under, GA_ROOT) == OWNER.get() && w.0 as u32 == WM_LBUTTONDOWN {
-                return LRESULT(1);
-            }
-        }
+/// A button went down over `under`, which is or lies in the window `whole`. Beside the menu that closes it. Returns
+/// whether whoever it was meant for may have it.
+pub(crate) fn may_have_press(under: HWND, whole: HWND, is_left: bool) -> bool {
+    if OPEN.with_borrow(|open| open.contains(&under)) {
+        return true;
     }
-    CallNextHookEx(None, code, w, l)
+    GONE.set(true);
+    // In the window it belongs to, such a click only closes the menu.
+    !(is_left && whole == OWNER.get())
 }
 
 fn close(model: &Shared, from: usize) {
@@ -261,8 +252,7 @@ fn left_of(items: &[Item]) -> f32 {
 /// Opens a menu beside `from`, which is an entry on the screen or just a point, in real pixels.
 fn open(model: &Shared, items: Vec<Item>, from: Rect, of: usize) {
     let deep = model.borrow().levels.len();
-    let monitor = monitor_at(POINT { x: from.x as i32, y: from.y as i32 });
-    let (screen, scale) = (monitor_area(monitor, true), scale::of_monitor(monitor));
+    let (screen, scale) = window::work_at(POINT { x: from.x as i32, y: from.y as i32 });
     let size = scale::at(scale, || measure(&items));
     let size = (size.0, size.1.min(screen.h / scale - 16.0));
     let (wide, high, edge) = (size.0 * scale, size.1 * scale, 4.0 * scale);
@@ -282,6 +272,8 @@ fn open(model: &Shared, items: Vec<Item>, from: Rect, of: usize) {
     model.borrow_mut().levels.push(level);
     let room = MARGIN * scale;
     win.place((x - room).round() as i32, (y - room).round() as i32, (wide + room * 2.0) as i32, (high + room * 2.0) as i32);
+    #[cfg(not(windows))]
+    win.air(room.round() as i32);
     win.show(SW_SHOWNOACTIVATE);
 }
 
@@ -676,8 +668,10 @@ mod tests {
     }
 
     /// Does one thing after another while a menu is open.
+    #[cfg(windows)]
     struct Script(Vec<(u32, Box<dyn FnOnce()>)>);
 
+    #[cfg(windows)]
     impl View for Script {
         fn event(&mut self, win: Win, event: Event) {
             if let Event::Timer(_) = event {
@@ -695,11 +689,13 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     fn opened() -> Vec<Win> {
         OPEN.with_borrow(|open| open.iter().map(|hwnd| Win { hwnd: *hwnd }).collect())
     }
 
     /// What the script does with the mouse: entry `at` of a menu as `items` makes it.
+    #[cfg(windows)]
     fn over(deep: usize, items: fn() -> Vec<Item>, at: usize, click: bool) -> Box<dyn FnOnce()> {
         Box::new(move || {
             let (x, y) = level(items()).areas().nth(at).unwrap().1.centre();
@@ -712,6 +708,7 @@ mod tests {
         })
     }
 
+    #[cfg(windows)]
     fn run(script: Vec<(u32, Box<dyn FnOnce()>)>) -> Option<u32> {
         crate::window::init();
         let first = script[0].0;
@@ -724,6 +721,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn the_mouse_opens_and_picks() {
         use windows::Win32::System::StationsAndDesktops::*;
         unsafe {

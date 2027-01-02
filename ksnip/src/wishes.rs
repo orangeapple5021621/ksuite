@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn what_was_kept_is_read_again() {
-        let wishes = Wishes { saves: false, microphone: true, speed: 30, delay: 3, folder: Some(r"D:\My pictures".into()), ..Default::default() };
+        let wishes = Wishes { saves: false, microphone: true, speed: 30, delay: 3, folder: Some(std::env::temp_dir().join("My pictures")), ..Default::default() };
         assert_eq!(Wishes::read(&wishes.written()), wishes);
         assert_eq!(Wishes::read(&Wishes::default().written()), Wishes::default());
         assert_eq!(Wishes::read("speed = 9999\nfolder = here\nnonsense"), Wishes { speed: 240, ..Default::default() });

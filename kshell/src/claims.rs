@@ -618,11 +618,12 @@ impl Place {
         let before = read(&std::fs::read_to_string(self.record()).unwrap_or_default());
         for Value { key, name, text } in self.wanted(&before, Scope::Ever) {
             let key = format!("{}\\{key}", self.classes);
-            if registry::string(USER, &key, &name) != Some(text) {
-                continue;
+            let known = before.iter().find(|(k, n, _)| (k, n) == (&key, &name));
+            // Windows had the same there already if nothing is written down about it.
+            let is_ours = known.is_some() || text.contains(&*self.folder.to_string_lossy());
+            if is_ours && registry::string(USER, &key, &name) == Some(text) {
+                give_back(&key, &name, known.and_then(|(.., old)| old.as_deref()));
             }
-            let old = before.iter().find(|(k, n, _)| (k, n) == (&key, &name)).and_then(|(.., old)| old.as_deref());
-            give_back(&key, &name, old);
         }
         let _ = std::fs::remove_file(self.record());
         tell_windows();

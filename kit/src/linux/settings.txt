@@ -1,0 +1,49 @@
+; Look and layout of the bar and the apps. Save this file and the bar updates by itself.
+
+; What the bar shows, in order. Remove a word to hide it, or move it to another side.
+; Words: home search browser cpu memory gpu clock media wallpaper tray mullvad volume bell power
+left = home search browser cpu memory
+center = clock
+right = media wallpaper tray mullvad volume bell power
+
+; Sizes in pixels
+height = 36
+icon size = 16
+text size = 12.5
+spacing = 14
+edge = 16
+
+; Dock-style hover: how much icons grow (percent), how far it reaches (pixels), bounce (0 to 100)
+magnify = 45
+reach = 130
+bounce = 30
+
+; Text and icon colour: auto (follows the wallpaper), dark or light
+ink = auto
+
+; 24 or 12 hour clock
+clock = 24
+
+; Colours of the bar and every app: light or dark
+mode = light
+
+; Highlight colour used everywhere
+accent = FF7A1A
+
+; Seconds between processor and memory readings
+refresh = 2
+
+; Browser for the bar. Leave empty to use the one that opens links.
+browser =
+
+; Show notifications where no other program does: yes or no
+notifications = yes
+
+; Seconds a notification stays on the screen
+notification time = 5
+
+; Play a sound with it: yes or no
+notification sound = yes
+
+; Folder a new Files window shows: a name from its sidebar (Desktop, Downloads...) or a full path
+files start = Downloads

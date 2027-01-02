@@ -1,13 +1,15 @@
 //! Reads pages and carries out changes on a thread of its own, so the window never waits for Windows.
 
-use crate::pages::{tools, Page};
+use crate::pages::{complain, Page};
 use crate::rows::{Act, Change, Group};
+use kit::Win;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP, WM_CLOSE};
+use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 /// A page was read and waits in `take`.
 pub const LOADED: u32 = WM_APP + 1;
@@ -32,17 +34,17 @@ pub fn start(target: HWND) {
         prepare();
         work(jobs, |page, groups| {
             *FRESH.lock().unwrap() = Some((page, groups));
-            let _ = unsafe { PostMessageW(Some(window()), LOADED, WPARAM(0), LPARAM(0)) };
+            window().post(LOADED, 0, 0);
         });
     });
 }
 
-pub fn window() -> HWND {
-    HWND(WINDOW.load(Ordering::Relaxed) as *mut _)
+pub fn window() -> Win {
+    Win { hwnd: HWND(WINDOW.load(Ordering::Relaxed) as *mut _) }
 }
 
 pub fn go(page: Page) {
-    let _ = unsafe { PostMessageW(Some(window()), GO, WPARAM(page as usize), LPARAM(0)) };
+    window().post(GO, page as usize, 0);
 }
 
 /// The row that lights up on the page that is shown next.
@@ -56,11 +58,14 @@ pub fn sought() -> Option<&'static str> {
     SOUGHT.lock().unwrap().take()
 }
 
+#[cfg(windows)]
 pub fn close() {
-    let _ = unsafe { PostMessageW(Some(window()), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    window().ask_to_close();
 }
 
+/// What a thread needs before it reads a page.
 pub fn prepare() {
+    #[cfg(windows)]
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
 }
 
@@ -92,12 +97,12 @@ fn work(jobs: Receiver<Job>, mut show: impl FnMut(Page, Vec<Group>)) {
             match (&waiting[i], waiting.get(i + 1)) {
                 (Job::Change(act, Change::Level(_)), Some(Job::Change(next, Change::Level(_)))) if Arc::ptr_eq(act, next) => {}
                 (Job::Change(act, change), _) => {
-                    tools::complain("");
+                    complain("");
                     act(change.clone());
                 }
                 (Job::Load(page), _) => {
                     if wanted.replace(*page) != Some(*page) {
-                        tools::complain("");
+                        complain("");
                     }
                 }
             }

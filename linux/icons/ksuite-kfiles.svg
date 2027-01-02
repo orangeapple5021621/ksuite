@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C2C6D0"/><stop offset="1" stop-color="#9BA1AE"/></linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DDE0E8"/></linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4F5F8"/><stop offset="1" stop-color="#D2D6DE"/></linearGradient>
+  </defs>
+  <path fill="url(#back)" d="M13 32a10 10 0 0 1 10-10h25.500a10 10 0 0 1 7.2 3l6.3 6.500a5 5 0 0 0 3.6 1.500H105a10 10 0 0 1 10 10v46H13z"/>
+  <rect fill="url(#paper)" x="21" y="40" width="86" height="40" rx="5"/>
+  <path fill="url(#front)" d="M9 58a9 9 0 0 1 9-9h92a9 9 0 0 1 9 9v39a11 11 0 0 1-11 11H20A11 11 0 0 1 9 97z"/>
+  <path fill="none" stroke="#9BA1AE" stroke-opacity=".55" stroke-width="1.5" d="M9.75 58v39a10.25 10.25 0 0 0 10.25 10.25h88A10.25 10.25 0 0 0 118.25 97V58"/>
+  <path fill="none" stroke="#FFF" stroke-width="1.5" d="M10 58a8 8 0 0 1 8-8h92a8 8 0 0 1 8 8"/>
+</svg>

@@ -1,11 +1,6 @@
-//! What is on the screens: one picture of all of them, and where the windows are in it.
+//! What is on the screens, and how areas of it lie to each other.
 
-use kit::Canvas;
-use windows::core::BOOL;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-use windows::Win32::Graphics::Dwm::*;
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::Foundation::{POINT, RECT};
 
 /// A picture without anything see-through in it, except where a free shape was cut out.
 #[derive(Clone, PartialEq, Debug)]
@@ -36,41 +31,25 @@ impl Shot {
     }
 }
 
-/// All screens as one picture, and where its corner is.
+/// A screen, as a place in the picture.
+#[derive(Clone)]
+pub struct Screen {
+    pub area: RECT,
+    pub scale: f32,
+}
+
+/// Screens as one picture, and where its corner is.
 pub struct Desk {
     pub x: i32,
     pub y: i32,
     pub shot: Shot,
+    pub screens: Vec<Screen>,
 }
 
 impl Desk {
-    pub fn take() -> Self {
-        let [x, y, w, h] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|which| unsafe { GetSystemMetrics(which) });
-        let canvas = Canvas::exact(w, h);
-        unsafe {
-            let screen = GetDC(None);
-            let _ = BitBlt(canvas.dc, 0, 0, w, h, Some(screen), x, y, SRCCOPY);
-            ReleaseDC(None, screen);
-            let _ = GdiFlush();
-        }
-        let px = canvas.pixels().iter().map(|p| p | 0xFF00_0000).collect();
-        Self { x, y, shot: Shot { w, h, px } }
-    }
-
     /// From places on the screen to places in the picture.
     pub fn inside(&self, area: RECT) -> RECT {
         moved(area, -self.x, -self.y)
-    }
-
-    /// Each screen, as a place in the picture.
-    pub fn screens(&self) -> Vec<RECT> {
-        unsafe extern "system" fn add(_: HMONITOR, _: HDC, area: *mut RECT, all: LPARAM) -> BOOL {
-            (*(all.0 as *mut Vec<RECT>)).push(*area);
-            true.into()
-        }
-        let mut all = Vec::<RECT>::new();
-        let _ = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM(&raw mut all as isize)) };
-        all.into_iter().map(|area| self.inside(area)).collect()
     }
 }
 
@@ -99,51 +78,6 @@ pub fn has(area: RECT, at: POINT) -> bool {
 
 pub fn is_empty(area: RECT) -> bool {
     area.right <= area.left || area.bottom <= area.top
-}
-
-/// The windows that can be seen, from the front to the back, with where their frames are on the screen.
-pub fn windows() -> Vec<(HWND, RECT)> {
-    unsafe extern "system" fn add(window: HWND, all: LPARAM) -> BOOL {
-        if let Some(area) = seen(window) {
-            (*(all.0 as *mut Vec<(HWND, RECT)>)).push((window, area));
-        }
-        true.into()
-    }
-    let mut all = Vec::<(HWND, RECT)>::new();
-    let _ = unsafe { EnumWindows(Some(add), LPARAM(&raw mut all as isize)) };
-    all
-}
-
-/// Where this window is, or its whole screen if there is only the desktop.
-pub fn place_of(window: HWND) -> RECT {
-    let area = if window.is_invalid() || kit::sight::is_desktop_part(window) { None } else { unsafe { seen(window) } };
-    let screen = area.map_or_else(kit::window::pointer, |area| POINT { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 });
-    let mut about = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let _ = unsafe { GetMonitorInfoW(kit::window::monitor_at(screen), &mut about) };
-    area.map(|area| both(area, about.rcMonitor)).filter(|area| !is_empty(*area)).unwrap_or(about.rcMonitor)
-}
-
-unsafe fn seen(window: HWND) -> Option<RECT> {
-    if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
-        return None;
-    }
-    // Signs and veils that let the mouse through are nothing that one points at.
-    let style = WINDOW_EX_STYLE(GetWindowLongW(window, GWL_EXSTYLE) as u32);
-    let mut cloaked = 0u32;
-    let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
-    if cloaked != 0 || style.contains(WS_EX_TRANSPARENT) {
-        return None;
-    }
-    let mut name = [0u16; 32];
-    let count = GetClassNameW(window, &mut name) as usize;
-    if ["Progman", "WorkerW"].contains(&String::from_utf16_lossy(&name[..count]).as_str()) {
-        return None;
-    }
-    let mut area = RECT::default();
-    if DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut area).cast(), size_of::<RECT>() as u32).is_err() {
-        GetWindowRect(window, &mut area).ok()?;
-    }
-    (area.right - area.left > 24 && area.bottom - area.top > 24).then_some(area)
 }
 
 #[cfg(test)]

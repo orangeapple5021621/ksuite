@@ -1,6 +1,8 @@
 //! The sidebar: the usual folders, folders the user pinned, and drives.
 
-use crate::shell::{drives, known_folder};
+use crate::native::shell::drives;
+use crate::native::{bin, phone};
+use kit::folder::known;
 use std::path::{Path, PathBuf};
 use windows::Win32::UI::Shell::*;
 
@@ -54,16 +56,17 @@ pub fn all() -> Vec<Place> {
     let place = |name: String, path, glyph, kind| Place { name, path, glyph, kind, note: String::new() };
     let mut places: Vec<Place> = usual
         .iter()
-        .filter_map(|(id, name, glyph)| Some(place(name.to_string(), known_folder(id)?, glyph, Kind::Folder)))
+        .filter_map(|(id, name, glyph)| Some(place(name.to_string(), known(id)?, glyph, Kind::Folder)))
         .collect();
     for path in pins() {
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
         places.push(place(name, path, "\u{E8B7}", Kind::Pinned));
     }
-    places.push(place("Recycle Bin".into(), crate::bin::PLACE.into(), "\u{E74D}", Kind::Bin));
-    places.extend(crate::phone::names().into_iter().map(|(name, path)| place(name, path, "\u{E8EA}", Kind::Phone)));
+    places.push(place(bin::NAME.into(), bin::PLACE.into(), "\u{E74D}", Kind::Bin));
+    places.extend(phone::names().into_iter().map(|(name, path)| place(name, path, "\u{E8EA}", Kind::Phone)));
     for drive in drives() {
         let (full, note) = match drive.total {
+            _ if drive.is_asleep => (0.0, "Click to open it".into()),
             0 => (0.0, "Does not answer".into()),
             total => (1.0 - drive.free as f32 / total as f32, format!("{} free", kit::amount(drive.free))),
         };

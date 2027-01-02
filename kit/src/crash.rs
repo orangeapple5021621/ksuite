@@ -1,8 +1,6 @@
 //! What a program does when something goes wrong that should not.
 
-use std::os::windows::process::CommandExt;
 use std::time::Instant;
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// Notes a crash in crash.txt and starts this program again with `arguments`, unless it
 /// crashed right after it started.
@@ -18,6 +16,9 @@ pub fn recover(arguments: &'static [&'static str]) {
 
 fn start_again(arguments: &[&str]) {
     if let Ok(program) = std::env::current_exe() {
-        let _ = std::process::Command::new(program).args(arguments).creation_flags(CREATE_NO_WINDOW.0).spawn();
+        let mut command = std::process::Command::new(program);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, windows::Win32::System::Threading::CREATE_NO_WINDOW.0);
+        let _ = command.args(arguments).spawn();
     }
 }

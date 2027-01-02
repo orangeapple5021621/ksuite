@@ -1,6 +1,6 @@
 //! One shell with everything it has written.
 
-use crate::pty::{Pty, Start};
+use crate::native::pty::{why, Pty, Start};
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::sync::FairMutex;
@@ -8,10 +8,10 @@ use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::Processor;
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::sync::{Arc, Mutex, OnceLock};
+use kit::Win;
 use std::time::Instant;
-use windows::core::Result;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 /// Something happened in one of the shells.
 pub const NEWS: u32 = WM_APP + 1;
@@ -55,7 +55,7 @@ impl Ear {
 
     fn tell(&self) {
         if !self.0.told.swap(true, AcqRel) {
-            let _ = unsafe { PostMessageW(Some(HWND(self.0.window as *mut _)), NEWS, WPARAM(0), LPARAM(0)) };
+            Win { hwnd: HWND(self.0.window as *mut _) }.post(NEWS, 0, 0);
         }
     }
 
@@ -115,7 +115,8 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(window: HWND, start: &Start, config: Config) -> Result<Self> {
+    /// Says why in words if it cannot be started.
+    pub fn new(window: HWND, start: &Start, config: Config) -> Result<Self, String> {
         let ear = Ear::new(window);
         let size = Size(start.size.0 as usize, start.size.1 as usize);
         let term = Arc::new(FairMutex::new(Term::new(config, &size, ear.clone())));
@@ -132,7 +133,7 @@ impl Session {
             news.0.wrote.store(true, Release);
             news.tell();
         };
-        let pty = Pty::new(start, heard, move |code| end.wish(Wish::Ended(code)))?;
+        let pty = Pty::new(start, heard, move |code| end.wish(Wish::Ended(code))).map_err(why)?;
         let _ = ear.0.out.set(pty.sender());
         Ok(Self { term, pty, reader, ear, size })
     }
@@ -262,10 +263,53 @@ mod tests {
     }
 
     fn start<'a>(command: &'a str, more: &'a [(&'a str, &'a str)]) -> Session {
-        let start = Start { command, folder: Some("C:\\Windows"), more, size: (90, 24) };
+        let folder = if cfg!(windows) { "C:\\Windows" } else { "/usr" };
+        let start = Start { command, folder: Some(folder), more, size: (90, 24) };
         Session::new(HWND::default(), &start, Config::default()).unwrap()
     }
 
+    fn ended(session: &Session) -> Option<u32> {
+        session.news().0.into_iter().find_map(|wish| if let Wish::Ended(code) = wish { Some(code) } else { None })
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_shell_answers_and_ends() {
+        let mut session = start("/bin/sh", &[("PS1", "ready> "), ("TERM", "xterm-256color"), ("KTERM_TEST", "here")]);
+        wait(&session, "ready>");
+        session.pty.write("echo $KTERM_TEST-$TERM; tty\r");
+        assert!(wait(&session, "here-xterm-256color").contains("/dev/pts/"));
+        session.resize(Size(120, 30));
+        session.pty.write("stty size\r");
+        wait(&session, "30 120");
+        session.pty.write("cd share; pwd\r");
+        wait(&session, "\n/usr/share");
+        assert_eq!(session.pty.folder().as_deref(), Some("/usr/share"));
+        assert_eq!(crate::native::desk::busy(session.pty.id), None);
+        session.pty.write("sleep 40\r");
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(crate::native::desk::busy(session.pty.id).as_deref(), Some("sleep"));
+        session.pty.write("\x03");
+        session.pty.write("exit 7\r");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(ended(&session), Some(7));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn what_a_shell_has_started_ends_with_it() {
+        let session = start("/bin/sh", &[("PS1", "ready> ")]);
+        wait(&session, "ready>");
+        session.pty.write("sleep 4321\r");
+        std::thread::sleep(Duration::from_millis(400));
+        let runs = || std::fs::read_dir("/proc").unwrap().flatten().any(|one| std::fs::read(one.path().join("cmdline")).is_ok_and(|words| words == b"sleep\x004321\0"));
+        assert!(runs());
+        drop(session);
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(!runs());
+    }
+
+    #[cfg(windows)]
     #[test]
     fn a_shell_answers_and_ends() {
         let mut session = start("cmd.exe /d /k", &[("PROMPT", "$e]9;9;$P$e\\$P$G"), ("KTERM_TEST", "here")]);
@@ -282,7 +326,7 @@ mod tests {
         assert_eq!(folder.as_deref(), Some("C:\\"));
         session.pty.write("exit 7\r");
         std::thread::sleep(Duration::from_millis(500));
-        assert!(session.news().0.iter().any(|wish| matches!(wish, Wish::Ended(7))));
+        assert_eq!(ended(&session), Some(7));
     }
 
     #[test]
@@ -295,23 +339,26 @@ mod tests {
     fn typing_reaches_the_shell() {
         use crate::keys::{pasted, told, typed};
         use windows::Win32::UI::Input::KeyboardAndMouse::*;
-        let session = start("cmd.exe /d /k", &[("PROMPT", "$G")]);
+        let session = if cfg!(windows) { start("cmd.exe /d /k", &[("PROMPT", "$G")]) } else { start("bash --norc", &[("PS1", ">"), ("LC_ALL", "C.UTF-8"), ("TERM", "xterm-256color")]) };
         wait(&session, ">");
+        const NONE: (bool, bool, bool) = (false, false, false);
+        let mode = || *session.term.lock().mode();
         "echo Grüße €uro 日本".chars().for_each(|c| session.pty.write(typed(c)));
-        session.pty.write(told(VK_LEFT, 0, false, false, false).repeat(2));
+        session.pty.write(told(VK_LEFT, 0, NONE, mode()).repeat(2));
         "x".chars().for_each(|c| session.pty.write(typed(c)));
-        session.pty.write(told(VK_RETURN, 13, false, false, false));
+        session.pty.write(told(VK_RETURN, 13, NONE, mode()));
         let text = wait(&session, "\nGrüße €uro");
         assert!(text.lines().any(|line| line.starts_with("Grüße €urox") || line.starts_with("Grüße €uro x")), "{text}");
         session.pty.write(pasted("echo one\r\necho two\r\n", false));
         wait(&session, "\ntwo");
-        session.pty.write("ping -n 30 127.0.0.1\r");
+        session.pty.write(if cfg!(windows) { "ping -n 30 127.0.0.1\r" } else { "echo T''TL; sleep 30\r" });
         wait(&session, "TTL");
-        session.pty.write(told(VK_C, 3, true, false, false));
+        session.pty.write(told(VK_C, 3, (true, false, false), mode()));
         wait(&session, "^C");
     }
 
     /// Run by hand: what Windows passes on of keys, the mouse and marks.
+    #[cfg(windows)]
     #[test]
     #[ignore]
     fn what_windows_passes_on() {

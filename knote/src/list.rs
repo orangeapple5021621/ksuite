@@ -173,12 +173,11 @@ impl List {
 
 /// When it was written last.
 fn written(note: &Stick) -> String {
-    use std::os::windows::fs::MetadataExt;
-    std::fs::metadata(note.file()).map(|file| kit::date(file.last_write_time())).unwrap_or_default()
+    std::fs::metadata(note.file()).map(|file| kit::date(kit::folder::changed(&file))).unwrap_or_default()
 }
 
 pub fn is_sure(win: Win) -> bool {
-    Dialog::new("Delete this note?", "It goes to the Recycle Bin.").buttons(&["Delete", "Keep"]).ask(Some(win)).button == 0
+    Dialog::new("Delete this note?", format!("It goes to the {}.", kit::folder::BIN)).buttons(&["Delete", "Keep"]).ask(Some(win)).button == 0
 }
 
 impl kit::View for List {

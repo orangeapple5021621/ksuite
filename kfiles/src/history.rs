@@ -1,11 +1,11 @@
 //! What was done with files, so that it can be undone from any window and from the desktop.
 
-use std::fs::{File, OpenOptions};
+use crate::native::bin::holds;
+use crate::native::record;
+use std::fs::File;
 use std::io::{Read, Seek, Write};
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use windows::Win32::System::SystemInformation::GetTickCount64;
 
 /// How much can be undone.
 const KEPT: usize = 50;
@@ -16,14 +16,14 @@ pub enum Step {
     Moved(PathBuf, PathBuf),
     /// Was not there before.
     Made(PathBuf),
-    /// Was at the first place and is in the Recycle Bin under the second.
+    /// Was at the first place and is in the bin under the second.
     Binned(PathBuf, PathBuf),
 }
 
 impl Step {
     /// What comes out of the bin is there anew.
     pub fn moved(from: PathBuf, to: PathBuf) -> Self {
-        if is_in_bin(&from) { Self::Made(to) } else { Self::Moved(from, to) }
+        if holds(&from) { Self::Made(to) } else { Self::Moved(from, to) }
     }
 
     fn end(&self) -> &Path {
@@ -31,17 +31,17 @@ impl Step {
         end
     }
 
-    fn write(&self) -> String {
+    pub fn write(&self) -> String {
         match self {
-            Self::Moved(from, to) => format!("moved\t{}\t{}\n", from.display(), to.display()),
-            Self::Made(path) => format!("made\t{}\n", path.display()),
-            Self::Binned(from, inside) => format!("binned\t{}\t{}\n", from.display(), inside.display()),
+            Self::Moved(from, to) => format!("moved\t{}\t{}\n", record::written(from), record::written(to)),
+            Self::Made(path) => format!("made\t{}\n", record::written(path)),
+            Self::Binned(from, inside) => format!("binned\t{}\t{}\n", record::written(from), record::written(inside)),
         }
     }
 
-    fn read(line: &str) -> Option<Self> {
+    pub fn read(line: &str) -> Option<Self> {
         let mut parts = line.split('\t');
-        let (word, mut path) = (parts.next()?, || parts.next().map(PathBuf::from));
+        let (word, mut path) = (parts.next()?, || parts.next().map(record::named));
         Some(match word {
             "moved" => Self::Moved(path()?, path()?),
             "made" => Self::Made(path()?),
@@ -49,10 +49,6 @@ impl Step {
             _ => return None,
         })
     }
-}
-
-pub fn is_in_bin(path: &Path) -> bool {
-    path.components().any(|part| part.as_os_str().eq_ignore_ascii_case("$Recycle.Bin"))
 }
 
 /// Without what went along inside a folder that is listed itself.
@@ -106,7 +102,7 @@ impl History {
 /// When the PC was started, in seconds.
 fn start() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    now.saturating_sub(Duration::from_millis(unsafe { GetTickCount64() })).as_secs()
+    now.saturating_sub(record::running_for()).as_secs()
 }
 
 fn file() -> PathBuf {
@@ -117,7 +113,7 @@ fn file() -> PathBuf {
 fn open(path: &Path) -> Option<File> {
     const PATIENCE: Duration = Duration::from_millis(10);
     (0..200).find_map(|_| {
-        let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).share_mode(0).open(path).ok();
+        let file = record::open_alone(path);
         if file.is_none() {
             std::thread::sleep(PATIENCE);
         }
@@ -173,6 +169,11 @@ pub fn name() -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    const BINNED: &str = r"C:\$RECYCLE.BIN\S-1\$R1";
+    #[cfg(not(windows))]
+    const BINNED: &str = "/home/me/.local/share/Trash/files/a";
+
     fn made(path: &str) -> Step {
         Step::Made(path.into())
     }
@@ -181,29 +182,29 @@ mod tests {
     fn the_list_is_kept_in_a_file() {
         let path = std::env::temp_dir().join(format!("kfiles-history-{}.txt", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        let steps = vec![Step::Moved("C:\\a b\\ä.txt".into(), "D:\\b".into()), Step::Binned("C:\\c".into(), "C:\\$Recycle.Bin\\S-1\\$R1".into())];
-        change(&path, |history| history.done.extend([vec![made("C:\\first")], steps.clone()]));
-        change(&path, |history| history.undone.push(vec![made("C:\\other")]));
+        let steps = vec![Step::Moved("/a b/ä.txt".into(), "/b".into()), Step::Binned("/c".into(), BINNED.into())];
+        change(&path, |history| history.done.extend([vec![made("/first")], steps.clone()]));
+        change(&path, |history| history.undone.push(vec![made("/other")]));
         assert_eq!(change(&path, |history| (history.done.pop(), history.undone.len())), Some((Some(steps), 1)));
-        assert_eq!(change(&path, |history| std::mem::take(&mut history.done)), Some(vec![vec![made("C:\\first")]]));
+        assert_eq!(change(&path, |history| std::mem::take(&mut history.done)), Some(vec![vec![made("/first")]]));
         std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
     fn a_new_start_forgets_and_the_list_stays_short() {
         let mut history = History::default();
-        history.done.extend((0..KEPT + 5).map(|number| vec![made(&format!("C:\\{number}"))]));
+        history.done.extend((0..KEPT + 5).map(|number| vec![made(&format!("/{number}"))]));
         let text = history.write(5000);
         let again = History::read(&text, 5030);
-        assert_eq!((again.done.len(), &again.done[0]), (KEPT, &vec![made("C:\\5")]));
+        assert_eq!((again.done.len(), &again.done[0]), (KEPT, &vec![made("/5")]));
         assert_eq!(History::read(&text, 9000), History::default());
         assert_eq!(History::read("nonsense\nmoved\tone", 0), History::default());
     }
 
     #[test]
     fn what_is_inside_a_folder_goes_with_it() {
-        let steps = vec![made("C:\\to\\folder\\one"), made("C:\\to\\folder"), made("C:\\to\\folder 2")];
-        assert_eq!(outermost(steps), [made("C:\\to\\folder"), made("C:\\to\\folder 2")]);
-        assert_eq!(Step::moved("C:\\$RECYCLE.BIN\\S-1\\$R1".into(), "C:\\a".into()), made("C:\\a"));
+        let steps = vec![made("/to/folder/one"), made("/to/folder"), made("/to/folder 2")];
+        assert_eq!(outermost(steps), [made("/to/folder"), made("/to/folder 2")]);
+        assert_eq!(Step::moved(BINNED.into(), "/a".into()), made("/a"));
     }
 }

@@ -126,8 +126,9 @@ mod tests {
     #[ignore]
     fn it_is_heard() {
         sound::join_audio();
-        let listener = sound::Listener::open(std::process::id()).unwrap();
         let playing = play(0, false);
+        std::thread::sleep(Duration::from_millis(400));
+        let listener = sound::Listener::open(std::process::id()).unwrap();
         let mut loudest = 0f32;
         for _ in 0..40 {
             listener.hear(|frames| loudest = frames.iter().fold(loudest, |loudest, frame| loudest.max(frame[0].abs()))).unwrap();

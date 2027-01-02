@@ -12,9 +12,14 @@ kit.workspace = true
 kpick = { path = "../kpick" }
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 roxmltree = { version = "0.21.3", default-features = false, features = ["positions", "std"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ksuite-names = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
 windows-core = "0.62.2"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",

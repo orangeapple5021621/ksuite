@@ -3,8 +3,6 @@
 use crate::files::is_picture;
 use kit::folder;
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Shell::FOLDERID_Pictures;
 
 pub struct Month {
@@ -40,9 +38,7 @@ pub fn pictures() -> Option<PathBuf> {
 
 /// The year and month in which that was here.
 fn month(stamp: u64) -> (u16, u16) {
-    let stamp = FILETIME { dwLowDateTime: stamp as u32, dwHighDateTime: (stamp >> 32) as u32 };
-    let (mut utc, mut here) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-    let _ = unsafe { FileTimeToSystemTime(&stamp, &mut utc).and_then(|_| SystemTimeToTzSpecificLocalTime(None, &utc, &mut here)) };
+    let here = kit::clock::local(kit::folder::moment(stamp));
     (here.wYear, here.wMonth)
 }
 

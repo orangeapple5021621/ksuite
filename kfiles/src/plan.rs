@@ -1,5 +1,6 @@
 //! What there is to do to bring files somewhere, once it is known what happens where something is in the way.
 
+use crate::native::IGNORES_CASE;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -48,7 +49,7 @@ struct Part {
 }
 
 pub fn is_same(a: &Path, b: &Path) -> bool {
-    a == b || a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    a == b || IGNORES_CASE && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
 /// Whether something lies in a folder, or is that folder.
@@ -75,7 +76,10 @@ fn split(from: PathBuf, to: PathBuf, parts: &mut Vec<Part>, emptied: &mut Vec<Pa
     let kinds = (is_folder(&from), is_folder(&to));
     if let (Some(true), Some(true)) = kinds {
         if let Ok(inside) = std::fs::read_dir(&from) {
-            inside.flatten().for_each(|child| split(child.path(), to.join(child.file_name()), parts, emptied));
+            // Some systems give them in no order at all, and then the questions would come like that.
+            let mut names: Vec<_> = inside.flatten().map(|child| child.file_name()).collect();
+            names.sort();
+            names.iter().for_each(|name| split(from.join(name), to.join(name), parts, emptied));
             return emptied.push(from);
         }
     }
@@ -131,7 +135,7 @@ pub fn plan(pairs: Vec<(PathBuf, PathBuf)>, moves: bool, mut ask: impl FnMut(&Cl
                 }
             }
         }
-        // Windows puts one folder into another by itself if everything in it is to be replaced.
+        // The system puts one folder into another by itself if everything in it is to be replaced.
         if is_split {
             plan.jobs.extend(jobs);
             plan.emptied.extend(emptied.into_iter().filter(|_| moves));
@@ -160,16 +164,16 @@ mod tests {
             for file in files {
                 let path = folder.join(file);
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                if file.ends_with('\\') { std::fs::create_dir_all(&path).unwrap() } else { std::fs::write(path, file).unwrap() }
+                if file.ends_with('/') { std::fs::create_dir_all(&path).unwrap() } else { std::fs::write(path, file).unwrap() }
             }
             Self(folder)
         }
 
-        /// What is planned to bring `from\\x` to `to\\x`, in short.
+        /// What is planned to bring `from/x` to `to/x`, in short.
         fn plan(&self, names: &[&str], moves: bool, mut answers: Vec<(Choice, bool)>) -> (Vec<String>, Vec<String>) {
             let pairs = names.iter().map(|name| (self.0.join("from").join(name), self.0.join("to").join(name))).collect();
             let mut asked = Vec::new();
-            let short = |path: &Path| path.strip_prefix(&self.0).unwrap().display().to_string();
+            let short = |path: &Path| path.strip_prefix(&self.0).unwrap().display().to_string().replace(std::path::MAIN_SEPARATOR, "/");
             let plan = plan(pairs, moves, |clash, left| {
                 asked.push(format!("{} {left}{}", short(&clash.to), if clash.is_mixed { " mixed" } else { "" }));
                 (!answers.is_empty()).then(|| answers.remove(0))
@@ -194,45 +198,46 @@ mod tests {
 
     #[test]
     fn nothing_is_asked_where_nothing_is_in_the_way() {
-        let place = Folder::new("free", &["from\\a.txt", "from\\b\\c.txt", "to\\"]);
-        assert_eq!(place.plan(&["a.txt", "b"], false, vec![]), (vec!["copy from\\a.txt > to\\a.txt".into(), "copy from\\b > to\\b".into()], vec![]));
+        let place = Folder::new("free", &["from/a.txt", "from/b/c.txt", "to/"]);
+        assert_eq!(place.plan(&["a.txt", "b"], false, vec![]), (vec!["copy from/a.txt > to/a.txt".into(), "copy from/b > to/b".into()], vec![]));
     }
 
     #[test]
     fn each_file_can_be_replaced_kept_or_skipped() {
-        let place = Folder::new("each", &["from\\a.txt", "from\\b.tar.gz", "from\\c", "to\\a.txt", "to\\b.tar.gz", "to\\c", "to\\b.tar (2).gz"]);
+        let place = Folder::new("each", &["from/a.txt", "from/b.tar.gz", "from/c", "to/a.txt", "to/b.tar.gz", "to/c", "to/b.tar (2).gz"]);
         let (jobs, asked) = place.plan(&["a.txt", "b.tar.gz", "c"], true, vec![(Choice::Replace, false), (Choice::Both, false), (Choice::Skip, false)]);
-        assert_eq!(jobs, ["move from\\a.txt > to\\a.txt", "move from\\b.tar.gz > to\\b.tar (3).gz"]);
-        assert_eq!(asked, ["to\\a.txt 2", "to\\b.tar.gz 1", "to\\c 0"]);
+        assert_eq!(jobs, ["move from/a.txt > to/a.txt", "move from/b.tar.gz > to/b.tar (3).gz"]);
+        assert_eq!(asked, ["to/a.txt 2", "to/b.tar.gz 1", "to/c 0"]);
         assert_eq!(place.plan(&["a.txt", "c"], false, vec![(Choice::Replace, false)]).0, ["stopped"]);
     }
 
     #[test]
     fn folders_go_into_each_other() {
-        let files = ["from\\x\\1.txt", "from\\x\\2.txt", "from\\x\\new\\3.txt", "from\\x\\deep\\4.txt", "to\\x\\1.txt", "to\\x\\2.txt", "to\\x\\deep\\4.txt"];
+        let files = ["from/x/1.txt", "from/x/2.txt", "from/x/new/3.txt", "from/x/deep/4.txt", "to/x/1.txt", "to/x/2.txt", "to/x/deep/4.txt"];
         let place = Folder::new("merge", &files);
-        assert_eq!(place.plan(&["x"], true, vec![(Choice::Replace, true)]), (vec!["move from\\x > to\\x".into()], vec!["to\\x\\1.txt 2".into()]));
+        assert_eq!(place.plan(&["x"], true, vec![(Choice::Replace, true)]), (vec!["move from/x > to/x".into()], vec!["to/x/1.txt 2".into()]));
         let (mut jobs, asked) = place.plan(&["x"], true, vec![(Choice::Replace, false), (Choice::Skip, true)]);
         jobs.sort();
         assert_eq!(asked.len(), 2);
-        assert_eq!(jobs, ["empty from\\x", "empty from\\x\\deep", "move from\\x\\1.txt > to\\x\\1.txt", "move from\\x\\new > to\\x\\new"]);
+        assert_eq!(jobs, ["empty from/x", "empty from/x/deep", "move from/x/1.txt > to/x/1.txt", "move from/x/new > to/x/new"]);
     }
 
     #[test]
     fn a_file_never_replaces_a_folder() {
-        let place = Folder::new("mixed", &["from\\a\\b.txt", "from\\c", "to\\a", "to\\c\\d.txt"]);
+        let place = Folder::new("mixed", &["from/a/b.txt", "from/c", "to/a", "to/c/d.txt"]);
         let (jobs, asked) = place.plan(&["a", "c"], false, vec![(Choice::Replace, true)]);
-        assert_eq!((jobs, asked), (vec!["copy from\\a > to\\a (2)".into(), "copy from\\c > to\\c (2)".into()], vec!["to\\a 1 mixed".into()]));
+        assert_eq!((jobs, asked), (vec!["copy from/a > to/a (2)".into(), "copy from/c > to/c (2)".into()], vec!["to/a 1 mixed".into()]));
     }
 
     #[test]
+    #[cfg(windows)]
     fn capital_letters_make_no_difference() {
         assert!(is_same(Path::new(r"C:\Ä\b"), Path::new(r"c:\ä\B")) && is_within(Path::new(r"C:\a\b\c"), Path::new(r"c:\A")) && !is_within(Path::new(r"C:\ab"), Path::new(r"C:\a")));
     }
 
     #[test]
     fn a_folder_is_not_to_blame_for_what_is_in_it() {
-        let jobs = [r"C:\a", r"C:\a\b", r"C:\a\b\c.txt", r"C:\d"].map(|path| (Job::Delete(path.into()), ()));
+        let jobs = ["/a", "/a/b", "/a/b/c.txt", "/d"].map(|path| (Job::Delete(path.into()), ()));
         assert_eq!(innermost(jobs.to_vec()), [jobs[2].clone(), jobs[3].clone()]);
     }
 }

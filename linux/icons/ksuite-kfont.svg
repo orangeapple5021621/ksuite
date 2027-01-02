@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DFE2E9"/></linearGradient>
+    <linearGradient id="fold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F4F5F8"/><stop offset="1" stop-color="#B9BFCA"/></linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#555A67"/><stop offset="1" stop-color="#25272D"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFA24D"/><stop offset="1" stop-color="#F26A0A"/></linearGradient>
+  </defs>
+  <path fill="url(#white)" d="M28 8h48l30 30v72a10 10 0 0 1-10 10H28a10 10 0 0 1-10-10V18A10 10 0 0 1 28 8z"/>
+  <path fill="url(#fold)" d="M76 8l30 30H84a8 8 0 0 1-8-8z"/>
+  <path fill="url(#ink)" fill-rule="evenodd" d="M47 46h10l18 52H64l-4-12H44l-4 12H29zm5 13-6 18h12z"/>
+  <path fill="url(#orange)" fill-rule="evenodd" d="M86 62c4 0 7 1 9 3v-2h8v35h-8v-3c-2 3-5 4-9 4-9 0-15-8-15-18.500S77 62 86 62zm1.500 8c-5 0-8 4-8 10.500s3 10.500 8 10.500 8-4 8-10.500-3-10.500-8-10.500z"/>
+</svg>

@@ -1,5 +1,6 @@
 //! Notices when programs are installed or removed, and has the list for the Start menu made anew.
 
+use crate::CHANGED;
 use kit::registry::USER;
 use kit::Win;
 use std::os::windows::process::CommandExt;
@@ -11,10 +12,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
-/// Sent to the menu once there is a new list.
-pub const CHANGED: u32 = WM_APP + 47;
 /// One entry for each app that comes in a package.
 const PACKAGES: PCWSTR = w!(r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
 /// Installers write one shortcut after the other.

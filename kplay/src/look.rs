@@ -1,11 +1,11 @@
 //! How the window looks. Over a film the graphics card paints most of it, and everything else lies on sheets above.
 
 use crate::files::{is_far, is_film};
+use crate::native::{self, Sheet};
 use crate::queue::Again;
 use crate::view::{clock, Hot, Page, Player};
 use kit::canvas::Sprite;
 use kit::theme::{self, Look};
-use kit::veil::Veil;
 use kit::{rgb, rgba, shelf, Align, Canvas, Icon, Rect, Style, Win};
 use std::path::{Path, PathBuf};
 
@@ -33,21 +33,21 @@ const OVER_FILM: Look = Look { is_dark: true, colours: None };
 
 /// The sheets over a film.
 pub struct Layers {
-    top: Veil,
-    low: Veil,
-    words: Veil,
-    note: Veil,
+    top: Sheet,
+    low: Sheet,
+    words: Sheet,
+    note: Sheet,
     /// Where the film was put, in real pixels.
     film: Option<(i32, i32, i32, i32)>,
 }
 
 impl Layers {
     fn new(win: Win) -> windows::core::Result<Self> {
-        Ok(Self { words: Veil::new(win)?, top: Veil::new(win)?, low: Veil::new(win)?, note: Veil::new(win)?, film: None })
+        Ok(Self { words: Sheet::new(win)?, top: Sheet::new(win)?, low: Sheet::new(win)?, note: Sheet::new(win)?, film: None })
     }
 
     fn hide(&self) {
-        [&self.top, &self.low, &self.words, &self.note].into_iter().for_each(Veil::hide);
+        [&self.top, &self.low, &self.words, &self.note].into_iter().for_each(Sheet::hide);
     }
 }
 
@@ -154,7 +154,7 @@ impl Player {
     }
 
     /// Puts the film where it belongs, and what lies on it.
-    pub fn lay(&mut self, win: Win, c: &Canvas) {
+    pub fn lay(&mut self, win: Win, c: &mut Canvas) {
         let (w, h) = (c.w as f32, c.h as f32);
         let film = self.shows_film().then(|| self.stage(w, h));
         if film.is_none() && self.layers.is_none() {
@@ -167,24 +167,28 @@ impl Player {
             self.engine.iter_mut().for_each(|engine| engine.place(real));
         }
         match film {
-            Some(film) => theme::wearing(&OVER_FILM, || self.cover_film(&layers, film, c.scale)),
+            Some(film) => {
+                self.engine.iter().for_each(|engine| engine.paint(c));
+                theme::wearing(&OVER_FILM, || self.cover_film(c, &layers, film));
+            }
             None => layers.hide(),
         }
         self.layers = Some(layers);
     }
 
-    fn cover_film(&mut self, layers: &Layers, film: Rect, scale: f32) {
+    fn cover_film(&mut self, c: &mut Canvas, layers: &Layers, film: Rect) {
+        let scale = c.scale;
         let real = |x: f32, y: f32| ((x * scale).round() as i32, (y * scale).round() as i32);
         let shade = self.shade.x.clamp(0.0, 1.0);
         if shade > 0.01 {
             let mut top = Canvas::new(film.w as i32, TOP as i32);
             top.clear(rgba(0, 0));
             self.top_of_film(&mut top, film.w);
-            layers.top.show(&top, (0, 0), shade);
+            layers.top.show(c, &top, (0, 0), shade);
             let mut low = Canvas::new(film.w as i32, (LOW + 40.0) as i32);
             low.clear(rgba(0, 0));
             self.low_of_film(&mut low, film);
-            layers.low.show(&low, real(0.0, film.h - LOW - 40.0), shade);
+            layers.low.show(c, &low, real(0.0, film.h - LOW - 40.0), shade);
         } else {
             layers.top.hide();
             layers.low.hide();
@@ -195,7 +199,7 @@ impl Player {
         } else {
             let sheet = self.spoken(&said, film);
             let y = film.h - 26.0 - sheet.h as f32 - shade * (LOW - 14.0);
-            layers.words.show(&sheet, real((film.w - sheet.w as f32) / 2.0, y), 1.0);
+            layers.words.show(c, &sheet, real((film.w - sheet.w as f32) / 2.0, y), 1.0);
         }
         if self.note.is_empty() {
             layers.note.hide();
@@ -204,7 +208,7 @@ impl Player {
             let mut sheet = Canvas::new(wide as i32, 34);
             sheet.clear(rgba(0, 0));
             self.draw_note(&mut sheet, Rect::new(0.0, 0.0, wide, 34.0));
-            layers.note.show(&sheet, real((film.w - wide) / 2.0, HEADER + 12.0), 1.0);
+            layers.note.show(c, &sheet, real((film.w - wide) / 2.0, HEADER + 12.0), 1.0);
         }
     }
 
@@ -710,7 +714,7 @@ pub fn shot(path: &Path, state: &str, out: &str) {
     player.taste.list = state != "film";
     let files = [all(crate::files::is_song), all(crate::files::is_film)];
     for file in files.iter().flatten() {
-        player.tags.insert(file.clone(), crate::tags::read(file));
+        player.tags.insert(file.clone(), native::read(file));
     }
     if path.is_file() {
         player.queue.set(kit::folder::Folder::of(&[path.clone()], if is_film(&path) { crate::files::is_film } else { crate::files::is_song }), false);

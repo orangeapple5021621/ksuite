@@ -223,6 +223,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn every_small_font_of_windows_is_read() {
         let fonts = std::path::PathBuf::from(std::env::var_os("windir").unwrap()).join("Fonts");
         let files = std::fs::read_dir(fonts).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("fon")));

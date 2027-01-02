@@ -1,12 +1,14 @@
 //! Icons of programs, read on a thread of their own so a window never waits for the disk.
 
 use crate::canvas::Sprite;
-use crate::{art, icon, scale};
+#[cfg(windows)]
+use crate::art;
+use crate::{icon, scale};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
-/// Before the path of any file or folder: it then gets the picture that Windows shows for it, whatever it is.
+/// Before the path of any file or folder: it then gets the picture that the system shows for it, whatever it is.
 pub const FILE: &str = "file:";
 /// Before the path of a film or a song whose frame or cover is wanted, and nothing else in its place.
 pub const FRAME: &str = "frame:";
@@ -83,6 +85,10 @@ impl Shelf {
 
 fn is_picture(path: &str) -> bool {
     let kind = path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+    // Windows itself makes no pictures of drawings.
+    if cfg!(not(windows)) && ["svg", "svgz"].contains(&kind.as_str()) {
+        return true;
+    }
     ["png", "jpg", "jpeg", "jfif", "gif", "bmp", "webp", "tif", "tiff", "heic", "heif", "avif", "jxl", "dng", "cr2", "nef", "arw"].contains(&kind.as_str())
 }
 
@@ -99,6 +105,7 @@ fn start(size: i32) -> (Sender<String>, Receiver<Found>) {
                     small.or_else(|| icon::load(file, size))
                 }
                 film if film.starts_with(FRAME) => icon::thumbnail(&film[FRAME.len()..], size),
+                #[cfg(windows)]
                 own if own.starts_with(art::MARK) => art::load(own),
                 app if app.starts_with("shell:") => icon::load(app, size),
                 picture if is_picture(picture) => icon::thumbnail(picture, size),
@@ -112,7 +119,7 @@ fn start(size: i32) -> (Sender<String>, Receiver<Found>) {
     (wanted, ready)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};

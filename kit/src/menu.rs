@@ -2,8 +2,10 @@
 
 use crate::popup::{self, Item, Mark};
 use crate::window::Win;
+#[cfg(windows)]
 use std::path::PathBuf;
 use windows::Win32::Foundation::POINT;
+#[cfg(windows)]
 use windows::Win32::UI::Shell::*;
 
 /// An entry of a menu: its name with the keys after a tab, and whether it has a tick. No name draws a line.
@@ -18,7 +20,11 @@ pub fn menu(win: Win, at: POINT, entries: &[Entry]) -> Option<usize> {
     popup::show(win, at, items.collect()).map(|id| id as usize - 1)
 }
 
+#[cfg(not(windows))]
+pub use crate::linux::window::dropped;
+
 /// The files that were dropped on the window.
+#[cfg(windows)]
 pub fn dropped(handle: usize) -> Vec<PathBuf> {
     unsafe {
         let drop = HDROP(handle as *mut _);

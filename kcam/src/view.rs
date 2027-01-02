@@ -1,7 +1,9 @@
 //! The window: what the camera sees, and the buttons below it.
 
-use crate::eye::{cameras, Camera, Eye, News, Order, Quality, Source};
+use crate::eye::{Camera, Eye, News, Order, Quality, Source};
 use crate::frame::Sight;
+use crate::native::{self, cameras};
+use kit::awake::{stay, Awake};
 use kit::popup::{self, Item, Mark};
 use kit::tape::Ear;
 use kit::window::{key_down, Pointer};
@@ -9,12 +11,8 @@ use kit::{rgba, theme, Align, Button, Canvas, Color, Event, Hit, Rect, Spring, S
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use windows::core::{w, Error, HSTRING};
-use windows::Win32::Foundation::E_ACCESSDENIED;
-use windows::Win32::Media::MediaFoundation::{MF_E_HW_MFT_FAILED_START_STREAMING, MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED};
-use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::{FOLDERID_CameraRoll, FOLDERID_Pictures, ShellExecuteW};
+use windows::Win32::UI::Shell::{FOLDERID_CameraRoll, FOLDERID_Pictures};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const START: u32 = WM_APP + 80;
@@ -203,12 +201,12 @@ impl View {
                 News::Kept(path, Err(error)) => {
                     let _ = std::fs::remove_file(path);
                     self.filming = None;
-                    self.problem = Some(format!("Could not save it: {}", error.message()));
+                    self.problem = Some(format!("Could not save it: {}", native::words(&error)));
                 }
                 News::Off(error) => {
                     self.sleep();
                     self.filming = None;
-                    self.state = off(&error);
+                    self.state = off(native::reason(&error));
                     win.timer(SEARCH, 3000, 500);
                 }
             }
@@ -236,7 +234,7 @@ impl View {
             (true, _) => win.timer(TICK, 50, 0),
             _ => win.timer(TICK, 250, 50),
         }
-        unsafe { SetThreadExecutionState(if self.filming.is_some() { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }) };
+        stay("Camera", if self.filming.is_some() { Awake::Screen } else { Awake::Nothing });
     }
 
     fn shoot(&mut self) {
@@ -253,7 +251,10 @@ impl View {
     }
 
     fn take(&mut self) {
-        self.problem = None;
+        self.problem = native::lacks().filter(|_| self.taste.films).map(Into::into);
+        if self.problem.is_some() {
+            return;
+        }
         let stamp = kit::clock::local(kit::clock::now());
         let name = format!("{}-{:02}-{:02} {:02}.{:02}.{:02}", stamp.wYear, stamp.wMonth, stamp.wDay, stamp.wHour, stamp.wMinute, stamp.wSecond);
         if self.taste.films {
@@ -365,7 +366,7 @@ impl View {
     fn follow_code(&mut self) {
         let Some(code) = self.code.take() else { return };
         if is_link(&code) {
-            unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(code.trim()), None, None, SW_SHOWNORMAL) };
+            kit::open(code.trim());
         } else {
             kit::input::copy(&code);
         }
@@ -413,13 +414,8 @@ fn show_roll() {
     start("kfiles.exe", &roll);
 }
 
-/// What to say when a camera does not start.
-fn off(error: &Error) -> State {
-    match error.code() {
-        E_ACCESSDENIED => State::Off("Windows does not let programs use the camera".into(), true),
-        MF_E_HW_MFT_FAILED_START_STREAMING | MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED => State::Off("Another program is using the camera".into(), false),
-        _ => State::Off(format!("The camera does not start: {}", error.message()), false),
-    }
+fn off((why, is_locked): (String, bool)) -> State {
+    State::Off(why, is_locked)
 }
 
 /// The middle of a picture, as a small square.
@@ -449,9 +445,11 @@ impl kit::View for View {
                 win.focus();
             }
             Event::Timer(SEARCH) if self.eye.is_none() && !win.minimised() => {
-                // Those that failed are tried again, and new ones are found.
-                if !cameras().is_empty() {
-                    self.look(win);
+                // Those that failed are tried again, and new ones are found. Until then it says why there is no picture.
+                let before = std::mem::replace(&mut self.state, State::Starts);
+                self.look(win);
+                if self.eye.is_some() {
+                    self.state = before;
                 }
             }
             Event::Timer(TICK) => {
@@ -712,7 +710,7 @@ pub fn picture(kind: &str, w: i32, h: i32, scale: f32) -> Canvas {
     let sight = |w: usize, h: usize| Sight { w, h, px: (0..w * h).map(|i| 0xFF00_0000 | ((i % w * 255 / w) as u32) << 16 | 0x80 << 8 | (i / w * 255 / h) as u32).collect() };
     match kind {
         "none" => view.state = State::Off("No camera was found".into(), false),
-        "locked" => view.state = off(&E_ACCESSDENIED.into()),
+        "locked" => view.state = off(("Programs may not use the camera".into(), true)),
         _ => {
             (view.state, view.sight) = (State::On, sight(view.room.1 * 16 / 9, view.room.1));
             view.filming = (kind == "films").then_some(Filming { is_paused: false, has_sound: true });

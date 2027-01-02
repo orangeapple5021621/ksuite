@@ -1,28 +1,23 @@
 //! Pictures as cameras send them: the brightness of each pixel, then two colours for every four.
 
-use kit::film::{Lie, VIDEO};
-use windows::core::Result;
-use windows::Win32::Media::MediaFoundation::*;
+/// How pictures lie in memory. They may be stored in whole squares, of which not all belongs to the picture.
+#[derive(Clone, Copy)]
+pub struct Lie {
+    pub size: (i32, i32),
+    /// Lines there are, and how far apart.
+    pub rows: i32,
+    pub pitch: i32,
+}
 
 /// How the numbers of a picture become colours.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Colours {
-    is_full: bool,
-    is_wide: bool,
+    pub is_full: bool,
+    /// Those of large pictures, not of old television.
+    pub is_wide: bool,
 }
 
 impl Colours {
-    pub fn of(reader: &IMFSourceReader, tall: i32) -> Result<Self> {
-        let about = unsafe { reader.GetCurrentMediaType(VIDEO)? };
-        let told = |key| unsafe { about.GetUINT32(key) }.unwrap_or(0) as i32;
-        let is_wide = match told(&MF_MT_YUV_MATRIX) {
-            matrix if matrix == MFVideoTransferMatrix_BT709.0 => true,
-            matrix if matrix == MFVideoTransferMatrix_BT601.0 => false,
-            _ => tall >= 720,
-        };
-        Ok(Self { is_full: told(&MF_MT_VIDEO_NOMINAL_RANGE) == MFNominalRange_0_255.0, is_wide })
-    }
-
     /// What brightness is multiplied by, then red by its own number, green by both, and blue by its own. All in 65536ths.
     fn parts(self) -> [i32; 5] {
         let parts = if self.is_wide { [1.0, 1.5748, -0.1873, -0.4681, 1.8556] } else { [1.0, 1.402, -0.3441, -0.7141, 1.772] };

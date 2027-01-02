@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A4D57"/><stop offset="1" stop-color="#24262C"/></linearGradient>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DFE2E9"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFA24D"/><stop offset="1" stop-color="#F26A0A"/></linearGradient>
+  </defs>
+  <circle fill="url(#dark)" cx="64" cy="64" r="56"/>
+  <circle fill="url(#white)" cx="64" cy="64" r="47"/>
+  <g fill="#5B5F6B"><rect x="62" y="21" width="4" height="10" rx="2" transform="rotate(0 64 64)"/><rect x="62" y="21" width="4" height="6" rx="2" transform="rotate(30 64 64)"/><rect x="62" y="21" width="4" height="6" rx="2" transform="rotate(60 64 64)"/><rect x="62" y="21" width="4" height="10" rx="2" transform="rotate(90 64 64)"/><rect x="62" y="21" width="4" height="6" rx="2" transform="rotate(120 64 64)"/><rect x="62" y="21" width="4" height="6" rx="2" transform="rotate(150 64 64)"/><rect x="62" y="21" width="4" height="10" rx="2" transform="rotate(180 64 64)"/><rect x="62" y="21" width="4" height="6" rx="2" transform="rotate(210 64 64)"/><rect x="62" y="21" width="4" height="6" rx="2" transform="rotate(240 64 64)"/><rect x="62" y="21" width="4" height="10" rx="2" transform="rotate(270 64 64)"/><rect x="62" y="21" width="4" height="6" rx="2" transform="rotate(300 64 64)"/><rect x="62" y="21" width="4" height="6" rx="2" transform="rotate(330 64 64)"/></g>
+  <g fill="none" stroke="#2B2D34" stroke-linecap="round"><path stroke-width="7" d="M64 64 45 51"/><path stroke-width="5.5" d="M64 64 84 33"/></g>
+  <path stroke="#F57C14" stroke-width="3" stroke-linecap="round" d="M59 54 78 92"/>
+  <circle fill="url(#orange)" cx="64" cy="64" r="6"/>
+</svg>

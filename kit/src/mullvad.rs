@@ -1,8 +1,10 @@
 //! Mullvad VPN through its own small command line program.
 
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+#[cfg(windows)]
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -19,17 +21,32 @@ pub enum Tunnel {
     Blocked,
 }
 
+#[cfg(windows)]
 fn folder() -> PathBuf {
     PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_default()).join("Mullvad VPN")
 }
 
+#[cfg(windows)]
+fn program() -> Option<PathBuf> {
+    Some(folder().join("resources\\mullvad.exe")).filter(|program| program.exists())
+}
+
+#[cfg(not(windows))]
+fn program() -> Option<PathBuf> {
+    let folders = std::env::var_os("PATH")?;
+    std::env::split_paths(&folders).map(|folder| folder.join("mullvad")).find(|program| program.is_file())
+}
+
 pub fn is_installed() -> bool {
-    folder().exists()
+    program().is_some()
 }
 
 /// Mullvad's own window.
 pub fn app() -> PathBuf {
-    folder().join("Mullvad VPN.exe")
+    #[cfg(windows)]
+    return folder().join("Mullvad VPN.exe");
+    #[cfg(not(windows))]
+    return "/opt/Mullvad VPN/mullvad-vpn".into();
 }
 
 pub fn state() -> Tunnel {
@@ -41,9 +58,17 @@ pub fn connect(on: bool) {
     let _ = ask(&[if on { "connect" } else { "disconnect" }]);
 }
 
+/// A call of Mullvad's program.
+pub fn command(arguments: &[&str]) -> Option<Command> {
+    let mut command = Command::new(program()?);
+    command.args(arguments);
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW.0);
+    Some(command)
+}
+
 fn ask(arguments: &[&str]) -> Option<String> {
-    let program = folder().join("resources\\mullvad.exe");
-    let answer = Command::new(program).args(arguments).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
+    let answer = command(arguments)?.output().ok()?;
     answer.status.success().then(|| String::from_utf8_lossy(&answer.stdout).into_owned())
 }
 

@@ -2,21 +2,16 @@
 //! It arrives as lines of `word<TAB>value`; the answer goes back the same way.
 
 use crate::folder::Entry;
-use crate::shell::known_folder;
+use crate::native::asker;
+use crate::native::names::ROOT;
+use kit::folder::known;
 use kit::Input;
 use std::fs::File;
 use std::io::Write;
-use std::os::windows::io::FromRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
-use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, HWND, WAIT_TIMEOUT};
-use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-use windows::Win32::System::Console::{GetStdHandle, SetStdHandle, STD_OUTPUT_HANDLE};
-use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
-use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::Shell::FOLDERID_Downloads;
-use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The window only shows once it is clear where it starts, and until then it looks as if nothing happened.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -115,10 +110,10 @@ impl Ask {
     pub fn start(&self) -> PathBuf {
         let is_kept = |folder: &PathBuf| !folder.starts_with(std::env::temp_dir());
         let last = memory().into_iter().find(|(program, _)| *program == self.program).map(|(_, folder)| folder).filter(is_kept);
-        let folders = [Some(self.folder.clone()), last, Some(self.usual.clone()), known_folder(&FOLDERID_Downloads)];
+        let folders = [Some(self.folder.clone()), last, Some(self.usual.clone()), known(&FOLDERID_Downloads)];
         let folders: Vec<PathBuf> = folders.into_iter().flatten().collect();
         let mut there = kit::in_time(PATIENCE, folders.clone(), |folder| folder.is_dir()).zip(folders);
-        there.find_map(|(is_there, folder)| is_there?.then_some(folder)).unwrap_or_else(|| "C:\\".into())
+        there.find_map(|(is_there, folder)| is_there?.then_some(folder)).unwrap_or_else(|| ROOT.into())
     }
 
     /// What the folder is for, if the program says so.
@@ -188,37 +183,24 @@ impl Ask {
 
     /// Where a window of this size sits in the middle of the one that asks, in real pixels.
     pub fn place(&self, w: i32, h: i32) -> Option<[i32; 4]> {
-        let (owner, mut area) = (HWND(self.owner as *mut _), Default::default());
-        unsafe {
-            if self.owner == 0 || !IsWindowVisible(owner).as_bool() || IsIconic(owner).as_bool() {
-                return None;
-            }
-            GetWindowRect(owner, &mut area).ok()?;
-            let monitor = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
-            let (screen, scale) = (kit::window::monitor_area(monitor, true), kit::scale::of_monitor(monitor));
-            let [w, h] = [w, h].map(|long| (long as f32 * scale) as i32);
-            let within = |at: i32, low: f32, long: f32, own: i32| at.min((low + long) as i32 - own).max(low as i32);
-            let (x, y) = ((area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2);
-            Some([within(x, screen.x, screen.w, w), within(y, screen.y, screen.h, h), w, h])
-        }
+        if self.owner == 0 { None } else { asker::place(self.owner, w, h) }
     }
 
     /// Stays in front of the window that asks, and goes wherever that goes.
     pub fn belong(&self, win: kit::Win) {
         if self.owner != 0 {
-            unsafe { SetWindowLongPtrW(win.hwnd, GWLP_HWNDPARENT, self.owner) };
+            asker::belong(self.owner, win);
         }
     }
 
     /// Ends Files once the program or the window that asks is gone.
     pub fn watch(&self) {
         let (owner, process) = (self.owner, self.process);
-        std::thread::spawn(move || unsafe {
-            let Ok(program) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) else { return };
-            let has_owner = || owner == 0 || IsWindow(Some(HWND(owner as *mut _))).as_bool();
-            while WaitForSingleObject(program, 500) == WAIT_TIMEOUT && has_owner() {}
-            say(CANCELLED);
-            std::process::exit(0);
+        std::thread::spawn(move || {
+            if asker::outlive(owner, process) {
+                say(CANCELLED);
+                std::process::exit(0);
+            }
         });
     }
 
@@ -230,12 +212,9 @@ impl Ask {
             let folder = if self.mode == Mode::Folder { Some(paths[0].as_path()) } else { paths[0].parent() };
             folder.into_iter().for_each(|folder| self.remember(folder));
         }
-        // Before this window goes, or Windows would hand the keyboard to some other program.
+        // Before this window goes, or the system would hand the keyboard to some other program.
         if self.owner != 0 {
-            unsafe {
-                let _ = EnableWindow(HWND(self.owner as *mut _), true);
-                let _ = SetForegroundWindow(HWND(self.owner as *mut _));
-            }
+            asker::go_back(self.owner);
         }
         // The program goes on at once, and may switch its window off again for a question of its own.
         say(&answer);
@@ -255,12 +234,7 @@ impl Ask {
 /// Keeps the line to the program that asked away from everything that is started from here. Otherwise that would hold
 /// it open, and the program would wait for the end of the answer until all of it is closed.
 pub fn keep_line() {
-    unsafe {
-        let Some(line) = GetStdHandle(STD_OUTPUT_HANDLE).ok().filter(|line| !line.is_invalid()) else { return };
-        let _ = SetHandleInformation(line, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
-        let _ = SetStdHandle(STD_OUTPUT_HANDLE, HANDLE::default());
-        *LINE.lock().unwrap() = Some(File::from_raw_handle(line.0));
-    }
+    *LINE.lock().unwrap() = asker::take_line();
 }
 
 /// Only the first answer counts. The program that asked may be gone, and then nobody listens.
@@ -304,15 +278,16 @@ mod tests {
     }
 
     fn named(ask: &Ask, name: &str) -> String {
-        ask.finish(&Path::new("C:\\a").join(name)).file_name().unwrap().to_string_lossy().into_owned()
+        ask.finish(&Path::new(ROOT).join("a").join(name)).file_name().unwrap().to_string_lossy().into_owned()
     }
 
     #[test]
     fn requests_are_understood() {
-        let ask = ask("mode\tsave\nname\tC:\\Windows\\note.final.txt\nkind\t7\ntype\tText\t*.txt;*.LOG\ntype\tAll\t*.*\nending\ttxt\nnonsense\n");
-        assert_eq!((ask.mode, ask.folder.to_str(), ask.name.text(), ask.kind), (Mode::Save, Some("C:\\Windows"), "note.final.txt", 1));
+        let home = crate::native::names::home();
+        let ask = ask(&format!("mode\tsave\nname\t{}\nkind\t7\ntype\tText\t*.txt;*.LOG\ntype\tAll\t*.*\nending\ttxt\nnonsense\n", home.join("note.final.txt").display()));
+        assert_eq!((ask.mode, &ask.folder, ask.name.text(), ask.kind), (Mode::Save, &home, "note.final.txt", 1));
         assert_eq!((ask.types[0].endings.join(" "), ask.types[1].endings.len()), ("txt log".into(), 0));
-        assert_eq!((ask.start().to_str(), ask.button()), (Some("C:\\Windows"), "Save"));
+        assert_eq!((ask.start(), ask.button()), (home, "Save"));
     }
 
     #[test]

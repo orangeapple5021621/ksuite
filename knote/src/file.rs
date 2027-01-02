@@ -1,13 +1,10 @@
 //! Reading and writing text files as they are, and keeping unsaved text safe.
 
 use crate::document::Document;
+use kit::old;
 use std::io::Write;
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use windows::Win32::Globalization::*;
-use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
-use windows_core::{BOOL, PCSTR};
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Code {
@@ -41,7 +38,7 @@ pub fn decode(bytes: &[u8]) -> (String, Code) {
         [0xFE, 0xFF, rest @ ..] => (wide(rest, u16::from_be_bytes), Code::Utf16Be),
         _ => match std::str::from_utf8(bytes) {
             Ok(text) => (text.into(), Code::Utf8),
-            Err(_) => (from_ansi(bytes), Code::Ansi),
+            Err(_) => (old::read(old::usual(), bytes).unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()), Code::Ansi),
         },
     }
 }
@@ -54,32 +51,8 @@ pub fn encode(text: &str, code: Code) -> Option<Vec<u8>> {
         Code::Utf8Bom => [&[0xEF, 0xBB, 0xBF], text.as_bytes()].concat(),
         Code::Utf16Le => wide([0xFF, 0xFE], u16::to_le_bytes),
         Code::Utf16Be => wide([0xFE, 0xFF], u16::to_be_bytes),
-        Code::Ansi => return to_ansi(text),
+        Code::Ansi => return old::write(old::usual(), text),
     })
-}
-
-/// The older letters of this country. Where Windows uses UTF-8 for them, bytes that are no UTF-8 are Western.
-fn page() -> u32 {
-    const WESTERN: u32 = 1252;
-    match unsafe { GetACP() } {
-        CP_UTF8 => WESTERN,
-        page => page,
-    }
-}
-
-fn from_ansi(bytes: &[u8]) -> String {
-    let mut units = vec![0; bytes.len()];
-    let count = unsafe { MultiByteToWideChar(page(), MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut units)) };
-    String::from_utf16_lossy(&units[..count.max(0) as usize])
-}
-
-fn to_ansi(text: &str) -> Option<Vec<u8>> {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let mut bytes = vec![0; units.len() * 2];
-    let mut lost = BOOL(0);
-    let count = unsafe { WideCharToMultiByte(page(), WC_NO_BEST_FIT_CHARS, &units, Some(&mut bytes), PCSTR::null(), Some(&mut lost)) };
-    bytes.truncate(count.max(0) as usize);
-    (!lost.as_bool() && (count > 0 || units.is_empty())).then_some(bytes)
 }
 
 pub fn changed(path: &Path) -> Option<SystemTime> {
@@ -104,6 +77,21 @@ fn folder() -> PathBuf {
     kit::settings::folder().join("notes")
 }
 
+/// Opens a draft so that others can still read it, but not hold it as well.
+#[cfg(windows)]
+fn hold(path: &Path, is_new: bool) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+    std::fs::OpenOptions::new().write(true).create(is_new).truncate(is_new).share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0).open(path)
+}
+
+#[cfg(not(windows))]
+fn hold(path: &Path, is_new: bool) -> std::io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new().write(true).create(is_new).truncate(is_new).open(path)?;
+    file.try_lock()?;
+    Ok(file)
+}
+
 impl Draft {
     pub fn new() -> Self {
         let moment = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
@@ -116,7 +104,7 @@ impl Draft {
         std::fs::create_dir_all(folder())?;
         let mut file = match self.file.take() {
             Some(file) => file,
-            None => std::fs::OpenOptions::new().write(true).create(true).truncate(true).share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0).open(&self.path)?,
+            None => hold(&self.path, true)?,
         };
         let place = path.map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
         let text = format!("{}\t{place}\n{}", code.name(), document.text());
@@ -135,7 +123,7 @@ impl Draft {
 
     /// Takes over a draft that nobody holds any more.
     pub fn adopt(path: &Path) -> Option<(Self, Kept)> {
-        let file = std::fs::OpenOptions::new().write(true).share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0).open(path).ok()?;
+        let file = hold(path, false).ok()?;
         let text = std::fs::read_to_string(path).ok()?;
         let (head, text) = text.split_once('\n')?;
         let (code, place) = head.split_once('\t')?;
@@ -148,7 +136,7 @@ impl Draft {
 /// Drafts nobody holds, the newest first.
 pub fn left_behind() -> Vec<PathBuf> {
     let files = std::fs::read_dir(folder()).into_iter().flatten().flatten().map(|entry| entry.path());
-    let free = |path: &PathBuf| std::fs::OpenOptions::new().write(true).open(path).is_ok();
+    let free = |path: &PathBuf| hold(path, false).is_ok();
     let mut drafts: Vec<PathBuf> = files.filter(free).collect();
     drafts.sort_by_key(|path| std::cmp::Reverse(changed(path)));
     drafts

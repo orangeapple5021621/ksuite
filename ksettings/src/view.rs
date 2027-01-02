@@ -1,10 +1,9 @@
 //! The window: a sidebar with search, and the page as cards of rows.
 
-use crate::pages::{display, file, is_file, is_panel, panel, sidebar, Page, INDEX};
+use crate::pages::{self, art, display, is_file, is_panel, sidebar, Page, INDEX};
 use crate::rows::{Act, Change, Chart, Control, Group, Row, Shape};
 use crate::worker;
 use kit::canvas::Cut;
-use kit::pages::ROWS;
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Hit, Icon, Input, Rect, Scroll, Shelf, Spring, Stretch, Style, Text, Win};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -365,7 +364,7 @@ impl View {
         let was_page = self.leads.is_empty() || self.waiting;
         let (leads, mut groups) = found(self.find.text(), &self.apps);
         self.results = 0;
-        let items = if is_panel() { panel::found(seeking(self.find.text())) } else { Vec::new() };
+        let items = pages::items(seeking(self.find.text()));
         if !items.is_empty() {
             groups.insert(0, Group::tiles("", items));
             groups[1].title = "Settings".into();
@@ -767,13 +766,14 @@ impl kit::View for View {
                     win.timer(TICK, 250, 0);
                 }
             }
+            #[cfg(not(windows))]
+            Event::User(windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA, ..) => crate::entry::hear(win),
             Event::User(worker::GO, page, item) => {
                 if let Some(page) = Page::all().find(|known| *known as usize == page) {
                     self.go_on(page);
                     // An item comes as its place among all of them, one higher, if another program sent it.
                     let sent = (item as usize).checked_sub(1);
-                    let row = if is_panel() { sent.and_then(panel::row_of) } else { sent.and_then(|at| ROWS.get(at)).map(|(row, ..)| *row) };
-                    self.sought = worker::sought().or(row.filter(|row| !row.is_empty()));
+                    self.sought = worker::sought().or(sent.and_then(pages::row_sent).filter(|row| !row.is_empty()));
                 }
             }
             Event::Up(Button::Back, ..) => self.go_up(),
@@ -1080,7 +1080,7 @@ impl View {
             let hop = if is_chosen { self.hop.x } else { 0.0 };
             if has_art {
                 let side = PICTURES.2 * (1.0 + hop);
-                self.draw_art(c, Some(kit::art::name(panel::art(*page), PICTURES.2)), glyph, Rect::around(area.x + 21.0, y, side, side));
+                self.draw_art(c, pages::picture(*page, PICTURES.2), glyph, Rect::around(area.x + 21.0, y, side, side));
             } else if hop.abs() > 0.004 {
                 self.text.draw_zoomed(c, glyph, Style::icon(15.0), (area.x + 19.0, y), 1.0 + hop, Align::Centre, ink);
             } else {
@@ -1102,7 +1102,7 @@ impl View {
         }
         let (side, top) = if matches!(row.control, Control::Ways(_)) { (PICTURES.1, r.y + 14.0) } else { (PICTURES.0, r.centre().1 - PICTURES.0 / 2.0) };
         let spot = Rect::new(r.x + 14.0, top, side, side);
-        self.draw_art(c, row.art.map(|art| kit::art::name(art, side)).or(row.icon), row.glyph, spot);
+        self.draw_art(c, row.art.map(|drawn| art::name(drawn, side)).or(row.icon), row.glyph, spot);
         let (left, room) = (spot.right() + 13.0, beside_sign(r.w));
         if let Control::Ways(ways) = &row.control {
             self.text.draw_fit(c, &row.title, Style::ui(15.0, 600), (left, r.y + 24.0), room, theme::ink());
@@ -1424,7 +1424,7 @@ pub fn shot(what: &str, path: &str) {
     kit::settings::Settings::load();
     let mut parts = what.split(',');
     let what = parts.next().unwrap_or_default();
-    let page = if is_file() { file::choose(&[what]); Page::File } else { Page::named(what).unwrap_or(Page::Display) };
+    let page = pages::to_show(what);
     let mut view = View::new(page);
     view.show(page.read());
     for (name, value) in parts.filter_map(|part| part.split_once('=')) {
@@ -1543,6 +1543,7 @@ mod tests {
     }
 
     /// `KSETTINGS_FILM=folder cargo test -p ksettings film -- --ignored`: pictures of everything that moves.
+    #[cfg(windows)]
     #[test]
     #[ignore = "makes pictures to look at"]
     fn film() {
@@ -1689,6 +1690,7 @@ mod tests {
         assert_eq!((knob.x, knob.to, view.waiting), (0.0, 1.0, false));
     }
 
+    #[cfg(windows)]
     #[test]
     fn search_finds_own_settings_first_and_then_those_of_windows() {
         let (leads, groups) = found("refresh", &[]);
@@ -1718,6 +1720,7 @@ mod tests {
 
     /// `cargo test -p ksettings set_again -- --ignored --nocapture`: gives Windows the values it
     /// already has, which shows that it takes them without changing how the PC is set.
+    #[cfg(windows)]
     #[test]
     #[ignore = "talks to the real PC"]
     fn what_is_set_can_be_set_again() {
@@ -1750,6 +1753,7 @@ mod tests {
     }
 
     /// `cargo test --release -p ksettings frame_cost -- --ignored --nocapture`
+    #[cfg(windows)]
     #[test]
     #[ignore = "a measurement, not a check"]
     fn frame_cost() {

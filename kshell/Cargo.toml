@@ -5,13 +5,20 @@ edition = "2021"
 
 [dependencies]
 kit.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+kit = { workspace = true, features = ["icons", "sound"] }
+ksuite-names = { workspace = true }
+rustix = { version = "1.1", features = ["event", "process"] }
+
+[target.'cfg(windows)'.dependencies]
 kguard = { path = "../kguard", default-features = false }
 kpick = { path = "../kpick" }
 kway = { path = "../kway" }
 roxmltree = { version = "0.21.3", default-features = false, features = ["std"] }
 windows-core = "0.62.2"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "ApplicationModel_DataTransfer",
@@ -74,6 +81,6 @@ features = [
   "Win32_UI_WindowsAndMessaging",
 ]
 
-[dev-dependencies.windows]
+[target.'cfg(windows)'.dev-dependencies.windows]
 workspace = true
 features = ["Win32_System_StationsAndDesktops"]

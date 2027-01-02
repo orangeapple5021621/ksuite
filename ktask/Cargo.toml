@@ -6,7 +6,12 @@ edition = "2021"
 [dependencies]
 kit.workspace = true
 
-[dependencies.windows]
+[target.'cfg(not(windows))'.dependencies]
+kit = { workspace = true, features = ["icons"] }
+ksuite-names = { workspace = true }
+rustix = { version = "1.1", features = ["fs", "param", "process", "thread"] }
+
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Wdk_System_SystemInformation",

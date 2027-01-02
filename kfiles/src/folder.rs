@@ -1,41 +1,27 @@
 //! Reading, sorting, searching and watching folders.
 
+use crate::native::watch::about;
+use kit::folder::{changed, Sorted};
 use kit::Win;
 use std::cmp::Ordering;
-use std::os::windows::fs::MetadataExt;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use windows::core::HSTRING;
-use windows::Win32::Foundation::*;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::Threading::*;
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
-use windows::Win32::UI::Shell::StrCmpLogicalW;
 
 const MOST_FOUND: usize = 2000;
 /// Set on files that would have to be downloaded before they can be read.
 const IN_THE_CLOUD: u32 = 0x0040_0000 | 0x0004_0000 | 0x1000;
 
 /// The seconds between the first day of Windows' calendar and that of everybody else.
-const EPOCH: u64 = 11_644_473_600;
+pub const EPOCH: u64 = 11_644_473_600;
 
 /// What Windows stores as a date, in the way of everybody else.
 pub fn date_of(modified: u64) -> Option<SystemTime> {
     (modified / 10_000_000).checked_sub(EPOCH).map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
-}
-
-/// Turns the time of where this PC is into that of everywhere.
-pub fn from_here(ticks: u64) -> Option<u64> {
-    let ticks = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-    let (mut here, mut there, mut moment) = Default::default();
-    unsafe {
-        FileTimeToSystemTime(&ticks, &mut here).ok()?;
-        TzSpecificLocalTimeToSystemTime(None, &here, &mut there).ok()?;
-        SystemTimeToFileTime(&there, &mut moment).ok()?;
-    }
-    Some((moment.dwHighDateTime as u64) << 32 | moment.dwLowDateTime as u64)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,15 +47,13 @@ pub enum By {
 
 impl Entry {
     fn read(file: &std::fs::DirEntry) -> Option<Self> {
-        // On Windows this comes with the listing and costs nothing extra.
-        let about = file.metadata().ok()?;
-        let attributes = about.file_attributes();
+        let (about, attributes) = about(file)?;
         Some(Self {
             name: file.file_name().to_string_lossy().into_owned(),
             path: file.path(),
             folder: attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
-            size: about.file_size(),
-            modified: about.last_write_time(),
+            size: about.len(),
+            modified: changed(&about),
             attributes,
             within: None,
         })
@@ -79,7 +63,7 @@ impl Entry {
         self.attributes & FILE_ATTRIBUTE_HIDDEN.0 != 0
     }
 
-    /// Windows' own bookkeeping files, never worth showing.
+    /// The system's own bookkeeping files, never worth showing.
     fn protected(&self) -> bool {
         self.hidden() && self.attributes & FILE_ATTRIBUTE_SYSTEM.0 != 0
     }
@@ -117,7 +101,7 @@ pub fn read(folder: &Path) -> std::io::Result<Vec<Entry>> {
 
 /// Folders first, then by the chosen column; names count like people do (2 before 10).
 pub fn sort(entries: Vec<Entry>, by: By, down: bool) -> Vec<Entry> {
-    let mut named: Vec<_> = entries.into_iter().map(|e| (HSTRING::from(&e.name), e)).collect();
+    let mut named: Vec<_> = entries.into_iter().map(|e| (Sorted::new(OsStr::new(&e.name)), e)).collect();
     named.sort_by(|(a_name, a), (b_name, b)| {
         let order = match by {
             By::Name => Ordering::Equal,
@@ -125,7 +109,7 @@ pub fn sort(entries: Vec<Entry>, by: By, down: bool) -> Vec<Entry> {
             By::Size => a.size.cmp(&b.size),
             By::Type => a.ending().cmp(&b.ending()),
         };
-        let order = order.then_with(|| unsafe { StrCmpLogicalW(a_name, b_name) }.cmp(&0));
+        let order = order.then_with(|| a_name.cmp(b_name));
         a.within.is_some().cmp(&b.within.is_some()).then(b.folder.cmp(&a.folder)).then(if down { order.reverse() } else { order })
     });
     named.into_iter().map(|(_, entry)| entry).collect()
@@ -187,54 +171,6 @@ impl Search {
     }
 }
 
-/// Posts a message to the window soon after anything in the watched folder changes.
-pub struct Watch {
-    stop: HANDLE,
-}
-
-impl Watch {
-    pub fn new(folder: &Path, win: Win, message: u32) -> Option<Self> {
-        Self::of(folder, win, message, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE)
-    }
-
-    /// Tells when the folder itself may have been moved away or renamed, of which it knows nothing.
-    pub fn above(folder: &Path, win: Win, message: u32) -> Option<Self> {
-        Self::of(folder.parent()?, win, message, FILE_NOTIFY_CHANGE_DIR_NAME)
-    }
-
-    fn of(folder: &Path, win: Win, message: u32, wanted: FILE_NOTIFY_CHANGE) -> Option<Self> {
-        unsafe {
-            let changes = FindFirstChangeNotificationW(&HSTRING::from(folder.as_os_str()), false, wanted).ok()?;
-            let stop = CreateEventW(None, true, false, None).ok()?;
-            let handles = [changes.0 as isize, stop.0 as isize];
-            let window = win.hwnd.0 as isize;
-            std::thread::spawn(move || {
-                let [changes, stop] = handles.map(|h| HANDLE(h as *mut _));
-                while WaitForMultipleObjects(&[stop, changes], false, INFINITE).0 == 1 {
-                    // Copies and downloads change a folder many times a second.
-                    if WaitForSingleObject(stop, 250) == WAIT_OBJECT_0 {
-                        break;
-                    }
-                    let is_there = FindNextChangeNotification(changes).is_ok();
-                    Win { hwnd: HWND(window as *mut _) }.post(message, 0, 0);
-                    if !is_there {
-                        break;
-                    }
-                }
-                let _ = FindCloseChangeNotification(changes);
-                let _ = CloseHandle(stop);
-            });
-            Some(Self { stop })
-        }
-    }
-}
-
-impl Drop for Watch {
-    fn drop(&mut self) {
-        let _ = unsafe { SetEvent(self.stop) };
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,7 +212,7 @@ mod tests {
         }
         let mut names: Vec<_> = found.iter().map(|e| (e.name.as_str(), e.within.as_deref().unwrap())).collect();
         names.sort();
-        assert_eq!(names, [("NOTE b.txt", "one\\two"), ("note A.txt", "one")]);
+        assert_eq!(names, [("NOTE b.txt", &*Path::new("one").join("two").to_string_lossy()), ("note A.txt", "one")]);
         std::fs::remove_dir_all(base).unwrap();
     }
 }

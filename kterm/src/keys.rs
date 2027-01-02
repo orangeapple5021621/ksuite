@@ -1,6 +1,7 @@
 //! What keys do in the window, and how they are told to a shell.
 
 use crate::look::Values;
+pub use crate::native::keys::{letter, told, typed, writes_with_alt};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -209,45 +210,11 @@ pub fn is_held(key: VIRTUAL_KEY) -> bool {
     matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU | VK_LWIN | VK_RWIN | VK_CAPITAL | VK_NUMLOCK | VK_SCROLL)
 }
 
-/// Text that is typed comes as letters afterwards; everything else is told by its key alone.
-pub fn is_text(key: VIRTUAL_KEY, ctrl: bool, alt: bool) -> bool {
+/// Text that is typed comes as letters afterwards; everything else is told by its key alone. `unit` is the
+/// letter that belongs to the key.
+pub fn is_text(key: VIRTUAL_KEY, unit: u16, ctrl: bool, alt: bool) -> bool {
     let is_letter = matches!(key.0, 0x20 | 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE4 | 0xE7) || key == VK_PROCESSKEY;
-    is_letter && !ctrl && !alt
-}
-
-const LEFT_ALT: u32 = 2;
-const LEFT_CTRL: u32 = 8;
-const SHIFT: u32 = 0x10;
-const ENHANCED: u32 = 0x100;
-
-/// A key that is pressed and let go again, the way Windows' consoles want to hear it.
-pub fn told(key: VIRTUAL_KEY, unit: u16, ctrl: bool, shift: bool, alt: bool) -> String {
-    let scan = unsafe { MapVirtualKeyW(key.0 as u32, MAPVK_VK_TO_VSC) };
-    let is_enhanced = matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_INSERT | VK_DELETE | VK_DIVIDE | VK_APPS);
-    let held = ctrl as u32 * LEFT_CTRL | shift as u32 * SHIFT | alt as u32 * LEFT_ALT | is_enhanced as u32 * ENHANCED;
-    [1, 0].map(|down| format!("\x1b[{};{scan};{unit};{down};{held};1_", key.0)).concat()
-}
-
-/// The letter that belongs to a key with everything that is held right now.
-pub fn letter(key: VIRTUAL_KEY) -> u16 {
-    let (mut state, mut units) = ([0u8; 256], [0u16; 4]);
-    // Leaves accents that wait for their letter alone.
-    const QUIETLY: u32 = 4;
-    unsafe {
-        let _ = GetKeyboardState(&mut state);
-        let scan = MapVirtualKeyW(key.0 as u32, MAPVK_VK_TO_VSC);
-        if ToUnicode(key.0 as u32, scan, Some(&state), &mut units, QUIETLY) == 1 { units[0] } else { 0 }
-    }
-}
-
-/// A typed letter.
-pub fn typed(c: char) -> String {
-    let mut units = [0; 2];
-    c.encode_utf16(&mut units).iter().map(|unit| {
-        let found = unsafe { VkKeyScanW(*unit) };
-        let (key, shift) = if found == -1 { (0, false) } else { (found as u16 & 255, found >> 8 & 1 == 1) };
-        told(VIRTUAL_KEY(key), *unit, false, shift, false)
-    }).collect()
+    is_letter && !ctrl && !alt || ctrl && alt && writes_with_alt(unit)
 }
 
 /// Text from the clipboard, without anything that could give orders to the terminal.
@@ -286,10 +253,8 @@ mod tests {
 
     #[test]
     fn text_and_keys_are_told_apart() {
-        assert!(is_text(VK_A, false, false) && is_text(VK_SPACE, false, false) && is_text(VK_OEM_2, false, false) && !is_text(VK_A, true, false));
-        assert!([VK_RETURN, VK_TAB, VK_ESCAPE, VK_BACK, VK_LEFT, VK_F5].iter().all(|key| !is_text(*key, false, false)));
-        assert_eq!(told(VK_LEFT, 0, true, false, false), "\x1b[37;75;0;1;264;1_\x1b[37;75;0;0;264;1_");
-        assert_eq!(typed('🙂').matches('_').count(), 4);
+        assert!(is_text(VK_A, 0, false, false) && is_text(VK_SPACE, 0, false, false) && is_text(VK_OEM_2, 0, false, false) && !is_text(VK_A, 1, true, false));
+        assert!([VK_RETURN, VK_TAB, VK_ESCAPE, VK_BACK, VK_LEFT, VK_F5].iter().all(|key| !is_text(*key, 0, false, false)));
         assert_eq!(pasted("a\r\nb\x1b[201~\nc\t", true), "\x1b[200~a\rb[201~\rc\t\x1b[201~");
     }
 }

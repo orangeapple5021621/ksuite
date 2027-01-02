@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::SystemTime;
 
+#[cfg(windows)]
 const DEFAULTS: &str = include_str!("settings.txt");
+#[cfg(not(windows))]
+const DEFAULTS: &str = include_str!("linux/settings.txt");
 
 static ACCENT: AtomicU32 = AtomicU32::new(0xFF7A1A);
 
@@ -14,9 +17,22 @@ pub fn accent() -> Color {
     rgb(ACCENT.load(Relaxed))
 }
 
+/// Where a person's programs keep what belongs to them.
+#[cfg(windows)]
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+}
+
+/// Where a person's programs keep what belongs to them.
+#[cfg(not(windows))]
+fn home() -> PathBuf {
+    let own = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
+    own.unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"))
+}
+
 /// The suite's folder for settings and caches.
 pub fn folder() -> PathBuf {
-    let folder = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("ksuite");
+    let folder = home().join("ksuite");
     let _ = std::fs::create_dir_all(&folder);
     folder
 }

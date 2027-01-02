@@ -22,5 +22,5 @@ pub fn file(path: &Path) -> Option<&'static str> {
 
 fn start(how: &[&str], file: &Path) -> Option<&'static str> {
     let Some(program) = kit::sibling("kprint.exe") else { return Some("The part of K Suite that prints is missing") };
-    Command::new(program).args(how).arg(file).spawn().err().map(|_| "It could not be printed")
+    kit::begin(Command::new(program).args(how).arg(file)).err().map(|_| "It could not be printed")
 }

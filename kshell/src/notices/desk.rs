@@ -1,19 +1,17 @@
 //! Notifications on the screen. New ones come in from the right and leave by themselves; the bell
 //! brings all of them back on a sheet.
 
-use super::store::{now, Notice, Notices};
 use super::toast::{Act, Sound};
-use super::{NEWS, SAID, TOGGLE};
+use super::{kept, native, now, Notice, Notices, NEWS, SAID, TOGGLE};
 use crate::bar::Shared;
-use crate::{spawn, status, REVEAL};
+use crate::{status, REVEAL};
 use kit::notices::{is_quiet, level, set_quiet, Level};
 use kit::settings::Settings;
 use kit::window::{screen_at, trim_memory};
-use kit::{registry, rgb, rgba, theme, Align, Button, Canvas, Event, Icon, Rect, Scroll, Shelf, Spring, Style, Text, View, Win};
+use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Icon, Rect, Scroll, Shelf, Spring, Style, Text, View, Win};
 use std::collections::HashSet;
 use std::sync::Arc;
-use windows::Win32::Foundation::{FILETIME, POINT, SYSTEMTIME};
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+use windows::Win32::Foundation::{POINT, SYSTEMTIME};
 use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNA, WM_APP};
 
 pub const ATTACH: u32 = WM_APP + 18;
@@ -117,7 +115,6 @@ impl Desk {
     /// `key` is where it remembers what was seen and closed.
     pub fn new(key: &'static str) -> Self {
         let settings = Settings::load();
-        let closed = registry::bytes(registry::USER, key, "Closed").unwrap_or_default();
         Self {
             key,
             hub: None,
@@ -137,8 +134,8 @@ impl Desk {
             held: None,
             was_pulled: false,
             since: now(),
-            seen: registry::text(registry::USER, key, "Seen").and_then(|seen| seen.parse().ok()).unwrap_or(0),
-            closed: closed.chunks_exact(8).map(|id| i64::from_le_bytes(id.try_into().unwrap())).collect(),
+            seen: kept::seen(key),
+            closed: kept::closed(key),
             area: Rect::default(),
             scale: 1.0,
             seconds: settings.number("notification time", 2.0, 60.0),
@@ -182,7 +179,7 @@ impl Desk {
             card.leave();
         }
         if let Some(Sound::Named(name)) = sound.filter(|_| self.has_sound) {
-            spawn(&["--sound", &name]);
+            native::sound(&name);
         }
         self.look_after(win);
     }
@@ -218,13 +215,12 @@ impl Desk {
         let newest = self.cards.iter().map(|card| card.notice.arrived).max().unwrap_or(0);
         if newest > self.seen {
             self.seen = newest;
-            registry::set_text(self.key, "Seen", &newest.to_string());
+            kept::set_seen(self.key, newest);
         }
     }
 
     fn keep_closed(&self) {
-        let bytes: Vec<u8> = self.closed.iter().flat_map(|id| id.to_le_bytes()).collect();
-        registry::set_bytes(self.key, "Closed", &bytes);
+        kept::set_closed(self.key, &self.closed);
     }
 
     fn list_height(&self) -> f32 {
@@ -272,6 +268,7 @@ impl Desk {
         }
         self.stand_on(at);
         self.is_open = true;
+        win.be_brief(true);
         self.open.to = 1.0;
         self.scroll = Scroll::default();
         for card in &mut self.cards {
@@ -285,6 +282,7 @@ impl Desk {
 
     fn close(&mut self, win: Win) {
         self.is_open = false;
+        win.be_brief(false);
         self.open.to = 0.0;
         self.cards.iter_mut().filter(|card| !card.is_going).for_each(|card| card.here.jump(0.0));
         win.redraw();
@@ -293,6 +291,7 @@ impl Desk {
     fn dismiss(&mut self, win: Win, id: i64) {
         self.closed.insert(id);
         self.keep_closed();
+        native::closed(id);
         self.cards.iter_mut().filter(|card| card.notice.id == id).for_each(|card| card.go(self.open.x));
         self.look_after(win);
     }
@@ -302,7 +301,7 @@ impl Desk {
         match hot {
             Hot::Card(id) => {
                 let Some(notice) = notice(id) else { return };
-                answer(&notice, &notice.toast.click);
+                native::react(&notice, &notice.toast.click);
                 self.dismiss(win, id);
                 if self.is_open {
                     self.close(win);
@@ -311,7 +310,7 @@ impl Desk {
             Hot::Button(id, which) => {
                 let Some(notice) = notice(id) else { return };
                 if let Some((_, act)) = notice.toast.buttons.get(which) {
-                    answer(&notice, act);
+                    native::react(&notice, act);
                 }
                 self.dismiss(win, id);
             }
@@ -322,7 +321,7 @@ impl Desk {
             }
             Hot::Clear => {
                 let apps: HashSet<&str> = self.cards.iter().map(|card| card.notice.from.as_str()).collect();
-                spawn(&[vec!["--forget"], apps.into_iter().collect()].concat());
+                native::cleared(&apps.into_iter().collect::<Vec<_>>());
                 self.closed.extend(self.cards.iter().map(|card| card.notice.id));
                 self.keep_closed();
                 self.cards.iter_mut().for_each(|card| card.go(1.0));
@@ -335,16 +334,6 @@ impl Desk {
     fn at(&self, x: f32, y: f32) -> Option<Hot> {
         // Buttons lie on top of their cards, so they were added later.
         self.hot.iter().rev().find(|(area, _)| area.has(x, y)).map(|(_, hot)| *hot)
-    }
-}
-
-/// Runs in a helper, so nothing that answering loads stays with the bar.
-fn answer(notice: &Notice, act: &Act) {
-    match act {
-        Act::App(words) => spawn(&["--answer", &notice.from, words]),
-        Act::Open(address) => spawn(&["--run", address]),
-        Act::Program(line) => crate::tray::answer(*line),
-        Act::Close => {}
     }
 }
 
@@ -416,18 +405,9 @@ fn rows(text: &mut Text, all: &str, style: Style, most: usize) -> Vec<String> {
     rows
 }
 
-fn local(time: u64) -> SYSTEMTIME {
-    let file = FILETIME { dwLowDateTime: time as u32, dwHighDateTime: (time >> 32) as u32 };
-    let (mut world, mut here) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-    unsafe {
-        let _ = FileTimeToSystemTime(&file, &mut world);
-        let _ = SystemTimeToTzSpecificLocalTime(None, &world, &mut here);
-    }
-    here
-}
-
 fn when(arrived: u64, now: u64, half_day: bool) -> String {
     let seconds = now.saturating_sub(arrived) / 10_000_000;
+    let local = |time| kit::clock::local(kit::folder::moment(time));
     let (then, today, yesterday) = (local(arrived), local(now), local(now.saturating_sub(24 * 3600 * 10_000_000)));
     let day = |time: &SYSTEMTIME| (time.wYear, time.wMonth, time.wDay);
     match seconds {
@@ -532,7 +512,7 @@ impl Desk {
         } else {
             text.draw(c, &when(card.notice.arrived, now(), self.half_day), NAME, (right, y), Align::Right, theme::faint());
         }
-        let name = &card.notice.app.name;
+        let name = &card.notice.name;
         let from = if toast.source.is_empty() { name.clone() } else { format!("{name}  \u{B7}  {}", toast.source) };
         text.draw_fit(c, &from, NAME, (left, y), ROOM - 66.0, theme::muted());
         y += 1.0;
@@ -585,7 +565,7 @@ impl Desk {
                 icon = Rect::around(at.right() - 3.0, at.bottom() - 3.0, 16.0, 16.0);
             }
         }
-        match self.icons.get(&notice.app.icon) {
+        match self.icons.get(&notice.icon) {
             Icon::Ready(sprite) => c.sprite(sprite, icon, 1.0),
             Icon::Missing if icon == at => {
                 c.fill(at, 10.0, theme::shade(14));
@@ -720,7 +700,7 @@ impl View for Desk {
 /// `--shot-notices SCENE`: a picture of made-up notifications, by themselves or on their sheet.
 pub fn shot(scene: &str, path: &str) -> std::io::Result<()> {
     let picture = std::env::var_os("SHOT_PICTURE").map(Into::into);
-    let app = |name: &str, icon: &str| kit::app::App { name: name.into(), icon: icon.into() };
+    let app = |name: &str, icon: &str| (name.to_string(), icon.to_string());
     let toast = |title: &str, text: &str| super::toast::Toast { title: title.into(), text: text.into(), ..super::toast::Toast::empty() };
     let minute = 60 * 10_000_000;
     let made = [
@@ -732,8 +712,8 @@ pub fn shot(scene: &str, path: &str) -> std::io::Result<()> {
     ];
     let mut desk = Desk::new("");
     desk.area = Rect::new(0.0, 0.0, 2560.0, 1000.0);
-    for (i, (ago, app, toast)) in made.into_iter().enumerate().filter(|_| scene != "empty") {
-        let notice = Notice { id: i as i64, from: String::new(), app, tag: String::new(), arrived: now() - ago * minute, toast };
+    for (i, (ago, (name, icon), toast)) in made.into_iter().enumerate().filter(|_| scene != "empty") {
+        let notice = Notice { id: i as i64, from: String::new(), name, icon, tag: String::new(), arrived: now() - ago * minute, toast };
         let mut card = Card::new(Arc::new(notice));
         card.here.jump((scene == "alone" && i < 3) as i32 as f32);
         desk.cards.push(card);
@@ -758,16 +738,14 @@ pub fn shot(scene: &str, path: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::notices::toast::Toast;
-    use std::collections::HashMap;
     use windows::Win32::Foundation::HWND;
 
     const SHORT: f32 = 5.0;
     const NOWHERE: Win = Win { hwnd: HWND(std::ptr::null_mut()) };
 
     fn notice(id: i64, tag: &str, about: &str) -> Arc<Notice> {
-        let xml = format!(r#"<toast {about}><visual><binding template="ToastGeneric"><text>{id}</text><text>Words</text></binding></visual></toast>"#);
-        let toast = Toast::read(&xml, &HashMap::new(), |_| None).unwrap();
-        Arc::new(Notice { id, from: "app".into(), app: Default::default(), tag: tag.into(), arrived: now() + id as u64 * 1000, toast })
+        let toast = Toast { title: id.to_string(), text: "Words".into(), is_long: about == "long", waits: about == "waits", ..Toast::empty() };
+        Arc::new(Notice { id, from: "app".into(), name: String::new(), icon: String::new(), tag: tag.into(), arrived: now() + id as u64 * 1000, toast })
     }
 
     fn desk(key: &'static str) -> Desk {
@@ -794,7 +772,7 @@ mod tests {
     fn new_ones_show_up_and_leave_for_the_list() {
         let mut desk = desk(r"Software\ksuite test notices 1");
         let old = Arc::new(Notice { arrived: 5, ..Arc::into_inner(notice(1, "", "")).unwrap() });
-        let mut all = vec![old, notice(2, "", ""), notice(3, "", r#"duration="long""#), notice(4, "", r#"scenario="reminder""#)];
+        let mut all = vec![old, notice(2, "", ""), notice(3, "", "long"), notice(4, "", "waits")];
         desk.update(NOWHERE, all.clone(), |_| true);
         assert_eq!((alone(&desk), listed(&desk)), (vec![4, 3, 2], vec![4, 3, 2, 1]));
         settle(&mut desk);
@@ -850,8 +828,7 @@ mod tests {
         assert_eq!((listed(&second), second.seen), (vec![3, 1], all[2].arrived));
         second.update(NOWHERE, vec![all[0].clone()], |_| false);
         assert!(second.closed.is_empty(), "what expired need not be remembered");
-        registry::forget(key, "Seen");
-        registry::forget(key, "Closed");
+        kept::forget(key);
     }
 
     #[test]
@@ -872,7 +849,7 @@ mod tests {
         desk.draw(&mut canvas);
         pull(&mut desk, 120.0);
         assert_eq!(listed(&desk), [1]);
-        registry::forget(desk.key, "Closed");
+        kept::forget(desk.key);
     }
 
     #[test]

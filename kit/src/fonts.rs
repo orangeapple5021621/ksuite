@@ -79,6 +79,11 @@ impl Borrowed {
         }
     }
 
+    /// What it is asked for by, in the programs that borrow it.
+    pub(crate) fn own_name(&self) -> String {
+        self.family.clone()
+    }
+
     /// The name that Windows lists it with.
     fn title(&self, file: &Path) -> String {
         let kind = if file.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("otf")) { "OpenType" } else { "TrueType" };

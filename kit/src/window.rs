@@ -5,10 +5,11 @@ use crate::canvas::{Canvas, Rect};
 use crate::ghost::{self, cloak, until_shown};
 use crate::pace::Pace;
 use crate::scale;
+pub use crate::view::{Button, Event, Glass, Hit, Pointer, View};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -20,79 +21,6 @@ use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Button {
-    Left,
-    Right,
-    Middle,
-    Back,
-    Forward,
-}
-
-/// Places in the window are in the measures of a screen at 100 %, like everything a view draws.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Event {
-    Move(f32, f32),
-    Leave,
-    Down(Button, f32, f32),
-    Up(Button, f32, f32),
-    Double(f32, f32),
-    Wheel(f32),
-    Key(u16),
-    Char(char),
-    Active(bool),
-    Timer(usize),
-    Resized,
-    Shown(bool),
-    Dropped(usize),
-    User(u32, usize, isize),
-    Close,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Hit {
-    Client,
-    Drag,
-    Maximise,
-}
-
-/// What is seen where a window is not fully painted.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Glass {
-    None,
-    Clear,
-    Frosted,
-}
-
-pub trait View {
-    fn event(&mut self, win: Win, event: Event);
-    /// Draws one frame and returns true while something is still moving.
-    fn frame(&mut self, win: Win, canvas: &mut Canvas, dt: f32) -> bool;
-    fn hit(&self, _x: f32, _y: f32) -> Hit {
-        Hit::Client
-    }
-    /// True while the pointer is over text that can be selected.
-    fn over_text(&self) -> bool {
-        false
-    }
-    /// What the mouse pointer looks like where it is.
-    fn pointer(&self) -> Pointer {
-        if self.over_text() { Pointer::Text } else { Pointer::Arrow }
-    }
-    /// The smallest a framed window may be made.
-    fn least(&self) -> (i32, i32) {
-        (620, 420)
-    }
-    /// How many rows to draw from the top, when another window covers the rest.
-    fn rows(&self) -> i32 {
-        i32::MAX
-    }
-    /// The only part that the last frame changed, if it was not everything. For `sheet` alone.
-    fn touched(&self) -> Option<Rect> {
-        None
-    }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Make {
@@ -147,6 +75,9 @@ thread_local! {
     /// The highlight colour that the program's icon has in its windows.
     static WORN: Cell<Option<u32>> = const { Cell::new(None) };
 }
+
+/// How a window lay before it filled the screen.
+pub type Before = WINDOWPLACEMENT;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Win {
@@ -401,6 +332,9 @@ impl Win {
         self.redraw();
     }
 
+    /// Here every window is told at once that another one has come to the front.
+    pub fn be_brief(self, _: bool) {}
+
     /// Puts the window on a screen of this scale, in the measures that `screen_at` gives for it.
     pub fn lay(self, at: Rect, scale: f32) {
         // Dividing and multiplying again can end a hair below a whole pixel.
@@ -459,6 +393,12 @@ impl Win {
         }
     }
 
+    /// Keeps the window above all others.
+    pub fn stay_on_top(self, on: bool) {
+        let place = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let _ = unsafe { SetWindowPos(self.hwnd, Some(place), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+
     pub fn size(self) -> (f32, f32) {
         let ((w, h), scale) = (self.real_size(), self.scale());
         ((w as f32 / scale).ceil(), (h as f32 / scale).ceil())
@@ -477,6 +417,12 @@ impl Win {
         let _ = unsafe { GetWindowRect(self.hwnd, &mut area) };
         let counted = |long: i32| (long as f32 / scale).round() as i32;
         (counted(area.right - area.left), counted(area.bottom - area.top))
+    }
+
+    /// Where it is on the screens.
+    pub fn area(self) -> Option<RECT> {
+        let mut area = RECT::default();
+        unsafe { GetWindowRect(self.hwnd, &mut area) }.ok().map(|_| area)
     }
 
     pub fn visible(self) -> bool {
@@ -544,7 +490,7 @@ impl Win {
 
     /// Hands the view an event straight away.
     /// Fills the whole screen with the window and returns how it was before.
-    pub fn fill_screen(self) -> WINDOWPLACEMENT {
+    pub fn fill_screen(self) -> Before {
         let mut before = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         unsafe {
             let _ = GetWindowPlacement(self.hwnd, &mut before);
@@ -555,7 +501,7 @@ impl Win {
         before
     }
 
-    pub fn leave_screen(self, before: &WINDOWPLACEMENT) {
+    pub fn leave_screen(self, before: &Before) {
         unsafe {
             self.give_frame(true);
             let _ = SetWindowPlacement(self.hwnd, before);
@@ -689,6 +635,23 @@ pub fn monitor_area(monitor: HMONITOR, work: bool) -> Rect {
     Rect::new(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
 }
 
+/// The working area of the screen at `point` in real pixels, and its scale.
+pub fn work_at(point: POINT) -> (Rect, f32) {
+    let monitor = monitor_at(point);
+    (monitor_area(monitor, true), scale::of_monitor(monitor))
+}
+
+/// On Linux some displays do not let a program have that.
+/// How soon a second click has to come to belong to the first.
+pub fn double_click() -> Duration {
+    Duration::from_millis(unsafe { GetDoubleClickTime() } as u64)
+}
+
+/// Whether programs may keep a window above all others here.
+pub fn can_stay_on_top() -> bool {
+    true
+}
+
 /// The area of every screen, in real pixels.
 pub fn screens() -> Vec<RECT> {
     unsafe extern "system" fn add(_: HMONITOR, _: HDC, area: *mut RECT, all: LPARAM) -> BOOL {
@@ -698,21 +661,6 @@ pub fn screens() -> Vec<RECT> {
     let mut all: Vec<RECT> = Vec::new();
     let _ = unsafe { EnumDisplayMonitors(None, None, Some(add), LPARAM(&raw mut all as isize)) };
     all
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Pointer {
-    Arrow,
-    Text,
-    Hand,
-    Across,
-    Down,
-    /// Along both slanted ways: from the upper left, and from the lower left.
-    Falling,
-    Rising,
-    Everywhere,
-    Cross,
-    Hidden,
 }
 
 /// Changes the pointer at once. Its next move asks the view again.

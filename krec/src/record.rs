@@ -9,11 +9,31 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::{Error, Result};
-use windows::Win32::Foundation::{E_FAIL, HWND};
+use windows::Win32::Foundation::HWND;
 
 /// How many bars of a wave there are in a second.
 pub const BARS: usize = 20;
 pub const BAR: usize = RATE as usize / BARS;
+
+/// Why there is no recording.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Trouble {
+    /// Programs may not use the microphone.
+    pub is_locked: bool,
+    pub words: String,
+}
+
+impl From<Error> for Trouble {
+    #[cfg(windows)]
+    fn from(error: Error) -> Self {
+        Self { is_locked: error.code() == windows::Win32::Foundation::E_ACCESSDENIED, words: error.message() }
+    }
+
+    #[cfg(not(windows))]
+    fn from(error: Error) -> Self {
+        Self { is_locked: false, words: error.to_string() }
+    }
+}
 
 #[derive(Default)]
 struct Orders {
@@ -23,7 +43,7 @@ struct Orders {
     long: AtomicU64,
     /// How loud every bar is.
     wave: Mutex<Vec<f32>>,
-    failed: Mutex<Option<Error>>,
+    failed: Mutex<Option<Trouble>>,
     is_done: AtomicBool,
 }
 
@@ -39,7 +59,7 @@ impl Recording {
         let (own, to) = (orders.clone(), path.clone());
         std::thread::spawn(move || {
             if let Err(error) = with_media(|| run(&to, &ears, &own)) {
-                *own.failed.lock().unwrap() = Some(error);
+                *own.failed.lock().unwrap() = Some(error.into());
             }
             own.is_done.store(true, Relaxed);
             Win { hwnd: HWND(window as *mut _) }.post(done, 0, 0);
@@ -81,7 +101,7 @@ impl Recording {
         wave[wave.len().saturating_sub(count)..].to_vec()
     }
 
-    pub fn failed(&self) -> Option<Error> {
+    pub fn failed(&self) -> Option<Trouble> {
         self.orders.failed.lock().unwrap().clone()
     }
 }
@@ -92,7 +112,7 @@ fn run(path: &Path, ears: &[Ear], orders: &Arc<Orders>) -> Result<()> {
     kit::sound::join_audio();
     // Whatever cannot be heard at all is said now, not after an hour.
     ears.iter().try_for_each(|ear| ear.open().map(drop))?;
-    std::fs::create_dir_all(path.parent().unwrap_or(path)).map_err(|_| Error::from(E_FAIL))?;
+    std::fs::create_dir_all(path.parent().unwrap_or(path))?;
     let mut tape = Tape::create(path)?;
     let (send, heard) = channel();
     for (source, ear) in ears.iter().cloned().enumerate() {
@@ -159,7 +179,7 @@ mod tests {
     #[test]
     #[ignore = "plays a tone and needs a sound card"]
     fn what_is_heard_is_kept() {
-        let path = std::env::temp_dir().join(format!("krec {}.m4a", std::process::id()));
+        let path = std::env::temp_dir().join(format!("krec {}.{}", std::process::id(), kit::tape::ENDINGS[0]));
         let win = Win { hwnd: HWND::default() };
         let recording = Recording::start(win, 0, path.clone(), vec![Ear::Computer]);
         std::thread::sleep(Duration::from_millis(1500));

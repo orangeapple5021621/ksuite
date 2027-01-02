@@ -11,7 +11,7 @@ use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-pub const TAPPED: u32 = WM_APP + 1;
+pub use crate::TAPPED;
 pub const FILES: u32 = WM_APP + 2;
 pub const TASKS: u32 = WM_APP + 9;
 pub const SETTINGS: u32 = WM_APP + 13;

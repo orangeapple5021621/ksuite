@@ -2,6 +2,7 @@
 
 use crate::glyphs;
 use crate::keys::{Combo, ACTIONS, NONE};
+use crate::native::desk::follows;
 use crate::look::{about, Book, Field, Group, Kind, Look, Values, COLOURS, FIELDS, LIKE_THE_SUITE, READY};
 use crate::schemes::{self, mix, Scheme};
 use crate::shells::Shell;
@@ -832,7 +833,7 @@ impl Panel {
         let look = book.look(&self.scope);
         let mut y = inner.y;
         let mut moving = false;
-        let rows: Vec<&'static Field> = FIELDS.iter().filter(|field| field.group == group && field.needs.is_none_or(|(of, with)| with.contains(&book.value(&self.scope, of)))).collect();
+        let rows: Vec<&'static Field> = FIELDS.iter().filter(|field| field.group == group && follows(field.name) && field.needs.is_none_or(|(of, with)| with.contains(&book.value(&self.scope, of)))).collect();
         for field in rows {
             let name = field.name;
             if name == "background" || name == "black" || name == "bright black" {

@@ -34,8 +34,9 @@ pub mod tools;
 pub mod updates;
 mod wallpaper;
 
-use crate::rows::Group;
+use crate::rows::{Group, Row};
 use crate::Program;
+pub use kit::art;
 use kit::pages::ROWS;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::LazyLock;
@@ -133,6 +134,8 @@ pub enum Page {
     PanelAll,
 }
 
+pub use tools::complain;
+
 /// The program that the pages stand in.
 static PROGRAM: AtomicU8 = AtomicU8::new(Program::Settings as u8);
 
@@ -156,6 +159,30 @@ pub fn sidebar() -> &'static [(Page, &'static str, &'static str)] {
         _ if is_panel() => &panel::PAGES,
         _ => &PAGES,
     }
+}
+
+/// The items of the Control Panel that a search fits.
+pub fn items(fits: impl Fn(&str) -> bool) -> Vec<Row> {
+    if is_panel() { panel::found(fits) } else { Vec::new() }
+}
+
+/// The title of a row by its place in the list that both programs have.
+pub fn row_sent(at: usize) -> Option<&'static str> {
+    if is_panel() { panel::row_of(at) } else { ROWS.get(at).map(|(row, ..)| *row) }
+}
+
+/// What the sidebar shows for a page instead of its sign.
+pub fn picture(page: Page, side: f32) -> Option<String> {
+    is_panel().then(|| art::name(panel::art(page), side))
+}
+
+/// The page that a picture is to be made of: one by its name, or one about a file.
+pub fn to_show(what: &str) -> Page {
+    if is_file() {
+        file::choose(&[what]);
+        return Page::File;
+    }
+    Page::named(what).unwrap_or(Page::Display)
 }
 
 pub const PAGES: [(Page, &str, &str); 20] = [

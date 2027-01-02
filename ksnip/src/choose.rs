@@ -1,11 +1,15 @@
 //! The still picture over all screens, in which the user marks what they want of it.
 
 use crate::bar::{self, Bar, Press};
-use crate::grab::{both, has, is_empty, moved, together, Desk, Shot};
+use crate::grab::{both, has, is_empty, moved, together, Desk, Screen, Shot};
+use crate::native;
 use crate::shape::{cut_out, round_off};
 use crate::wishes::Wishes;
 use kit::window::{key_down, Pointer};
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Rect, Spring, Style, Text, View, Win};
+use std::cell::RefCell;
+use std::rc::Rc;
+use windows::core::w;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -44,17 +48,17 @@ const FRAME: f32 = 2.0;
 /// So many pixels of the screen are seen across the loupe.
 const SEEN: i32 = 11;
 
-struct Screen {
-    area: RECT,
-    scale: f32,
-}
+/// What was chosen in the bar, for all screens that have one of their own.
+pub type Agreed = Rc<RefCell<(Mode, Wishes)>>;
 
 pub struct Choose {
     desk: Desk,
-    screens: Vec<Screen>,
     windows: Vec<(HWND, RECT)>,
     pub wishes: Wishes,
     mode: Mode,
+    agreed: Agreed,
+    /// There is another one on each of the other screens.
+    is_shared: bool,
     at: POINT,
     from: Option<POINT>,
     drags: bool,
@@ -73,19 +77,17 @@ pub struct Choose {
 }
 
 impl Choose {
-    pub fn new(desk: Desk, windows: Vec<(HWND, RECT)>, mode: Mode, wishes: Wishes, done: impl FnOnce(Taken) + 'static) -> Self {
-        let scale = |area: &RECT| {
-            let middle = POINT { x: (area.left + area.right) / 2 + desk.x, y: (area.top + area.bottom) / 2 + desk.y };
-            kit::scale::of_monitor(kit::window::monitor_at(middle))
-        };
-        let screens: Vec<_> = desk.screens().into_iter().map(|area| Screen { scale: scale(&area), area }).collect();
+    /// `done` has to close the window.
+    pub fn new(desk: Desk, windows: Vec<(HWND, RECT)>, agreed: Agreed, is_shared: bool, done: impl FnOnce(Taken) + 'static) -> Self {
+        let (mode, wishes) = agreed.borrow().clone();
         let windows = windows.into_iter().map(|(window, area)| (window, desk.inside(area))).collect();
         Self {
             desk,
-            screens,
             windows,
             wishes,
             mode,
+            agreed,
+            is_shared,
             at: POINT::default(),
             from: None,
             drags: false,
@@ -105,10 +107,12 @@ impl Choose {
     /// Opens over all screens.
     pub fn open(mut self) -> windows::core::Result<Win> {
         let whole = moved(self.whole(), self.desk.x, self.desk.y);
-        let at = kit::window::pointer();
-        self.follow(POINT { x: at.x - self.desk.x, y: at.y - self.desk.y });
+        if let Some(at) = native::pointer() {
+            self.follow(POINT { x: at.x - self.desk.x, y: at.y - self.desk.y });
+        }
         self.dark.to = 1.0;
         let win = Win::sheet("ksnip choose", WS_EX_TOPMOST, whole, Box::new(self))?;
+        win.sign(w!("ksnip choose"));
         win.show(SW_SHOW);
         win.focus();
         Ok(win)
@@ -119,7 +123,7 @@ impl Choose {
     }
 
     fn screen(&self) -> &Screen {
-        self.screens.iter().find(|screen| has(screen.area, self.at)).unwrap_or(&self.screens[0])
+        self.desk.screens.iter().find(|screen| has(screen.area, self.at)).unwrap_or(&self.desk.screens[0])
     }
 
     /// The window under the pointer, or else the whole screen.
@@ -182,14 +186,18 @@ impl Choose {
         self.mark();
     }
 
+    /// The pointer went to another screen.
+    fn leave(&mut self) {
+        self.bar.point(None);
+        self.aim = RECT::default();
+        self.edges.iter_mut().for_each(|edge| edge.jump(0.0));
+    }
+
     fn end(&mut self, win: Win, taken: Taken) {
         if let Some(done) = self.done.take() {
             win.hide();
             self.wishes.keep();
-            kit::window::later(move || {
-                win.close();
-                done(taken);
-            });
+            kit::window::later(move || done(taken));
         }
     }
 
@@ -211,7 +219,7 @@ impl Choose {
             _ => {
                 let mut shot = self.desk.shot.cut(self.aim);
                 if let Some(window) = window {
-                    round_off(&mut shot, corners(window) * self.screen().scale);
+                    round_off(&mut shot, native::grab::corners(window) * self.screen().scale);
                 }
                 Taken::Picture(shot)
             }
@@ -222,7 +230,7 @@ impl Choose {
     fn press(&mut self, win: Win, press: Press) {
         match press {
             // With a single screen there is nothing to choose.
-            Press::Mode(Mode::Screen) if self.screens.len() == 1 => {
+            Press::Mode(Mode::Screen) if self.desk.screens.len() == 1 => {
                 self.go(Mode::Screen);
                 self.take(win);
             }
@@ -235,19 +243,22 @@ impl Choose {
         }
     }
 
+    fn nudge(&mut self, x: i32, y: i32) {
+        let to = POINT { x: (self.at.x + x).clamp(0, self.desk.shot.w - 1), y: (self.at.y + y).clamp(0, self.desk.shot.h - 1) };
+        if !native::move_pointer(POINT { x: to.x + self.desk.x, y: to.y + self.desk.y }) {
+            self.follow(to);
+        }
+    }
+
     fn key(&mut self, win: Win, key: VIRTUAL_KEY) {
         let step = if key_down(VK_SHIFT) { 10 } else { 1 };
-        let nudge = |x: i32, y: i32| {
-            let at = kit::window::pointer();
-            let _ = unsafe { SetCursorPos(at.x + x * step, at.y + y * step) };
-        };
         match key {
             VK_ESCAPE if self.from.is_some() => self.let_go(),
             VK_ESCAPE => self.end(win, Taken::Nothing),
-            VK_LEFT => nudge(-1, 0),
-            VK_RIGHT => nudge(1, 0),
-            VK_UP => nudge(0, -1),
-            VK_DOWN => nudge(0, 1),
+            VK_LEFT => self.nudge(-step, 0),
+            VK_RIGHT => self.nudge(step, 0),
+            VK_UP => self.nudge(0, -step),
+            VK_DOWN => self.nudge(0, step),
             VK_RETURN if self.from.is_none() && self.mode != Mode::Free => self.take(win),
             VK_A if key_down(VK_CONTROL) => {
                 let all = Taken::Picture(self.desk.shot.clone());
@@ -293,8 +304,10 @@ impl Choose {
             Event::Up(Button::Right, ..) if !self.drags => self.end(win, Taken::Nothing),
             Event::Key(key) => self.key(win, VIRTUAL_KEY(key)),
             Event::Active(true) => self.was_active = true,
-            Event::Active(false) if self.was_active => self.end(win, Taken::Nothing),
-            Event::Close => self.end(win, Taken::Nothing),
+            // The keys may have gone to another screen.
+            Event::Active(false) if self.was_active && !self.is_shared => self.end(win, Taken::Nothing),
+            Event::Leave if self.is_shared && self.from.is_none() => self.leave(),
+            Event::Close | Event::User(WM_COPYDATA, ..) => self.end(win, Taken::Nothing),
             _ => {}
         }
         win.redraw();
@@ -314,23 +327,6 @@ fn between(a: POINT, b: POINT, square: bool) -> RECT {
     }
     let (x, y) = (a.x + w, a.y + h);
     RECT { left: a.x.min(x), top: a.y.min(y), right: a.x.max(x), bottom: a.y.max(y) }
-}
-
-/// How round Windows draws the corners of a window, on a screen at 100 %.
-fn corners(window: HWND) -> f32 {
-    use windows::Win32::Graphics::Dwm::*;
-    let mut chosen = DWMWCP_DEFAULT;
-    unsafe {
-        let is_framed = WINDOW_STYLE(GetWindowLongW(window, GWL_STYLE) as u32).contains(WS_THICKFRAME);
-        let _ = DwmGetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw mut chosen).cast(), 4);
-        match chosen {
-            _ if IsZoomed(window).as_bool() => 0.0,
-            DWMWCP_ROUND => 8.0,
-            DWMWCP_ROUNDSMALL => 4.0,
-            DWMWCP_DEFAULT if is_framed => 8.0,
-            _ => 0.0,
-        }
-    }
 }
 
 fn rect(area: RECT) -> Rect {
@@ -523,7 +519,13 @@ pub fn hex(colour: u32) -> String {
 
 impl View for Choose {
     fn event(&mut self, win: Win, event: Event) {
+        let (mode, wishes) = self.agreed.borrow().clone();
+        self.wishes = wishes;
+        if mode != self.mode {
+            self.go(mode);
+        }
         self.event(win, event);
+        self.agreed.replace((self.mode, self.wishes.clone()));
     }
 
     fn frame(&mut self, _: Win, canvas: &mut Canvas, dt: f32) -> bool {
@@ -573,8 +575,8 @@ pub fn picture(mode: Mode, w: i32, h: i32, scale: f32, drag: Option<(POINT, POIN
     let mut desk = Canvas::exact(w, h);
     desk.scaled(scale, crate::sample::desk);
     let shot = Shot { w, h, px: desk.pixels().to_vec() };
-    let mut choose = Choose::new(Desk { x: 0, y: 0, shot }, Vec::new(), mode, Wishes::default(), |_| ());
-    choose.screens = vec![Screen { area: RECT { left: 0, top: 0, right: w, bottom: h }, scale }];
+    let screens = vec![Screen { area: RECT { left: 0, top: 0, right: w, bottom: h }, scale }];
+    let mut choose = Choose::new(Desk { x: 0, y: 0, shot, screens }, Vec::new(), Agreed::new((mode, Wishes::default()).into()), false, |_| ());
     choose.windows = crate::sample::windows(scale).into_iter().map(|area| (HWND::default(), area)).collect();
     choose.dark = Spring::at(1.0);
     choose.follow(at);
@@ -611,8 +613,8 @@ mod tests {
 
     fn sample(mode: Mode) -> Choose {
         let shot = Shot { w: 400, h: 300, px: (0..400 * 300).map(|i| 0xFF00_0000 | i).collect() };
-        let mut choose = Choose::new(Desk { x: -50, y: 20, shot }, Vec::new(), mode, Wishes::default(), |_| ());
-        choose.screens = vec![Screen { area: area(0, 0, 200, 300), scale: 1.0 }, Screen { area: area(200, 0, 400, 300), scale: 1.5 }];
+        let screens = vec![Screen { area: area(0, 0, 200, 300), scale: 1.0 }, Screen { area: area(200, 0, 400, 300), scale: 1.5 }];
+        let mut choose = Choose::new(Desk { x: -50, y: 20, shot, screens }, Vec::new(), Agreed::new((mode, Wishes::default()).into()), false, |_| ());
         choose.windows = vec![(HWND(8 as *mut _), area(20, 100, 120, 200)), (HWND(9 as *mut _), area(-40, 90, 160, 280))];
         choose
     }

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DFE2E9"/></linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#DCE6F4"/><stop offset="1" stop-color="#F8E6D2"/></linearGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8D95A6"/><stop offset="1" stop-color="#6F7788"/></linearGradient>
+    <linearGradient id="near" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#555A67"/><stop offset="1" stop-color="#2F323A"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFA24D"/><stop offset="1" stop-color="#F26A0A"/></linearGradient>
+    <linearGradient id="print" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EEF0F4"/><stop offset="1" stop-color="#C6CAD4"/></linearGradient>
+  </defs>
+  <rect fill="url(#print)" x="22" y="18" width="92" height="76" rx="8" transform="rotate(8 68 56)"/>
+  <rect fill="url(#white)" x="8" y="30" width="104" height="82" rx="9"/>
+  <clipPath id="in"><rect x="16" y="38" width="88" height="66" rx="4"/></clipPath>
+  <g clip-path="url(#in)"><rect fill="url(#sky)" x="16" y="38" width="88" height="66"/><circle fill="url(#orange)" cx="82" cy="57" r="10"/><path fill="url(#far)" d="M10 104 44 60a5 5 0 0 1 8 0l34 44z"/><path fill="url(#near)" d="M46 104 74 74a5 5 0 0 1 7.3 0L112 106z"/></g>
+</svg>

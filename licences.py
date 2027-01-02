@@ -1,4 +1,4 @@
-"""licences.py OUT: collects the licences of all the code by other people that the suite is made of."""
+"""licences.py OUT [TARGET PROGRAM...]: collects the licences of all the code by other people that the suite is made of."""
 import collections
 import json
 import pathlib
@@ -6,14 +6,15 @@ import re
 import subprocess
 import sys
 
-ROOT = pathlib.Path(__file__).parent
+ROOT = pathlib.Path(__file__).resolve().parent
+TARGET, *PROGRAMS = sys.argv[2:] or ['x86_64-pc-windows-msvc']
 NAMES = re.compile(r'^(licen[cs]e|copying|notice|copyright|unlicense)', re.I)
 
-metadata = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--filter-platform', 'x86_64-pc-windows-msvc'], cwd=ROOT, stdout=subprocess.PIPE, check=True)
+metadata = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--filter-platform', TARGET], cwd=ROOT, stdout=subprocess.PIPE, check=True)
 metadata = json.loads(metadata.stdout)
 packages = {package['id']: package for package in metadata['packages']}
 # The browser is built by itself, with the engine.
-SHIPPED = {packages[id]['name'] for id in metadata['workspace_default_members']} | {'tangerine'}
+SHIPPED = set(PROGRAMS) or {packages[id]['name'] for id in metadata['workspace_default_members']} | {'tangerine'}
 needs = {node['id']: [d['pkg'] for d in node['deps'] if any(kind['kind'] is None for kind in d['dep_kinds'])] for node in metadata['resolve']['nodes']}
 
 # What only helps while building does not end up in the programs.
@@ -37,12 +38,14 @@ for package in sorted((packages[id] for id in found if packages[id]['source']), 
     for file in files:
         texts[file.read_text(encoding='utf-8', errors='replace').strip().replace('\r\n', '\n')].append(title)
 
-texts[(ROOT / 'kcord/plugins/LICENSE-Akeno').read_text(encoding='utf-8').strip()].append("Akeno (MIT): the interface for Kcord's plugins, its two examples, and the colours of its looks")
+if 'kcord' in SHIPPED:
+    texts[(ROOT / 'kcord/plugins/LICENSE-Akeno').read_text(encoding='utf-8').strip()].append("Akeno (MIT): the interface for Kcord's plugins, its two examples, and the colours of its looks")
 
 rule = '\n\n' + '-' * 100 + '\n'
-parts = [(ROOT / 'LICENSE').read_text(encoding='utf-8').strip(),
-         'K Suite is made with code by other people. These are its parts, with their licences and where to find their source.\n'
-         'Tangerine also has a folder "Licences" for its engine and its blocker, and "console" has one for its two files.']
+about = 'K Suite is made with code by other people. These are its parts, with their licences and where to find their source.'
+if 'tangerine' in SHIPPED:
+    about += '\nTangerine also has a folder "Licences" for its engine and its blocker, and "console" has one for its two files.'
+parts = [(ROOT / 'LICENSE').read_text(encoding='utf-8').strip(), about]
 parts += ['\n'.join(titles) + '\n\n' + text for text, titles in sorted(texts.items(), key=lambda item: item[1][0])]
 if bare:
     parts.append('Without a text of their own, under the licence that is named:\n\n' + '\n'.join(bare))

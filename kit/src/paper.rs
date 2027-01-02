@@ -1,12 +1,12 @@
 //! What the programs that show files have in common.
 
-use crate::Win;
+#[cfg(not(windows))]
+pub use crate::linux::signs::{go_to, shows};
+use crate::old;
+#[cfg(windows)]
+pub use crate::signs::{go_to, shows};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::Globalization::{MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetPropW, SetPropW};
 
 pub fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
@@ -15,35 +15,17 @@ pub fn name_of(path: &Path) -> String {
 /// Why a file could not be read or written, as the end of a sentence.
 pub fn why(error: &std::io::Error) -> String {
     match error.kind() {
-        std::io::ErrorKind::PermissionDenied => "Windows does not allow it".into(),
+        std::io::ErrorKind::PermissionDenied => if cfg!(windows) { "Windows does not allow it" } else { "it is not allowed" }.into(),
         std::io::ErrorKind::NotFound => "that place does not exist".into(),
         std::io::ErrorKind::StorageFull => "the disk is full".into(),
         _ => error.to_string(),
     }
 }
 
-fn number_of(path: &Path) -> usize {
+pub(crate) fn number_of(path: &Path) -> usize {
     let mut hasher = DefaultHasher::new();
     path.to_string_lossy().to_lowercase().hash(&mut hasher);
     hasher.finish() as usize | 1
-}
-
-/// Writes on a window which file it shows. `mark` is the program's own word for that.
-pub fn shows(win: Win, mark: PCWSTR, path: Option<&Path>) {
-    let _ = unsafe { SetPropW(win.hwnd, mark, Some(HANDLE(path.map_or(0, number_of) as *mut _))) };
-}
-
-/// Brings a window to the front that shows this file already.
-pub fn go_to(mark: PCWSTR, path: &Path) -> bool {
-    let (number, mut last) = (number_of(path), None);
-    while let Ok(window) = unsafe { FindWindowExW(None, last, w!("ksuite"), None) } {
-        if unsafe { GetPropW(window, mark) }.0 as usize == number {
-            crate::window::switch_to(window);
-            return true;
-        }
-        last = Some(window);
-    }
-    false
 }
 
 /// The text of a file, in whichever way it is written.
@@ -59,9 +41,7 @@ pub fn text_of(bytes: &[u8]) -> String {
 
 /// Text in the letters that programs used before Unicode.
 fn old_text(bytes: &[u8]) -> String {
-    let mut units = vec![0; bytes.len() + 1];
-    let length = unsafe { MultiByteToWideChar(CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut units)) };
-    String::from_utf16_lossy(&units[..length.max(0) as usize])
+    old::read(old::usual(), bytes).unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
 }
 
 #[cfg(test)]
@@ -77,6 +57,15 @@ mod tests {
             assert_eq!(text_of(bytes), "Grüße");
         }
         assert_eq!(text_of(b"Gr\xFC").chars().count(), 3);
+    }
+
+    #[test]
+    fn old_letters_go_both_ways() {
+        assert_eq!(old::read(old::WESTERN, b"Gr\xFC\xDFe \x80").as_deref(), Some("Grüße €"));
+        assert_eq!(old::read(932, b"\x93\xFA\x96\x7B").as_deref(), Some("日本"));
+        assert_eq!(old::write(1251, "мир"), Some(b"\xEC\xE8\xF0".to_vec()));
+        assert_eq!((old::write(old::WESTERN, "日"), old::write(old::WESTERN, "")), (None, Some(Vec::new())));
+        assert_eq!((old::of_language(0x0419), old::of_language(0x0409), old::of_language(0x0404)), (1251, 1252, 950));
     }
 
     #[test]

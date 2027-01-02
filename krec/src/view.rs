@@ -1,20 +1,21 @@
 //! The window: a button to record with, and below it all that was recorded.
 
-use crate::record::Recording;
+use crate::record::{Recording, Trouble};
 use crate::shelf::{self, Shelf, Taped};
+use kit::awake::{self, Awake};
 use kit::motion::Scroll;
 use kit::popup::{self, Item, Mark};
 use kit::settings::folder as notes;
 use kit::sound::microphones;
-use kit::tape::{self, Ear, SECOND};
+use kit::tape::{self, Ear, ENDINGS, SECOND};
 use kit::window::{key_down, Pointer};
 use kit::{theme, Align, Button, Canvas, Color, Dialog, Event, Hit, Input, Rect, Spring, Style, Text, Win};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
+use std::process::Command;
 use std::sync::Arc;
-use windows::Win32::Foundation::{E_ACCESSDENIED, HWND};
-use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -234,7 +235,7 @@ impl View {
         } else {
             win.stop_timer(TICK);
         }
-        unsafe { SetThreadExecutionState(if is_busy { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS }) };
+        awake::stay("Recorder", if is_busy { Awake::Pc } else { Awake::Nothing });
     }
 
     fn play(&mut self, win: Win) {
@@ -263,7 +264,7 @@ impl View {
     fn record(&mut self, win: Win) {
         self.shut();
         (self.problem, self.is_locked, self.is_unwanted) = (None, false, false);
-        let path = kit::folder::free(&shelf::folder(), "Recording", "m4a");
+        let path = kit::folder::free(&shelf::folder(), "Recording", ENDINGS[0]);
         self.recording = Some(Recording::start(win, RECORDED, path, self.wanted.ears()));
         self.scroll = Scroll::default();
     }
@@ -279,11 +280,11 @@ impl View {
         let Some(recording) = self.recording.take() else { return };
         if let Some(error) = recording.failed() {
             let _ = std::fs::remove_file(&recording.path);
-            self.is_locked = error.code() == E_ACCESSDENIED;
+            self.is_locked = error.is_locked;
             self.problem = Some(match (self.is_locked, self.wanted.microphone && microphones().is_empty()) {
                 (true, _) => "Windows does not let programs use the microphone".into(),
                 (_, true) => "No microphone was found".into(),
-                _ => format!("Could not record: {}", error.message()),
+                _ => format!("Could not record: {}", error.words),
             });
         } else if self.is_unwanted {
             kit::folder::to_bin(None, &recording.path);
@@ -308,7 +309,7 @@ impl View {
         let mut items = vec![Item::new(USUAL, "Microphone").glyph("\u{E720}").mark(Mark::Dot, only), Item::new(COMPUTER, "Sound of the computer").glyph("\u{E7F4}").mark(Mark::Dot, computer && !microphone), Item::new(BOTH, "Both").glyph("\u{E9E9}").mark(Mark::Dot, computer && microphone)];
         if microphones.len() > 1 {
             items.push(Item::line());
-            items.push(Item::new(9, "The one that Windows uses").mark(Mark::Dot, is_usual));
+            items.push(Item::new(9, "The usual one").mark(Mark::Dot, is_usual));
             items.extend(microphones.iter().zip(10..).map(|((id, name), at)| Item::new(at, name.as_str()).mark(Mark::Dot, !is_usual && self.wanted.id.as_ref() == Some(id))));
         }
         let Some(area) = self.hot.iter().find(|(_, hot)| *hot == Hot::Source).map(|(area, _)| *area) else { return };
@@ -377,7 +378,7 @@ impl View {
     fn delete(&mut self, win: Win) {
         let Some(open) = self.open.clone() else { return };
         self.pause();
-        let question = Dialog::new("Delete this recording?", "It goes to the Recycle Bin.").buttons(&["Delete", "Keep"]);
+        let question = Dialog::new("Delete this recording?", if cfg!(windows) { "It goes to the Recycle Bin." } else { "It goes to the trash." }).buttons(&["Delete", "Keep"]);
         if question.ask(Some(win)).button == 0 && kit::window::modal(|| kit::folder::to_bin(Some(win), &open)) {
             self.read();
         }
@@ -387,7 +388,7 @@ impl View {
         let (Some(open), Some(part)) = (self.open.clone(), self.part.take()) else { return };
         self.pause();
         let name = open.file_stem().unwrap_or_default().to_string_lossy();
-        let to = kit::folder::free(&shelf::folder(), &format!("{name} part"), "m4a");
+        let to = kit::folder::free(&shelf::folder(), &format!("{name} part"), ENDINGS[0]);
         match shelf::cut(&open, part, &to) {
             Ok(()) => {
                 self.read();
@@ -398,7 +399,7 @@ impl View {
             }
             Err(error) => {
                 let _ = std::fs::remove_file(&to);
-                self.problem = Some(format!("Could not cut it: {}", error.message()));
+                self.problem = Some(format!("Could not cut it: {}", Trouble::from(error).words));
             }
         }
     }
@@ -441,14 +442,14 @@ impl View {
             }
             Hot::Allow => {
                 if let Some(settings) = kit::sibling("ksettings.exe") {
-                    let _ = std::process::Command::new(settings).arg("privacy").spawn();
+                    let _ = kit::begin(Command::new(settings).arg("privacy"));
                 }
             }
             Hot::Folder => {
                 let folder = shelf::folder();
                 let _ = std::fs::create_dir_all(&folder);
                 if let Some(files) = kit::sibling("kfiles.exe") {
-                    let _ = std::process::Command::new(files).arg(folder).spawn();
+                    let _ = kit::begin(Command::new(files).arg(folder));
                 }
             }
             Hot::Row(at) if self.opened() == Some(at) => self.shut(),

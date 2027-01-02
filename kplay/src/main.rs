@@ -1,16 +1,19 @@
 //! Player: plays films and music, one after the other as they lie in their folder, or all of the user's.
 #![windows_subsystem = "windows"]
 
-mod disc;
-mod engine;
-mod feed;
 mod files;
 mod look;
-mod midi;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod native;
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
+mod news;
 mod queue;
+mod sound;
 mod stops;
 mod sun;
-mod synth;
 mod tags;
 mod view;
 mod words;
@@ -29,6 +32,7 @@ fn main() {
     let words: Vec<String> = std::env::args().skip(1).collect();
     let _ = unsafe { OleInitialize(None) };
     kit::window::init();
+    native::begin();
     if let ["--shot", path, state, out] = words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         return look::shot(path.as_ref(), state, out);
     }

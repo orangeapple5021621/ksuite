@@ -1,11 +1,8 @@
-//! Reads what is written in a picture, with the reader that comes with Windows, and square codes.
+//! Makes sense of what is written in a picture, and reads square codes.
 
 use crate::grab::Shot;
+use crate::native::text::words;
 use kit::Rect;
-use windows::core::Result;
-use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
-use windows::Media::Ocr::OcrEngine;
-use windows::Storage::Streams::DataWriter;
 
 /// A word and where it stands, in the pixels of the picture.
 #[derive(Clone, Debug)]
@@ -14,16 +11,8 @@ pub struct Word {
     pub place: Rect,
 }
 
-/// All lines with their words, from the top to the bottom.
-pub fn words(shot: &Shot) -> Result<Vec<Vec<Word>>> {
-    let engine = OcrEngine::TryCreateFromUserProfileLanguages()?;
-    // Letters of the usual size are read far better when they are larger.
-    let most = OcrEngine::MaxImageDimension()?.min(5000) as f32 / shot.w.max(shot.h) as f32;
-    Ok(read_at(&engine, shot, most.min(2.0))?.into_iter().map(joined).collect())
-}
-
 /// Puts words together that the reader has cut apart although there is hardly a gap.
-fn joined(words: Vec<Word>) -> Vec<Word> {
+pub fn joined(words: Vec<Word>) -> Vec<Word> {
     let mut all: Vec<Word> = Vec::with_capacity(words.len());
     for word in words {
         match all.last_mut() {
@@ -42,26 +31,11 @@ pub fn around(a: Rect, b: Rect) -> Rect {
     Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
 }
 
-fn read_at(engine: &OcrEngine, shot: &Shot, by: f32) -> Result<Vec<Vec<Word>>> {
+/// The picture at another size, as letters of the usual size are read far better when they are larger.
+pub fn resized(shot: &Shot, by: f32) -> Shot {
     let (w, h) = ((shot.w as f32 * by) as i32, (shot.h as f32 * by) as i32);
-    let mut bytes = Vec::with_capacity((w * h * 4) as usize);
-    for y in 0..h {
-        bytes.extend((0..w).flat_map(|x| blend(shot, (x as f32 + 0.5) / by - 0.5, (y as f32 + 0.5) / by - 0.5).to_le_bytes()));
-    }
-    let writer = DataWriter::new()?;
-    writer.WriteBytes(&bytes)?;
-    let picture = SoftwareBitmap::CreateCopyFromBuffer(&writer.DetachBuffer()?, BitmapPixelFormat::Bgra8, w, h)?;
-    let found = engine.RecognizeAsync(&picture)?.join()?;
-    let mut lines = Vec::new();
-    for line in found.Lines()? {
-        let mut words = Vec::new();
-        for word in line.Words()? {
-            let at = word.BoundingRect()?;
-            words.push(Word { text: word.Text()?.to_string_lossy(), place: Rect::new(at.X / by, at.Y / by, at.Width / by, at.Height / by) });
-        }
-        lines.push(words);
-    }
-    Ok(lines)
+    let px = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| blend(shot, (x as f32 + 0.5) / by - 0.5, (y as f32 + 0.5) / by - 0.5)).collect();
+    Shot { w, h, px }
 }
 
 /// The colour at a place between pixels.
@@ -76,13 +50,15 @@ fn blend(shot: &Shot, x: f32, y: f32) -> u32 {
     mix(mix(at(left, top), at(left + 1.0, top), right), mix(at(left, top + 1.0), at(left + 1.0, top + 1.0), right), down) | 0xFF00_0000
 }
 
+const END: &str = if cfg!(windows) { "\r\n" } else { "\n" };
+
 /// What the picture says, codes first, and how many lines could not be read. This takes a moment.
 pub fn all(shot: &Shot) -> (String, usize) {
     let mut texts = codes(shot);
     let lines = words(shot).unwrap_or_default();
     texts.push(written(&lines));
     texts.retain(|text| !text.is_empty());
-    (texts.join("\r\n"), crate::unread::lines(shot, &lines).len())
+    (texts.join(END), crate::unread::lines(shot, &lines).len())
 }
 
 /// How that went, in a few words.
@@ -110,7 +86,7 @@ pub fn written(lines: &[Vec<Word>]) -> String {
             line + &word.text
         })
     };
-    lines.iter().map(line).collect::<Vec<_>>().join("\r\n")
+    lines.iter().map(line).collect::<Vec<_>>().join(END)
 }
 
 /// What the square codes in the picture say.
@@ -226,24 +202,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a picture in KSNIP_PICTURE"]
-    fn sizes_compared() {
-        crate::with_com(|| {
-            let shot = crate::save::open(std::path::Path::new(&std::env::var("KSNIP_PICTURE").unwrap())).unwrap();
-            let engine = OcrEngine::TryCreateFromUserProfileLanguages().unwrap();
-            for by in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0] {
-                let start = std::time::Instant::now();
-                let lines = read_at(&engine, &shot, by).unwrap();
-                println!("== {by} in {} ms\n{}", start.elapsed().as_millis(), written(&lines));
-            }
-            let lines = words(&shot).unwrap();
-            println!("== joined\n{}\nunread {:?}\nprivate {:?}", written(&lines), crate::unread::lines(&shot, &lines), private(&lines));
-        });
-    }
-
-    #[test]
     fn lines_are_put_together() {
-        assert_eq!(written(&[line("two oranges"), line("one")]), "two oranges\r\none");
+        assert_eq!(written(&[line("two oranges"), line("one")]), ["two oranges", "one"].join(END));
         assert_eq!(written(&[line("日 本 語 ok")]), "日本語 ok");
     }
 
@@ -253,7 +213,7 @@ mod tests {
             let mut canvas = kit::Canvas::exact(1280, 720);
             crate::sample::desk(&mut canvas);
             let shot = Shot { w: 1280, h: 720, px: canvas.pixels().to_vec() }.cut(windows::Win32::Foundation::RECT { left: 520, top: 170, right: 900, bottom: 400 });
-            let Ok(lines) = words(&shot) else { return println!("Windows has no reader for the languages here") };
+            let Ok(lines) = words(&shot) else { return println!("there is no reader for the languages here") };
             let text = written(&lines);
             assert!(text.contains("200 grams of flour, 3 eggs") && text.contains("baker@example.com"), "{text}");
             assert_eq!(private(&lines).len(), 4, "{text}");

@@ -22,7 +22,7 @@ pub fn is_film(path: &Path) -> bool {
 }
 
 pub fn is_song(path: &Path) -> bool {
-    is_of(path, &SONGS)
+    is_of(path, &SONGS) && (cfg!(windows) || !is_written(path) && !is_on_disc(path))
 }
 
 /// Whether it only says which notes there are.
@@ -51,7 +51,7 @@ pub fn is_far(path: &Path) -> bool {
 
 /// For the window that asks for files.
 pub fn readable() -> String {
-    let all: Vec<String> = FILMS.iter().chain(&SONGS).chain(&LISTS).chain(&["ts"]).map(|kind| format!("*.{kind}")).collect();
+    let all: Vec<String> = FILMS.iter().chain(SONGS.iter().filter(|kind| is_song(Path::new(&format!("a.{kind}"))))).chain(&LISTS).chain(&["ts"]).map(|kind| format!("*.{kind}")).collect();
     all.join(";")
 }
 
@@ -122,6 +122,14 @@ mod tests {
         assert!(is_far(Path::new("HTTPS://radio.example/live")) && !is_far(Path::new(r"C:\http.mp3")));
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn words_name_their_file() {
+        assert_eq!((linked("/a b.mp3"), linked("http://a/b.mp3")), (Some("/a b.mp3".into()), Some("http://a/b.mp3".into())));
+        assert!(!is_song(Path::new("a.mid")) && !readable().contains("*.mid;") && readable().contains("*.flac"));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn words_name_their_file() {
         assert_eq!((linked("mswindowsmusic:"), linked("ms-media-player:?x")), (None, None));

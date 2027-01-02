@@ -145,6 +145,9 @@ fn settings_dress_every_pane() {
 
 #[test]
 fn paths_fit_into_a_command() {
-    assert_eq!(quoted(r"C:\a\b.txt".as_ref()), r"C:\a\b.txt");
-    assert_eq!(quoted(r"C:\my files\b.txt".as_ref()), "\"C:\\my files\\b.txt\"");
+    if cfg!(windows) {
+        assert_eq!((quoted(r"C:\a\b.txt"), quoted(r"C:\my files\b.txt")), (r"C:\a\b.txt".into(), "\"C:\\my files\\b.txt\"".into()));
+    } else {
+        assert_eq!((quoted("/a/b.txt"), quoted("/it's $5"), quoted("")), ("/a/b.txt".into(), r"'/it'\''s $5'".into(), "''".into()));
+    }
 }

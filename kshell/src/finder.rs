@@ -2,10 +2,9 @@
 
 use crate::apps::Library;
 use crate::hunt::Found;
-use kit::art::Art;
 use kit::math::{work_out, Angle, Known};
 use kit::number::Number;
-use std::path::{Path, PathBuf};
+use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 use std::time::Duration;
 
 /// The most that is shown for what was typed.
@@ -63,7 +62,7 @@ impl What {
 /// The names of the last folders on the way to a file.
 fn within(path: &Path) -> String {
     let folders: Vec<_> = path.parent().into_iter().flat_map(Path::components).collect();
-    let names: Vec<String> = folders.iter().rev().take(2).rev().map(|part| part.as_os_str().to_string_lossy().trim_end_matches('\\').to_string()).filter(|name| !name.is_empty()).collect();
+    let names: Vec<String> = folders.iter().rev().take(2).rev().map(|part| part.as_os_str().to_string_lossy().trim_end_matches(MAIN_SEPARATOR).to_string()).filter(|name| !name.is_empty()).collect();
     names.join(" \u{203A} ")
 }
 
@@ -101,7 +100,7 @@ pub fn find(library: &Library, files: Vec<Found>, query: &str) -> Vec<What> {
 
 /// Whether a file only leads to something else.
 fn is_link(path: &Path) -> bool {
-    path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("lnk") || ending.eq_ignore_ascii_case("url"))
+    path.extension().is_some_and(|ending| ["lnk", "url", "desktop"].iter().any(|link| ending.eq_ignore_ascii_case(link)))
 }
 
 /// A path that is typed in full. Every letter asks for it, and another PC may not answer.
@@ -135,37 +134,61 @@ fn is_site(query: &str) -> bool {
 
 /// Few of these are also the ending of a website.
 fn is_file_ending(ending: &str) -> bool {
-    picture(Path::new(&format!("a.{ending}")), false) != PAPER || ["json", "js", "html", "css", "lua", "rs", "cpp", "cs", "dll", "ini", "log"].contains(&ending)
+    kind(Path::new(&format!("a.{ending}"))) != Kind::Paper || ["json", "js", "html", "css", "lua", "rs", "cpp", "cs", "dll", "ini", "log"].contains(&ending)
 }
 
-const PAPER: Art = ("imageres.dll", 2);
-/// For everything on the web.
-pub const GLOBE: Art = ("shell32.dll", 14);
+/// What can be told of a file by the end of its name, and of everything else that Start shows.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Kind {
+    Folder,
+    Program,
+    Picture,
+    Music,
+    Film,
+    Archive,
+    Document,
+    Text,
+    /// Any other file.
+    Paper,
+    Sum,
+    Web,
+}
 
-/// Windows' picture for this kind of file.
-pub fn picture(path: &Path, is_folder: bool) -> Art {
-    const KINDS: [(u16, &[&str]); 7] = [
-        (15, &["exe", "msi", "lnk", "url", "bat", "cmd", "ps1", "msc", "cpl"]),
-        (21, &["png", "jpg", "jpeg", "gif", "bmp", "webp", "heic", "avif", "svg", "psd", "ico", "tif", "tiff", "kra"]),
-        (22, &["mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus", "mid"]),
-        (23, &["mp4", "mkv", "mov", "avi", "webm", "wmv", "m4v"]),
-        (174, &["zip", "rar", "7z", "tar", "gz", "xz", "cab"]),
-        (90, &["doc", "docx", "odt", "rtf", "pdf", "pptx", "ppt", "xlsx", "xls", "csv"]),
-        (19, &["txt", "md"]),
-    ];
-    if is_folder {
-        return ("imageres.dll", 3);
+/// Stands for a kind that the system has no picture of.
+pub fn sign(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Folder => "\u{E8B7}",
+        Kind::Program => "\u{E8A7}",
+        Kind::Picture => "\u{E91B}",
+        Kind::Music => "\u{E8D6}",
+        Kind::Film => "\u{E8B2}",
+        Kind::Archive => "\u{F012}",
+        Kind::Document | Kind::Text | Kind::Paper => "\u{E8A5}",
+        Kind::Sum => "\u{E8EF}",
+        Kind::Web => "\u{E774}",
     }
+}
+
+pub fn kind(path: &Path) -> Kind {
+    const KINDS: [(Kind, &[&str]); 7] = [
+        (Kind::Program, &["exe", "msi", "lnk", "url", "bat", "cmd", "ps1", "msc", "cpl", "desktop", "appimage", "deb", "rpm", "flatpakref"]),
+        (Kind::Picture, &["png", "jpg", "jpeg", "gif", "bmp", "webp", "heic", "avif", "svg", "psd", "ico", "tif", "tiff", "kra", "xcf"]),
+        (Kind::Music, &["mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus", "mid"]),
+        (Kind::Film, &["mp4", "mkv", "mov", "avi", "webm", "wmv", "m4v"]),
+        (Kind::Archive, &["zip", "rar", "7z", "tar", "gz", "xz", "cab", "zst", "bz2"]),
+        (Kind::Document, &["doc", "docx", "odt", "rtf", "pdf", "pptx", "ppt", "xlsx", "xls", "csv", "ods", "odp"]),
+        (Kind::Text, &["txt", "md"]),
+    ];
     let ending = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
-    KINDS.iter().find(|(_, endings)| endings.contains(&ending.as_str())).map_or(PAPER, |(number, _)| ("imageres.dll", *number))
+    KINDS.iter().find(|(_, endings)| endings.contains(&ending.as_str())).map_or(Kind::Paper, |(kind, _)| *kind)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn file(path: &str, score: i32) -> Found {
-        Found { path: path.into(), is_folder: false, score }
+    fn file(way: [&str; 3], score: i32) -> Found {
+        Found { path: way.iter().collect(), is_folder: false, score }
     }
 
     #[test]
@@ -184,25 +207,17 @@ mod tests {
     #[test]
     fn files_have_their_place_among_the_rest() {
         let library = Library::load();
-        let files = || vec![file(r"C:\Users\me\Documents\night light.txt", 900), file(r"D:\b\night.png", 600)];
-        let found = find(&library, files(), "night light");
-        assert!(matches!(found[0], What::App(app) if library.apps[app].name == "Night light"), "{found:?}");
+        let files = || vec![file(["me", "Documents", "sign out.txt"], 900), file(["b", "c", "sign.png"], 600)];
+        let found = find(&library, files(), "sign out");
+        assert!(matches!(found[0], What::App(app) if library.apps[app].name == "Sign out"), "{found:?}");
         assert_eq!(found.iter().filter(|what| matches!(what, What::File(_))).count(), 2);
         assert!(found.len() <= MOST && matches!(found.last(), Some(What::Web(_))));
-        assert_eq!(find(&library, files(), "zzqq").first().map(|what| what.words(&library)), Some(("night light.txt".into(), "me \u{203A} Documents".into())));
+        assert_eq!(find(&library, files(), "zzqq").first().map(|what| what.words(&library)), Some(("sign out.txt".into(), "me \u{203A} Documents".into())));
         assert!(find(&library, Vec::new(), " ").is_empty());
-        let links = || vec![file(r"C:\Users\me\Desktop\Night light.lnk", 880), file(r"C:\Users\me\Desktop\night game.url", 500)];
-        let found = find(&library, links(), "night");
+        let links = || vec![file(["me", "Desktop", "Sign out.lnk"], 880), file(["me", "Desktop", "sign game.url"], 500)];
+        let found = find(&library, links(), "sign");
         let names: Vec<_> = found.iter().filter(|what| matches!(what, What::File(_))).map(|what| what.words(&library).0).collect();
-        assert_eq!(names, ["night game"], "what Start lists already needs no link");
-        assert!(matches!(&find(&library, Vec::new(), r"C:\Windows")[..], [What::File(found)] if found.is_folder));
-    }
-
-    #[test]
-    fn every_kind_has_a_picture() {
-        for file in ["a.exe", "a.png", "a.mp3", "a.mkv", "a.zip", "a.docx", "a.txt", "a.xyz"] {
-            assert!(kit::art::drawn(picture(Path::new(file), false), 48, 0xFF7A1F).is_some(), "{file}");
-        }
-        assert!(kit::art::drawn(picture(Path::new("a"), true), 48, 0xFF7A1F).is_some());
+        assert_eq!(names, ["sign game"], "what Start lists already needs no link");
+        assert!(matches!(&find(&library, Vec::new(), &std::env::temp_dir().to_string_lossy())[..], [What::File(found)] if found.is_folder));
     }
 }

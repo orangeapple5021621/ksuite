@@ -433,7 +433,7 @@ impl Edit {
             Item::new(3, "Save as").glyph("\u{E792}").keys("Ctrl+Shift+S"),
             Item::new(4, "Open in Paint").glyph("\u{E790}"),
             Item::new(5, "Show in its folder").glyph("\u{E8B7}").off(self.path.is_none()),
-            Item::new(6, "Print").glyph("\u{E749}"),
+            Item::new(6, "Print").glyph("\u{E749}").off(kit::sibling("kprint.exe").is_none()),
         ];
         let chosen = kit::window::modal(|| popup::show(win, win.screen(at.x, at.bottom() + 6.0), items));
         match chosen {
@@ -474,7 +474,7 @@ impl Edit {
         let (send, found) = channel();
         let (shot, window) = (self.below.clone(), win.hwnd.0 as isize);
         std::thread::spawn(move || {
-            let places = crate::with_com(|| read::words(&shot).map(|lines| [read::private(&lines), crate::unread::lines(&shot, &lines)].concat()).unwrap_or_default());
+            let places = crate::with_com(|| crate::native::text::words(&shot).map(|lines| [read::private(&lines), crate::unread::lines(&shot, &lines)].concat()).unwrap_or_default());
             let _ = send.send(places);
             Win { hwnd: windows::Win32::Foundation::HWND(window as *mut _) }.post(FOUND, 0, 0);
         });

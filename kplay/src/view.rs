@@ -1,12 +1,14 @@
 //! The window: what happens in it. How it looks is in `look`.
 
-use crate::engine::{stay_awake, Engine, News, NEWS};
 use crate::files::{self, is_film, is_song};
 use crate::look::{Layers, HEADER};
+use crate::native::{self, Engine};
+use crate::news::{News, NEWS};
 use crate::queue::{Again, Queue};
 use crate::stops::Stops;
 use crate::tags::{self, Reader, Tags, TOLD};
 use crate::words::{self, Line};
+use kit::awake::Awake;
 use kit::folder::{self, Folder};
 use kit::input::Input;
 use kit::popup::{self, Item, Mark};
@@ -227,7 +229,7 @@ pub struct Player {
     pub note: String,
     pub shade: Spring,
     pub awake: bool,
-    pub full: Option<WINDOWPLACEMENT>,
+    pub full: Option<kit::window::Before>,
     pub maximised: bool,
     ticks: Option<u32>,
 }
@@ -417,7 +419,7 @@ impl Player {
                 engine.play();
             }
             (Some(_), _) => self.failed(win),
-            (None, _) => self.problem = Some("This Windows has no media features. They can be added in Settings, under Optional features."),
+            (None, _) => self.problem = Some(native::WITHOUT),
         }
         self.introduce();
         self.follow_list();
@@ -453,10 +455,7 @@ impl Player {
     }
 
     fn failed(&mut self, win: Win) {
-        self.problem = Some(match self.now.as_ref().is_some_and(|now| files::is_far(&now.path)) {
-            true => "Nothing answers there",
-            false => "This cannot be played. The file is damaged, or Windows has nothing that can unpack it.",
-        });
+        self.problem = self.now.as_ref().map(|now| if files::is_far(&now.path) { "Nothing answers there" } else { native::why(&now.path) });
         self.failures += 1;
         // One bad song must not end the evening.
         if self.queue.len() > 1 && self.failures < 5 && !self.is_film() {
@@ -492,7 +491,7 @@ impl Player {
             News::State => {
                 let plays = engine.is_playing();
                 now.has_ended &= !plays;
-                stay_awake(plays, now.is_film);
+                kit::awake::stay("Player", if !plays { Awake::Nothing } else if now.is_film { Awake::Screen } else { Awake::Pc });
                 self.speak(win);
                 self.wake(win);
             }
@@ -503,7 +502,7 @@ impl Player {
                 match self.queue.after(self.taste.again).filter(|_| goes_on) {
                     Some(at) => self.go(win, at),
                     None => {
-                        stay_awake(false, false);
+                        kit::awake::stay("Player", Awake::Nothing);
                         self.leave();
                         self.wake(win);
                     }
@@ -522,6 +521,7 @@ impl Player {
                     now.said = engine.said();
                 }
             }
+            News::Picture => {}
             News::Next => self.step(win, 1),
             News::Back => self.step(win, -1),
         }
@@ -779,7 +779,7 @@ impl Player {
         items.push(Item::new(0, "Repeat").glyph("\u{E8EE}").with(again));
         items.push(Item::new(Deed::Mix as u32, "Shuffle").mark(Mark::Tick, self.taste.mixes));
         items.push(Item::line());
-        if is_film && is_file && kit::sibling("ksnip.exe").is_some() {
+        if cfg!(windows) && is_film && is_file && kit::sibling("ksnip.exe").is_some() {
             items.push(Item::new(Deed::Shorten as u32, "Shorten or convert").glyph("\u{E8C6}"));
         }
         items.push(Item::new(Deed::Folder as u32, "Show in its folder").glyph("\u{E8B7}").off(!is_file));
@@ -825,14 +825,13 @@ impl Player {
     }
 
     fn perform(&mut self, win: Win, id: u32, path: &Path) {
-        let start = |program: &str, word: &str| _ = kit::sibling(program).map(|program| Command::new(program).arg(word).arg(path).spawn());
         match id {
             id if id == Deed::Shorten as u32 => {
                 self.engine.iter().for_each(Engine::pause);
-                start("ksnip.exe", "--edit");
+                let _ = kit::sibling("ksnip.exe").map(|editor| kit::begin(Command::new(editor).arg("--edit").arg(path)));
             }
             id if id == Deed::Folder as u32 => kit::show_in_folder(path),
-            id if id == Deed::About as u32 => start("ksettings.exe", "--file"),
+            id if id == Deed::About as u32 => native::about(path),
             id if id == Deed::Add as u32 => {
                 self.queue.add([path.to_path_buf()]);
                 self.introduce();
@@ -899,6 +898,8 @@ impl Player {
 
     fn rest(&mut self, win: Win) {
         win.stop_timer(REST);
+        // What lay under the mouse may be gone.
+        self.over = self.at(self.mouse.0, self.mouse.1);
         let is_held = self.pulls.is_some() || self.over.is_some_and(|over| over != Hot::Nothing);
         if self.shows_film() && self.moment().2 && !is_held {
             self.awake = false;
@@ -1095,7 +1096,7 @@ impl View for Player {
                 let asked = std::mem::take(&mut self.asked);
                 if asked.is_empty() { self.show_all(win, self.page) } else { self.open(win, asked) }
             }
-            Event::User(NEWS, number, _) => News::of(number).into_iter().for_each(|news| self.news(win, news)),
+            Event::User(NEWS, number, ticket) if self.engine.as_ref().is_some_and(|engine| engine.is_about(ticket)) => News::of(number).into_iter().for_each(|news| self.news(win, news)),
             Event::User(TOLD, ..) => {
                 let told: Vec<(PathBuf, Tags)> = self.reader.iter().flat_map(Reader::told).collect();
                 let is_now = self.now.as_ref().is_some_and(|now| told.iter().any(|(path, _)| *path == now.path));
@@ -1170,7 +1171,7 @@ impl View for Player {
                 win.capture(false);
                 // A second click may still make it one that fills the screen.
                 if self.pressed.take().is_some() {
-                    win.timer(CLICK, unsafe { GetDoubleClickTime() }.min(260), 0);
+                    win.timer(CLICK, (kit::window::double_click().as_millis() as u32).min(260), 0);
                 }
             }
             Event::Up(Button::Right, x, y) => match self.at(x, y) {

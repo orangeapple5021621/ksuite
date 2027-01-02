@@ -124,7 +124,7 @@ impl Game {
         self.is_filming = unsafe { FindWindowW(w!("ksuite"), w!("ksnip film")) }.is_ok();
         if !matches!(self.held, Some(Spot::Volume(_))) {
             let (all, is_muted) = volume::read();
-            let others = self.channels.iter().map(|channel| unsafe { channel.control.GetMasterVolume() }.unwrap_or(0.0));
+            let others = self.channels.iter().map(|channel| channel.level());
             self.levels = std::iter::once(if is_muted { 0.0 } else { all }).chain(others).collect();
         }
     }
@@ -162,7 +162,7 @@ impl Game {
         self.levels[i] = level;
         match i.checked_sub(1) {
             None => volume::set(level),
-            Some(channel) => _ = unsafe { self.channels[channel].control.SetMasterVolume(level, std::ptr::null()) },
+            Some(channel) => self.channels[channel].set(level),
         }
     }
 

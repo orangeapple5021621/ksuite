@@ -1,19 +1,17 @@
 //! What Files does with archives: shows files in them, hands them out, unpacks and packs.
 
 use crate::archive::{self, Kind};
+use crate::deeds;
 use crate::history::{self, Step};
+use crate::native::carry::drag_later;
+use crate::native::shell;
 use crate::plan;
-use crate::shell::{self, known_folder};
 use crate::work::aside;
+use kit::folder::known;
 use kit::popup::Item;
 use kit::{Dialog, Win};
-use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
-use windows::core::*;
-use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
-use windows::Win32::System::Ole::*;
-use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
-use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHDoDragDrop};
+use windows::Win32::UI::Shell::FOLDERID_Downloads;
 
 /// Entries of right-click menus.
 pub const UNPACK: u32 = 80;
@@ -62,7 +60,7 @@ pub fn picked(id: u32, paths: &[PathBuf]) -> bool {
     let paths = paths.to_vec();
     match id {
         UNPACK => aside(move || paths.iter().for_each(|archive| _ = beside(archive, "", &[]))),
-        LOOK => paths.iter().for_each(|archive| shell::show(archive)),
+        LOOK => paths.iter().for_each(|archive| deeds::show(archive)),
         _ => {
             let Some((kind, _, is_locked)) = id.checked_sub(PACK).and_then(|at| PACKS.get(at as usize)).copied() else { return false };
             aside(move || pack(&paths, kind, is_locked));
@@ -88,7 +86,7 @@ fn pack(files: &[PathBuf], kind: Kind, is_locked: bool) {
 /// Unpacks into a new folder beside the archive, and returns that. One that lies among the temporary files goes to
 /// the downloads.
 pub fn beside(file: &Path, inside: &str, names: &[String]) -> Option<PathBuf> {
-    let home = match known_folder(&FOLDERID_Downloads) {
+    let home = match known(&FOLDERID_Downloads) {
         Some(downloads) if file.starts_with(std::env::temp_dir()) => downloads,
         _ => file.parent()?.to_path_buf(),
     };
@@ -142,45 +140,6 @@ pub fn drag(win: Win, place: Place, picks: Vec<(String, bool)>) {
     drag_later(win, &folder, picks, move || archive::unpack(&place.archive, &place.inside, &names, &into));
 }
 
-/// Lets the user drag files that are not in this folder yet. `come` brings them there.
-pub fn drag_later(win: Win, folder: &Path, picks: Vec<(String, bool)>, come: impl Fn() -> bool + 'static) {
-    // Windows only takes files that are there.
-    for (name, is_folder) in &picks {
-        let path = folder.join(name);
-        let _ = if *is_folder { std::fs::create_dir(path) } else { std::fs::write(path, "") };
-    }
-    let paths: Vec<PathBuf> = picks.iter().map(|(name, _)| folder.join(name)).collect();
-    if let Ok(files) = shell::data_of(win, &paths) {
-        let source: IDropSource = Source { come: Box::new(come), may_land: Cell::new(false), is_ready: OnceCell::new() }.into();
-        let _ = kit::window::modal(|| unsafe { SHDoDragDrop(Some(win.hwnd), &files, &source, DROPEFFECT_COPY | DROPEFFECT_MOVE) });
-    }
-}
-
-#[implement(IDropSource)]
-struct Source {
-    come: Box<dyn Fn() -> bool>,
-    may_land: Cell<bool>,
-    is_ready: OnceCell<bool>,
-}
-
-impl IDropSource_Impl for Source_Impl {
-    fn QueryContinueDrag(&self, escape: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
-        if escape.as_bool() {
-            return DRAGDROP_S_CANCEL;
-        }
-        if keys.0 & (MK_LBUTTON | MK_RBUTTON).0 != 0 {
-            return S_OK;
-        }
-        let is_ready = self.may_land.get() && *self.is_ready.get_or_init(&self.come);
-        if is_ready { DRAGDROP_S_DROP } else { DRAGDROP_S_CANCEL }
-    }
-
-    fn GiveFeedback(&self, effect: DROPEFFECT) -> HRESULT {
-        self.may_land.set(effect != DROPEFFECT_NONE);
-        DRAGDROP_S_USEDEFAULTCURSORS
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +154,7 @@ mod tests {
         let one = archive::pack(&[place.join("in/sub")], Kind::Zip, None).unwrap();
         let two = archive::pack(&[place.join("in/sub"), place.join("in/c.txt")], Kind::Seven, None).unwrap();
         assert_eq!((one.clone(), two.clone()), (place.join("in/sub.zip"), place.join("in/in.7z")));
+        #[cfg(windows)]
         std::fs::write(format!("{}:Zone.Identifier", two.display()), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
         assert_eq!(beside(&one, "", &[]), Some(place.join("in/sub (2)")), "the folder it holds is there already");
         std::fs::remove_dir_all(place.join("in/sub")).unwrap();
@@ -204,6 +164,7 @@ mod tests {
         for file in ["sub (2)/sub/a b.txt", "sub/a b.txt", "in/sub/a b.txt", "in (2)/a b.txt"] {
             assert_eq!(std::fs::read_to_string(place.join("in").join(file)).unwrap(), "hello", "{file}");
         }
+        #[cfg(windows)]
         assert!(std::fs::read_to_string(format!("{}:Zone.Identifier", place.join("in/in/c.txt").display())).unwrap().contains("ZoneId=3"));
         std::fs::remove_dir_all(place).unwrap();
     }

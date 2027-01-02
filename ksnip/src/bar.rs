@@ -1,6 +1,7 @@
 //! The small bar at the top of the screen with what can be done.
 
 use crate::choose::Mode;
+use crate::native::FILMS;
 use crate::wishes::Wishes;
 use kit::{rgb, rgba, theme, Align, Canvas, Color, Rect, Spring, Stretch, Style, Text};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -41,7 +42,7 @@ pub struct Bar {
 fn items(mode: Mode) -> Vec<Option<Press>> {
     let mut all: Vec<_> = [Mode::Area, Mode::Free, Mode::Screen].map(|mode| Some(Press::Mode(mode))).into();
     all.push(None);
-    all.extend([Mode::Text, Mode::Colour, Mode::Film].map(|mode| Some(Press::Mode(mode))));
+    all.extend([Mode::Text, Mode::Colour, Mode::Film].into_iter().filter(|mode| FILMS || *mode != Mode::Film).map(|mode| Some(Press::Mode(mode))));
     if mode == Mode::Film {
         all.extend([Some(Sound), Some(Microphone)]);
     }
@@ -70,7 +71,7 @@ pub fn key(key: VIRTUAL_KEY, mode: Mode) -> Option<Press> {
         VK_S => Press::Mode(Mode::Screen),
         VK_T => Press::Mode(Mode::Text),
         VK_C => Press::Mode(Mode::Colour),
-        VK_V => Press::Mode(Mode::Film),
+        VK_V if FILMS => Press::Mode(Mode::Film),
         VK_D => Delay,
         VK_O => Folder,
         VK_N if mode == Mode::Film => Sound,

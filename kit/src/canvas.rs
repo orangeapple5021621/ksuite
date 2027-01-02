@@ -2,6 +2,7 @@
 
 use crate::scale;
 use std::f32::consts::PI;
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -158,11 +159,16 @@ fn blur(src: &[u8], side: usize, step: usize, across: usize) -> Vec<u8> {
 pub struct Canvas {
     pub w: i32,
     pub h: i32,
+    #[cfg(windows)]
     pub dc: HDC,
     pub scale: f32,
     /// The size in real pixels.
     real: (i32, i32),
+    #[cfg(windows)]
     bitmap: HBITMAP,
+    /// What `px` points into.
+    #[cfg(not(windows))]
+    paper: Box<[u32]>,
     px: *mut u32,
     /// Room around the picture for the shadow of a window that is moving.
     pub margin: i32,
@@ -185,6 +191,18 @@ impl Canvas {
     }
 
     /// A picture of `w` times `h` real pixels.
+    #[cfg(not(windows))]
+    pub fn with_margin(w: i32, h: i32, margin: i32, scale: f32) -> Self {
+        let (w, h) = (w.max(1), h.max(1));
+        let (wide, tall) = (w + margin * 2, h + margin * 2);
+        let mut paper = vec![0; (wide * tall) as usize].into_boxed_slice();
+        let px = unsafe { paper.as_mut_ptr().add((margin * wide + margin) as usize) };
+        let counted = |long: i32| (long as f32 / scale).ceil() as i32;
+        Self { w: counted(w), h: counted(h), scale, real: (w, h), paper, px, margin, clip: (0, 0, w, h) }
+    }
+
+    /// A picture of `w` times `h` real pixels.
+    #[cfg(windows)]
     pub fn with_margin(w: i32, h: i32, margin: i32, scale: f32) -> Self {
         let (w, h) = (w.max(1), h.max(1));
         let (wide, tall) = (w + margin * 2, h + margin * 2);
@@ -750,15 +768,39 @@ impl Canvas {
         }
     }
 
+    /// All of it with its margin, line after line.
+    #[cfg(not(windows))]
+    pub(crate) fn whole(&self) -> &[u32] {
+        &self.paper
+    }
+
     /// Copies the picture, without its margin, to a window or another picture.
+    #[cfg(windows)]
     pub fn show(&self, to: HDC) -> windows::core::Result<()> {
         unsafe { BitBlt(to, 0, 0, self.real.0, self.real.1, Some(self.dc), self.margin, self.margin, SRCCOPY) }
     }
 
     /// Copies only a part of the picture.
+    #[cfg(windows)]
     pub fn show_part(&self, to: HDC, area: Rect) -> windows::core::Result<()> {
         let (x0, y0, x1, y1) = self.visible(self.grow(area));
         unsafe { BitBlt(to, x0, y0, (x1 - x0).max(0), (y1 - y0).max(0), Some(self.dc), x0 + self.margin, y0 + self.margin, SRCCOPY) }
+    }
+
+    /// Takes the corners off the whole picture.
+    #[cfg(not(windows))]
+    pub(crate) fn round_off(&mut self, radius: f32) {
+        let (w, h) = self.real;
+        let whole = Rect::new(0.0, 0.0, w as f32, h as f32);
+        let radius = radius * self.scale;
+        let side = (radius.ceil() as i32).min(w / 2).min(h / 2);
+        for y in (0..side).chain(h - side..h) {
+            for x in (0..side).chain(w - side..w) {
+                let seen = 0.5 - round_rect(whole, radius, x as f32 + 0.5, y as f32 + 0.5);
+                let p = &mut self.row(y)[x as usize];
+                *p = scale(*p, (seen.clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
+            }
+        }
     }
 
     /// Lets `draw` count like on a screen of another scale.
@@ -828,6 +870,7 @@ pub struct Cut {
     px: Vec<u32>,
 }
 
+#[cfg(windows)]
 impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {

@@ -2,17 +2,19 @@
 resolver = "2"
 # Only there in a shared copy, and built by itself.
 exclude = ["kblur"]
-members = ["kit", "kshell", "ktask", "ksettings", "kapp", "kfiles", "kfont", "kget", "khelp", "knote", "kcalc", "kcam", "kclock", "kterm", "kcord", "kcord/plugins/sdk", "kcord/plugins/example", "kcord/plugins/template", "kdesk", "kpage", "kpaint", "kpick", "kplay", "kprint", "kread", "krec", "kremote", "ksend", "kway", "ksetup", "kmusic", "kmic", "ksound", "ksnip", "kview", "kwall", "kwrite", "kguard", "kscan", "kamsi", "tangerine", "tangerine/fruit", "tangerine/shield", "tangerine/brand"]
+members = ["kit", "linux/windows", "linux/pack", "kshell", "ktask", "ksettings", "kapp", "kfiles", "kfont", "kget", "khelp", "knote", "kcalc", "kcam", "kclock", "kterm", "kcord", "kcord/plugins/sdk", "kcord/plugins/example", "kcord/plugins/template", "kdesk", "kpage", "kpaint", "kpick", "kplay", "kprint", "kread", "krec", "kremote", "ksend", "kway", "ksetup", "kmusic", "kmic", "ksound", "ksnip", "kview", "kwall", "kwrite", "kguard", "kscan", "kamsi", "tangerine", "tangerine/fruit", "tangerine/shield", "tangerine/brand"]
 # The browser needs its engine, which `tangerine/engine.sh` fetches.
 default-members = ["kit", "kshell", "ktask", "ksettings", "kapp", "kfiles", "kfont", "kget", "khelp", "knote", "kcalc", "kcam", "kclock", "kterm", "kcord", "kdesk", "kpage", "kpaint", "kpick", "kplay", "kprint", "kread", "krec", "kremote", "ksend", "kway", "ksetup", "kmusic", "kmic", "ksound", "ksnip", "kview", "kwall", "kwrite", "kguard", "kscan", "kamsi"]
 
 # One number for everything. An installed suite takes a release for new if this is higher than its own.
 [workspace.package]
-version = "1.15.5"
+version = "1.16.0"
 
 [workspace.dependencies]
 kit = { path = "kit" }
 windows = "0.62.2"
+# The names of Windows that programs use, where there is no Windows.
+ksuite-names = { path = "linux/windows" }
 
 [profile.release]
 opt-level = 3

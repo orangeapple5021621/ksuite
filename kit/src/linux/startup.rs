@@ -1,0 +1,121 @@
+//! Programs that start when somebody signs in, and whether they are switched on.
+
+use super::{apps, ini, places};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone)]
+pub struct Entry {
+    pub name: String,
+    pub command: String,
+    pub on: bool,
+    /// The file that it is called by, in whichever folder.
+    file: String,
+    /// The one that everybody has, if it does not only belong to this user.
+    given: Option<PathBuf>,
+}
+
+fn own() -> PathBuf {
+    places::config().join("autostart")
+}
+
+fn given() -> Vec<PathBuf> {
+    let all = std::env::var("XDG_CONFIG_DIRS").ok().filter(|all| !all.is_empty()).unwrap_or_else(|| "/etc/xdg".into());
+    all.split(':').map(|folder| Path::new(folder).join("autostart")).collect()
+}
+
+const PART: &str = "Desktop Entry";
+/// Two ways to say that something does not start.
+const HIDDEN: &str = "Hidden";
+const ENABLED: &str = "X-GNOME-Autostart-enabled";
+
+pub fn entries() -> Vec<Entry> {
+    in_folders(&own(), &given())
+}
+
+fn in_folders(own: &Path, given: &[PathBuf]) -> Vec<Entry> {
+    let mut found = Vec::<Entry>::new();
+    for (folder, is_own) in [(own, true)].into_iter().chain(given.iter().map(|folder| (folder.as_path(), false))) {
+        for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let (path, name) = (file.path(), file.file_name().to_string_lossy().into_owned());
+            if !name.ends_with(".desktop") {
+                continue;
+            }
+            if let Some(known) = found.iter_mut().find(|known| known.file == name) {
+                known.given = known.given.take().or(Some(path).filter(|_| !is_own));
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Some(entry) = read(&text, name, (!is_own).then_some(path)) else { continue };
+            found.push(entry);
+        }
+    }
+    found.sort_by_key(|entry| (!entry.on, entry.name.to_lowercase()));
+    found
+}
+
+fn read(text: &str, file: String, given: Option<PathBuf>) -> Option<Entry> {
+    let parts = ini::parts(text);
+    let about = parts.get(PART)?;
+    let is_there = about.get("TryExec").is_none_or(|program| apps::find(program).is_some());
+    if !is_there || !apps::is_for_here(about) {
+        return None;
+    }
+    let name = about.get("Name").map_or(file.trim_end_matches(".desktop"), |name| name).to_string();
+    let on = about.get(HIDDEN) != Some(&"true") && about.get(ENABLED) != Some(&"false");
+    Some(Entry { name, command: about.get("Exec").unwrap_or(&"").to_string(), on, file, given })
+}
+
+/// Whether this very program starts by itself.
+pub fn starts(program: &str) -> bool {
+    entries().iter().any(|entry| entry.on && entry.command.starts_with(program))
+}
+
+/// Switches something on or off for this user alone.
+pub fn set(entry: &Entry, on: bool) -> bool {
+    set_in(&own(), entry, on)
+}
+
+fn set_in(folder: &Path, entry: &Entry, on: bool) -> bool {
+    let path = folder.join(&entry.file);
+    let Ok(text) = std::fs::read_to_string(&path).or_else(|_| std::fs::read_to_string(entry.given.as_ref().unwrap_or(&path))) else { return false };
+    let text = ini::with(&ini::with(&text, PART, ENABLED, None), PART, HIDDEN, if on { None } else { Some("true") });
+    // A copy that says nothing of its own would only hide later changes to the one for everybody.
+    let same = |given: &PathBuf| std::fs::read_to_string(given).is_ok_and(|given| ini::parts(&given) == ini::parts(&text));
+    if on && entry.given.as_ref().is_some_and(same) {
+        return std::fs::remove_file(path).is_ok();
+    }
+    std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&path, text)).is_ok()
+}
+
+/// Has a program start from now on, or takes it out again.
+pub fn add(id: &str, name: &str, command: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(own())?;
+    std::fs::write(own().join(format!("{id}.desktop")), format!("[{PART}]\nType=Application\nName={name}\nExec={command}\n"))
+}
+
+pub fn remove(id: &str) {
+    let _ = std::fs::remove_file(own().join(format!("{id}.desktop")));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_starts_is_switched_for_one_user() {
+        let home = std::env::temp_dir().join(format!("kit startup {}", std::process::id()));
+        let (own, given) = (home.join("own"), home.join("given"));
+        std::fs::create_dir_all(&given).unwrap();
+        std::fs::write(given.join("a.desktop"), "[Desktop Entry]\nName=A\nExec=a --start\n").unwrap();
+        std::fs::write(given.join("b.desktop"), "[Desktop Entry]\nName=B\nExec=b\nOnlyShowIn=NoSuchDesktop;\n").unwrap();
+        let read = || in_folders(&own, std::slice::from_ref(&given));
+        let first = read();
+        assert_eq!((first.len(), first[0].name.as_str(), first[0].on), (1, "A", true));
+        assert!(set_in(&own, &first[0], false) && !read()[0].on && own.join("a.desktop").exists());
+        assert!(set_in(&own, &read()[0], true) && read()[0].on && !own.join("a.desktop").exists());
+        std::fs::write(own.join("c.desktop"), "[Desktop Entry]\nName=C\nExec=c\nX-GNOME-Autostart-enabled=false\n").unwrap();
+        let mine = read().into_iter().find(|entry| entry.name == "C").unwrap();
+        assert!(!mine.on && set_in(&own, &mine, true) && own.join("c.desktop").exists() && read().iter().all(|entry| entry.on));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}

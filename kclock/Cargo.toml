@@ -6,7 +6,11 @@ edition = "2021"
 [dependencies]
 kit = { workspace = true, features = ["sound"] }
 
-[dependencies.windows]
+[target.'cfg(not(windows))'.dependencies]
+kit = { workspace = true, features = ["icons"] }
+ksuite-names = { workspace = true }
+
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",

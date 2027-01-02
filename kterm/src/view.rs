@@ -1,6 +1,7 @@
 //! The window: its tabs and shells, and what keys and the mouse do to them.
 
 use crate::backdrop::{self, Backdrop};
+use crate::desk;
 use crate::glyphs::Glyphs;
 use crate::keys::{self, Action, Combo, Keys};
 use crate::look::{self, Behind, Book, Kind, Look, READY};
@@ -137,7 +138,7 @@ pub struct Term {
     clicks: (Instant, u32, (f32, f32)),
     active: bool,
     maximised: bool,
-    full: Option<WINDOWPLACEMENT>,
+    full: Option<kit::window::Before>,
     drawn: Instant,
     /// When the shells were last listened to.
     heard: Instant,
@@ -170,9 +171,12 @@ fn for_mouse() -> u8 {
 }
 
 /// A path the way every shell takes it.
-fn quoted(path: &std::path::Path) -> String {
-    let path = path.to_string_lossy();
-    if path.contains([' ', '&', '(', ')', '\'', ';', ',']) { format!("\"{path}\"") } else { path.into_owned() }
+pub fn quoted(word: &str) -> String {
+    if cfg!(windows) {
+        return if word.contains([' ', '&', '(', ')', '\'', ';', ',']) { format!("\"{word}\"") } else { word.into() };
+    }
+    let is_plain = |c: char| c.is_alphanumeric() || "/._-+,:@%=".contains(c);
+    if !word.is_empty() && word.chars().all(is_plain) { word.into() } else { format!("'{}'", word.replace('\'', r"'\''")) }
 }
 
 impl Term {
@@ -339,7 +343,7 @@ impl Term {
     /// Closes something, after a question if programs still run in it.
     fn close(&mut self, what: Closing) {
         let asks = self.meant(what).into_iter().filter(|pane| pane.look.ask_to_close && pane.state == State::Runs);
-        let mut busy: Vec<String> = asks.filter_map(|pane| native::busy(pane.session.as_ref()?.pty.id)).collect();
+        let mut busy: Vec<String> = asks.filter_map(|pane| native::desk::busy(pane.session.as_ref()?.pty.id)).collect();
         busy.dedup();
         if busy.is_empty() {
             return self.close_now(what);
@@ -448,7 +452,7 @@ impl Term {
             }
             Picture { folder } => {
                 let near = PathBuf::from(self.book.value(&self.panel.scope, "picture"));
-                if let Some(path) = native::choose_picture(win, folder, Some(&near).filter(|near| near.exists()).map(PathBuf::as_path)) {
+                if let Some(path) = desk::choose_picture(win, folder, Some(&near).filter(|near| near.exists()).map(PathBuf::as_path)) {
                     self.hang(win, &path);
                 }
             }
@@ -553,7 +557,7 @@ impl Term {
         }
         let entries: Vec<Entry> = all.iter().map(|(name, on, _)| (name.as_str(), *on)).collect();
         match (self.menu(win, &entries), link) {
-            (Some(0), Some(link)) => native::open_link(&link),
+            (Some(0), Some(link)) => desk::open_link(&link),
             (Some(1), Some(link)) => kit::input::copy(&link),
             (Some(at), _) if at >= first => all[at].2.into_iter().for_each(|action| self.act(win, action)),
             _ => {}
@@ -568,8 +572,8 @@ impl Term {
         match action {
             NewTab => self.open(self.shell(None), None, None),
             NewWindow => match self.pane().folder.clone().filter(|folder| std::path::Path::new(folder).is_dir()) {
-                Some(folder) => native::another(&["-d", &folder]),
-                None => native::another(&[]),
+                Some(folder) => desk::another(&["-d", &folder]),
+                None => desk::another(&[]),
             },
             CloseTab => self.close(Closing::Pane(self.tab().focus)),
             NextTab => self.go((self.at + 1) % self.tabs.len()),
@@ -696,19 +700,19 @@ impl Term {
         }
         match key {
             VK_C if ctrl && !alt && self.pane().selected().is_some() => return self.act(win, Action::Copy),
-            VK_V if ctrl && !alt => return self.paste(),
+            VK_V if ctrl && !alt && self.pane().session.as_ref().is_some_and(|session| native::desk::pastes(session.pty.id)) => return self.paste(),
             VK_INSERT if shift && !ctrl => return self.paste(),
             VK_INSERT if ctrl && !shift => return self.act(win, Action::Copy),
             _ => {}
         }
         let unit = keys::letter(key);
-        // The right Alt key counts as Ctrl + Alt and writes letters such as @.
-        let writes = ctrl && alt && unit >= 32;
-        if writes || keys::is_text(key, ctrl, alt) {
+        if keys::is_text(key, unit, ctrl, alt) {
             return;
         }
-        let told = keys::told(key, unit, ctrl, shift, alt);
-        self.pane().type_in(told, key == VK_RETURN);
+        let told = keys::told(key, unit, (ctrl, shift, alt), self.pane().mode());
+        if !told.is_empty() {
+            self.pane().type_in(told, key == VK_RETURN);
+        }
     }
 
     fn finder_key(&mut self, key: VIRTUAL_KEY, shift: bool, ctrl: bool) {
@@ -823,10 +827,10 @@ impl Term {
         self.finding = false;
         if button == Button::Left {
             if let Some((_, address)) = self.pane().link.clone().filter(|_| keys & 16 != 0) {
-                return native::open_link(&address);
+                return desk::open_link(&address);
             }
             let (last, count, (px, py)) = self.clicks;
-            let again = now - last < Duration::from_millis(unsafe { GetDoubleClickTime() } as u64) && (x - px).abs() < 5.0 && (y - py).abs() < 5.0;
+            let again = now - last < kit::window::double_click() && (x - px).abs() < 5.0 && (y - py).abs() < 5.0;
             self.clicks = (now, if again { count % 3 + 1 } else { 1 }, (x, y));
         }
         let count = self.clicks.1;
@@ -996,7 +1000,7 @@ impl Term {
                         session::Wish::Copy(text) => heard.push(text),
                         session::Wish::Bell => match pane.look.bell {
                             "flash" => pane.flash.x = 1.0,
-                            "sound" => native::ring(),
+                            "sound" => native::desk::ring(),
                             _ => {}
                         },
                         session::Wish::Ended(code) if pane.leaves(code) => over.push(pane.id),
@@ -1022,7 +1026,7 @@ impl Term {
             [picture] if self.panel.open && (picture.is_dir() || backdrop::is_picture(picture)) => self.hang(win, &picture.clone()),
             [] => {}
             _ => {
-                let all: Vec<String> = files.iter().map(|path| quoted(path)).collect();
+                let all: Vec<String> = files.iter().map(|path| quoted(&path.to_string_lossy())).collect();
                 self.pane().paste(&all.join(" "));
             }
         }
@@ -1229,7 +1233,7 @@ impl Term {
         }
         if self.caret != caret {
             self.caret = caret;
-            caret.into_iter().for_each(|caret| native::write_at(win.hwnd, caret));
+            caret.into_iter().for_each(|caret| native::desk::write_at(win.hwnd, caret));
         }
         let glass = if look.solid >= 1.0 { Glass::None } else if look.frosted { Glass::Frosted } else { Glass::Clear };
         let before = self.dressed.replace((glass, look.on_top));
@@ -1237,7 +1241,7 @@ impl Term {
             win.glass(glass);
         }
         if before.map_or(look.on_top, |(_, old)| old != look.on_top) {
-            native::keep_on_top(win.hwnd, look.on_top);
+            win.stay_on_top(look.on_top);
         }
         if moving {
             return;

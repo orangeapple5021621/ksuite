@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6A6F7C"/><stop offset="1" stop-color="#2C2F37"/></linearGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#D5D9E1"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFA24D"/><stop offset="1" stop-color="#F26A0A"/></linearGradient>
+  </defs>
+  <path fill="url(#steel)" stroke="url(#steel)" stroke-width="8" stroke-linejoin="round" d="M52.5 22.6 54.4 7.8 73.6 7.8 75.5 22.6 85.2 26.6 96.9 17.5 110.5 31.1 101.4 42.8 105.4 52.5 120.2 54.4 120.2 73.6 105.4 75.5 101.4 85.2 110.5 96.9 96.9 110.5 85.2 101.4 75.5 105.4 73.6 120.2 54.4 120.2 52.5 105.4 42.8 101.4 31.1 110.5 17.5 96.9 26.6 85.2 22.6 75.5 7.8 73.6 7.8 54.4 22.6 52.5 26.6 42.8 17.5 31.1 31.1 17.5 42.8 26.6z"/>
+  <circle fill="url(#plate)" cx="64" cy="64" r="31"/>
+  <circle fill="none" stroke="url(#orange)" stroke-width="10" cx="64" cy="64" r="17"/>
+</svg>

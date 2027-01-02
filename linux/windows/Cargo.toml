@@ -1,0 +1,7 @@
+[package]
+name = "ksuite-names"
+version.workspace = true
+edition = "2021"
+
+[lib]
+name = "windows"

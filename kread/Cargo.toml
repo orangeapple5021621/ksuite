@@ -12,7 +12,10 @@ roxmltree = { version = "0.21.3", default-features = false, features = ["positio
 [dev-dependencies]
 kwrite = { path = "../kwrite", features = ["tests"] }
 
-[dependencies.windows]
+[target.'cfg(not(windows))'.dependencies]
+ksuite-names = { workspace = true }
+
+[target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
   "Win32_Foundation",

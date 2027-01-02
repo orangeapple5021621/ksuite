@@ -3,7 +3,7 @@
 use kit::window::{pointer, screen_at};
 use kit::{rgb, rgba, theme, Align, Button, Canvas, Event, Rect, Spring, Style, Text, View, Win};
 use std::time::Instant;
-use windows::core::Result;
+use windows::core::{w, Result};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -30,6 +30,7 @@ impl Note {
         note.seen.to = 1.0;
         let wide = note.wide() + SHADE * 2.0;
         let win = Win::overlay("ksnip card", WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, Box::new(note))?;
+        win.sign(w!("ksnip card"));
         let (area, scale) = screen_at(pointer(), true);
         win.lay(Rect::new((area.x + (area.w - wide) / 2.0).round(), area.y, wide, HIGH + SHADE + 14.0), scale);
         win.show(SW_SHOWNA);
@@ -69,7 +70,7 @@ impl Note {
 
 impl View for Note {
     fn event(&mut self, win: Win, event: Event) {
-        if matches!(event, Event::Timer(LEAVE) | Event::Close) {
+        if matches!(event, Event::Timer(LEAVE) | Event::Close | Event::User(WM_COPYDATA, ..)) {
             win.stop_timer(LEAVE);
             self.seen.to = 0.0;
             win.redraw();
@@ -106,6 +107,7 @@ impl Clock {
     pub fn start(seconds: u32, after: impl FnOnce(bool) + 'static) -> Result<()> {
         let clock = Self { begin: Instant::now(), seconds, text: Text::new(), seen: Spring { to: 1.0, ..Default::default() }, after: Some(Box::new(after)) };
         let win = Win::overlay("ksnip card", WS_EX_TOPMOST | WS_EX_NOACTIVATE, Box::new(clock))?;
+        win.sign(w!("ksnip card"));
         let (area, scale) = screen_at(pointer(), true);
         let long = DIAL + SHADE * 2.0;
         win.lay(Rect::new(area.right() - long, area.bottom() - long, long, long), scale);
@@ -118,7 +120,7 @@ impl Clock {
             win.hide();
             kit::window::later(move || {
                 // Gone from the screen before that is looked at.
-                let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+                crate::native::settle();
                 after(comes)
             });
         }
@@ -139,7 +141,7 @@ impl Clock {
 impl View for Clock {
     fn event(&mut self, win: Win, event: Event) {
         match event {
-            Event::Up(Button::Left | Button::Right, ..) | Event::Close => self.end(win, false),
+            Event::Up(Button::Left | Button::Right, ..) | Event::Close | Event::User(WM_COPYDATA, ..) => self.end(win, false),
             Event::Key(key) if key == VK_ESCAPE.0 => self.end(win, false),
             _ => {}
         }

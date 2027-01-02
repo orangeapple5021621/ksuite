@@ -356,10 +356,17 @@ pub fn picture(file: PathBuf, w: i32, h: i32, scale: f32) -> Canvas {
 mod tests {
     use super::*;
 
+    fn fonts() -> Vec<PathBuf> {
+        if let Some(windows) = std::env::var_os("windir") {
+            return vec![PathBuf::from(windows).join("Fonts")];
+        }
+        let inside = |folder: PathBuf| std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+        inside("/usr/share/fonts/truetype".into()).collect()
+    }
+
     #[test]
-    fn every_font_of_windows_can_be_shown() {
-        let fonts = PathBuf::from(std::env::var_os("windir").unwrap()).join("Fonts");
-        let all = std::fs::read_dir(fonts).unwrap().flatten().map(|entry| entry.path());
+    fn every_font_of_the_system_can_be_shown() {
+        let all = fonts().into_iter().flat_map(|folder| std::fs::read_dir(folder).unwrap().flatten()).map(|entry| entry.path());
         let all: Vec<PathBuf> = all.filter(|path| path.extension().is_some_and(|ending| ending == "ttf" || ending == "ttc")).take(40).collect();
         assert!(all.len() > 10);
         for file in all {
@@ -371,7 +378,7 @@ mod tests {
 
     #[test]
     fn what_is_no_font_says_so() {
-        let view = View::new("C:/Windows/win.ini".into());
+        let view = View::new(std::env::current_exe().unwrap());
         assert!(view.font.is_none() && view.dots.is_empty() && view.title() == "Font");
         picture("C:/not there.ttf".into(), 480, 360, 1.0);
     }

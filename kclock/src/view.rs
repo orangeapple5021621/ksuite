@@ -212,7 +212,7 @@ impl View {
         let Some(next) = self.clock.next().filter(|next| *next <= clock::now() && *next > self.rung) else { return };
         self.rung = next;
         if let Ok(own) = std::env::current_exe() {
-            let _ = std::process::Command::new(own).arg("--ring").spawn();
+            let _ = kit::begin(std::process::Command::new(own).arg("--ring"));
         }
     }
 

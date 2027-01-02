@@ -4,6 +4,7 @@ use crate::process::{self, About, Change, PRIORITIES};
 use crate::sample::Process;
 use crate::view::{megabytes, LIST_HEAD, PLAIN, SMALL};
 use crate::actions;
+use crate::native::SYSTEM;
 use kit::{theme, Align, Canvas, Icon, Rect, Shelf, Shuffle, Spot, Spring, Stretch, Style, Text};
 
 pub const ROW: f32 = 36.0;
@@ -189,10 +190,7 @@ impl Details {
                 return false;
             }
             Part::Show => {
-                match kit::sibling("kfiles.exe") {
-                    Some(files) => actions::open(&files, &format!("--select \"{}\"", process.path), false),
-                    None => actions::open("explorer.exe", &format!("/select,\"{}\"", process.path), false),
-                }
+                kit::show_in_folder(process.path.as_ref());
                 return false;
             }
             Part::Copy => {
@@ -291,13 +289,13 @@ impl Details {
         let y = r.y + 10.0;
         let title = if about.title.is_empty() { &process.file } else { &about.title };
         let wide = place.text.draw(c, title, Style::ui(13.0, 600), (x, y), Align::Left, theme::ink());
-        let path = if process.path.is_empty() { "Windows doesn't say where it is" } else { &process.path };
-        place.text.draw_fit(c, path, SMALL, (x + wide + 12.0, y), right - x - wide - 12.0, theme::muted());
+        let path = if process.path.is_empty() { format!("{SYSTEM} doesn't say where it is") } else { process.path.clone() };
+        place.text.draw_fit(c, &path, SMALL, (x + wide + 12.0, y), right - x - wide - 12.0, theme::muted());
         let command = if about.command.is_empty() { "Started without a command line that can be read" } else { &about.command };
         place.text.draw_fit(c, command, SMALL, (x, y + 22.0), right - x, theme::muted());
         place.text.draw_fit(c, &about.facts, SMALL, (x, y + 43.0), right - x, theme::muted());
         if !can_change(process) {
-            place.text.draw(c, "Windows needs this one, so it stays as it is", SMALL, (x, y + 76.0), Align::Left, theme::faint());
+            place.text.draw(c, &format!("{SYSTEM} needs this one, so it stays as it is"), SMALL, (x, y + 76.0), Align::Left, theme::faint());
             return;
         }
 
@@ -369,7 +367,7 @@ fn row(c: &mut Canvas, place: &mut Place, process: &Process, r: Rect, there: f32
     place.text.draw(c, &process.id.to_string(), PLAIN, (id, y - 0.5), Align::Right, muted);
     let (what, colour) = if process.is_paused { ("Paused", theme::accent().fade(there)) } else { ("Running", muted) };
     place.text.draw(c, what, PLAIN, (state, y - 0.5), Align::Left, colour);
-    let owner = if process.user.is_empty() { "Windows" } else { &process.user };
+    let owner = if process.user.is_empty() { SYSTEM } else { &process.user };
     place.text.draw_fit(c, owner, PLAIN, (user, y - 0.5), threads - user - 52.0, muted);
     place.text.draw(c, &process.threads.to_string(), PLAIN, (threads, y - 0.5), Align::Right, muted);
     let busy = if process.cpu >= 0.05 { theme::accent().fade(there) } else { muted };

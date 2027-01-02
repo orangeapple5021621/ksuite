@@ -2,11 +2,11 @@
 
 use crate::window::key_down;
 use crate::{theme, Align, Canvas, Color, Rect, Style, Text};
-use windows::Win32::Foundation::{HANDLE, HGLOBAL};
-use windows::Win32::System::DataExchange::*;
-use windows::Win32::System::Memory::*;
+#[cfg(windows)]
+use windows::Win32::{Foundation::{HANDLE, HGLOBAL}, System::DataExchange::*, System::Memory::*};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+#[cfg(windows)]
 const UNICODE_TEXT: u32 = 13;
 const DOT: &str = "\u{2022}";
 
@@ -155,6 +155,10 @@ impl Input {
     }
 }
 
+#[cfg(not(windows))]
+pub use crate::window::{copy, paste};
+
+#[cfg(windows)]
 pub fn copy(text: &str) {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
@@ -171,6 +175,7 @@ pub fn copy(text: &str) {
     }
 }
 
+#[cfg(windows)]
 pub fn paste() -> Option<String> {
     unsafe {
         OpenClipboard(None).ok()?;

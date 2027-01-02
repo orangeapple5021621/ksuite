@@ -3,12 +3,10 @@
 //!
 //! Moments are milliseconds since 1970.
 
+pub use crate::hours::{local, now};
+use crate::{hours, turns};
 use std::path::PathBuf;
-use windows::core::w;
-use windows::Win32::Foundation::{CloseHandle, FILETIME, SYSTEMTIME};
-use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
-use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
-use windows::Win32::System::Time::*;
+use windows::Win32::Foundation::SYSTEMTIME;
 
 pub const SECOND: u64 = 1000;
 pub const MINUTE: u64 = 60 * SECOND;
@@ -16,8 +14,6 @@ pub const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 /// Later than this, it was missed: the PC slept or was off.
 const LATE: u64 = 5 * MINUTE;
-/// From 1601, where Windows starts to count, to 1970.
-const EPOCH: u64 = 11_644_473_600_000;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Alarm {
@@ -78,23 +74,6 @@ pub fn file() -> PathBuf {
     crate::settings::folder().join("clock.txt")
 }
 
-pub fn now() -> u64 {
-    moment(unsafe { GetSystemTimeAsFileTime() })
-}
-
-fn moment(time: FILETIME) -> u64 {
-    (((time.dwHighDateTime as u64) << 32 | time.dwLowDateTime as u64) / 10_000).saturating_sub(EPOCH)
-}
-
-/// What clocks here show at that moment.
-pub fn local(at: u64) -> SYSTEMTIME {
-    let ticks = (at + EPOCH) * 10_000;
-    let time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-    let (mut utc, mut here) = Default::default();
-    let _ = unsafe { FileTimeToSystemTime(&time, &mut utc).and_then(|_| SystemTimeToTzSpecificLocalTime(None, &utc, &mut here)) };
-    here
-}
-
 /// Such as `07:05`, or `7:05 AM`.
 pub fn time(hour: u16, minute: u16, half_day: bool) -> String {
     if half_day {
@@ -107,10 +86,7 @@ pub fn time(hour: u16, minute: u16, half_day: bool) -> String {
 
 /// When clocks here show this minute on the day of `day`.
 fn at_minute(day: &SYSTEMTIME, minute: u16) -> Option<u64> {
-    let here = SYSTEMTIME { wHour: minute / 60, wMinute: minute % 60, wSecond: 0, wMilliseconds: 0, ..*day };
-    let (mut utc, mut time) = Default::default();
-    unsafe { TzSpecificLocalTimeToSystemTime(None, &here, &mut utc).and_then(|_| SystemTimeToFileTime(&utc, &mut time)) }.ok()?;
-    Some(moment(time))
+    hours::at(&SYSTEMTIME { wHour: minute / 60, wMinute: minute % 60, wSecond: 0, wMilliseconds: 0, ..*day })
 }
 
 impl Alarm {
@@ -247,10 +223,7 @@ impl Clock {
 
 /// Changes what is kept. The window and what rings may both be about to.
 pub fn change<T>(how: impl FnOnce(&mut Clock) -> T) -> T {
-    const PATIENCE: u32 = 2000;
-    unsafe {
-        let turn = CreateMutexW(None, false, w!("ksuite clock")).unwrap_or_default();
-        WaitForSingleObject(turn, PATIENCE);
+    turns::take("ksuite clock", || {
         let mut clock = Clock::read();
         let before = clock.clone();
         let answer = how(&mut clock);
@@ -259,10 +232,8 @@ pub fn change<T>(how: impl FnOnce(&mut Clock) -> T) -> T {
             let fresh = file().with_extension("new");
             let _ = std::fs::write(&fresh, clock.text()).and_then(|_| std::fs::rename(&fresh, file()));
         }
-        let _ = ReleaseMutex(turn);
-        let _ = CloseHandle(turn);
         answer
-    }
+    })
 }
 
 #[cfg(test)]

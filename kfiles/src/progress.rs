@@ -105,6 +105,7 @@ impl Progress {
         }
     }
 
+    #[cfg(windows)]
     pub fn rests(&self) -> bool {
         self.state.rests()
     }
@@ -264,7 +265,7 @@ impl Sheet {
             Hot::Rest | Hot::Stop if self.state.stops.load(Relaxed) => {}
             Hot::Rest => self.state.rest(!self.state.rests()),
             Hot::Stop => self.state.stop(),
-            Hot::Minimise => _ = unsafe { ShowWindow(win.hwnd, SW_MINIMIZE) },
+            Hot::Minimise => _ = win.command(SC_MINIMIZE),
         }
     }
 }

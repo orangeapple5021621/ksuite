@@ -2,16 +2,21 @@
 
 mod backdrop;
 mod boxes;
+mod desk;
 mod glyphs;
 mod import;
 mod json;
 mod keys;
 mod look;
 mod moving;
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
 mod native;
 mod pane;
 mod panel;
-mod pty;
 mod schemes;
 mod screen;
 mod session;
@@ -52,7 +57,9 @@ fn wish(words: &[&str]) -> Wish {
             "-d" | "--folder" => wish.folder = rest.next().map(|folder| absolute(folder)),
             "-p" | "--shell" => wish.shell = rest.next().map(|name| name.to_string()),
             "-e" | "--command" => {
-                let words: Vec<String> = rest.by_ref().map(|word| quoted(word)).collect();
+                let words: Vec<&str> = rest.by_ref().copied().collect();
+                let is_whole = cfg!(windows) || words.len() == 1;
+                let words: Vec<String> = words.iter().map(|word| if is_whole { quoted(word) } else { view::quoted(word) }).collect();
                 wish.command = Some(words.join(" ")).filter(|command| !command.is_empty());
             }
             folder => wish.folder = Some(absolute(folder)),
@@ -80,8 +87,7 @@ fn run(wish: Wish) {
     let mut term = Term::new(Book::load().unwrap_or_else(first_book));
     let shell = term.shell(wish.shell.as_deref());
     term.open(shell, wish.folder, wish.command);
-    let screen = kit::window::monitor_at(kit::window::pointer());
-    let (w, h) = kit::scale::at(kit::scale::of_monitor(screen), || term.wanted());
+    let (w, h) = kit::scale::at(kit::window::work_at(kit::window::pointer()).1, || term.wanted());
     let Ok(win) = Win::framed("Terminal", w, h, Box::new(term)) else { return };
     unsafe { DragAcceptFiles(win.hwnd, true) };
     win.lively(kit::act::HOME);
@@ -109,10 +115,14 @@ mod tests {
     #[test]
     fn the_command_line_is_understood() {
         let text = |text: &str| Some(text.to_string());
+        let (folder, top) = if cfg!(windows) { (r"C:\Windows", r"C:\") } else { ("/usr", "/") };
         assert_eq!(wish(&[]), Wish::default());
-        assert_eq!(wish(&[r"C:\Windows"]), Wish { folder: text(r"C:\Windows"), ..Default::default() });
-        assert_eq!(wish(&["-d", "C:\\\"", "-p", "Git Bash"]), Wish { folder: text(r"C:\"), shell: text("Git Bash"), ..Default::default() });
+        assert_eq!(wish(&[folder]), Wish { folder: text(folder), ..Default::default() });
+        assert_eq!(wish(&["-d", &format!("{top}\""), "-p", "Git Bash"]), Wish { folder: text(top), shell: text("Git Bash"), ..Default::default() });
         assert_eq!(wish(&["-e", "ping", "-n", "3", "127.0.0.1"]).command, text("ping -n 3 127.0.0.1"));
         assert_eq!(wish(&["-e", "cmd /k dir"]).command, text("cmd /k dir"));
+        if !cfg!(windows) {
+            assert_eq!(wish(&["-e", "sh", "-c", "echo a  b"]).command, text("sh -c 'echo a  b'"));
+        }
     }
 }

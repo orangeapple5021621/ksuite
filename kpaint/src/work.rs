@@ -1,7 +1,7 @@
 //! Everything that is in the menus, and the files.
 
 use crate::area::Area;
-use crate::clip;
+use crate::native::clip;
 use crate::editor::{self, Tool};
 use crate::effect::{self, Effect, Group};
 use crate::files::{self, Choices, KINDS, READABLE};
@@ -783,7 +783,7 @@ impl Paint {
         let written = std::fs::create_dir_all(&folder).and_then(|_| files::save(&path, &picture.state, picture.whole(), &solid, picture.dpi));
         match written {
             Ok(()) => {
-                let started = kit::sibling("kprint.exe").is_some_and(|program| std::process::Command::new(program).args(["--once", "--name", &picture.name]).arg(&path).spawn().is_ok());
+                let started = kit::sibling("kprint.exe").is_some_and(|program| kit::begin(std::process::Command::new(program).args(["--once", "--name", &picture.name]).arg(&path)).is_ok());
                 if !started {
                     self.problem = Some("The part of K Suite that prints is missing".into());
                 }

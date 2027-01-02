@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use windows::Win32::Globalization::{MultiByteToWideChar, CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Line {
@@ -35,18 +34,11 @@ pub fn decode(bytes: &[u8]) -> String {
         [0xFF, 0xFE, rest @ ..] => wide(rest, u16::from_le_bytes),
         [0xFE, 0xFF, rest @ ..] => wide(rest, u16::from_be_bytes),
         [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        _ => std::str::from_utf8(bytes).map_or_else(|_| of_this_country(bytes), String::from),
+        _ => std::str::from_utf8(bytes).map_or_else(|_| kit::old::read(kit::old::usual(), bytes).unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned()), String::from),
     }
 }
 
-fn of_this_country(bytes: &[u8]) -> String {
-    let usual = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
-    let mut units = vec![0; unsafe { MultiByteToWideChar(CP_ACP, usual, bytes, None) }.max(0) as usize];
-    unsafe { MultiByteToWideChar(CP_ACP, usual, bytes, Some(&mut units)) };
-    String::from_utf16_lossy(&units)
-}
-
-fn parse(text: &str) -> Vec<Line> {
+pub fn parse(text: &str) -> Vec<Line> {
     let text = text.replace('\r', "");
     let mut lines: Vec<Line> = text.split("\n\n").filter_map(|part| {
         let mut rows = part.lines().skip_while(|row| !row.contains("-->"));

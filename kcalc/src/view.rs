@@ -544,12 +544,13 @@ impl Calc {
             }
             Hot::Mode => {
                 let mut items: Vec<Item> = MODES.iter().zip(1..).map(|((mode, name, glyph), id)| Item::new(id, *name).glyph(glyph).mark(Mark::Dot, *mode == self.mode)).collect();
-                items.extend([Item::line(), Item::new(99, "Stay on top").glyph("\u{E840}").mark(Mark::Tick, self.stays_on_top)]);
+                if kit::window::can_stay_on_top() {
+                    items.extend([Item::line(), Item::new(99, "Stay on top").glyph("\u{E840}").mark(Mark::Tick, self.stays_on_top)]);
+                }
                 match self.pick(win, hot, items) {
                     Some(99) => {
                         self.stays_on_top ^= true;
-                        let place = if self.stays_on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
-                        let _ = unsafe { SetWindowPos(win.hwnd, Some(place), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+                        win.stay_on_top(self.stays_on_top);
                     }
                     Some(id) => self.change_mode(MODES[id as usize - 1].0),
                     None => {}

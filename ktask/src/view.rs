@@ -2,11 +2,13 @@
 
 use crate::details::{self, Details, Part, Place};
 use crate::sample::{Focus, Program, Sampler};
-use crate::{actions, startup};
+use crate::native::{self, startup};
+use crate::actions;
 use kit::canvas::Cut;
-use kit::{theme, Align, Button, Canvas, Event, Hit, Icon, Magnet, Rect, Scroll, Shelf, Shuffle, Spot, Spring, Stretch, Style, Text, View, Win};
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use kit::{hours, theme, Align, Button, Canvas, Event, Hit, Icon, Magnet, Rect, Scroll, Shelf, Shuffle, Spot, Spring, Stretch, Style, Text, View, Win};
+use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{SC_MINIMIZE, WM_COPYDATA};
 
 pub const TICK: usize = 1;
 
@@ -99,8 +101,6 @@ pub struct Tasks {
     entries: Vec<startup::Entry>,
     switches: Vec<Spring>,
     icons: Shelf,
-    /// The suite's own folder, which also stands for Windows Explorer.
-    folder: Option<String>,
     paused: bool,
     /// Another window is in use, often a game, so nothing here is worth animating.
     aside: bool,
@@ -130,7 +130,6 @@ impl Tasks {
             entries: Vec::new(),
             switches: Vec::new(),
             icons: Shelf::new(32),
-            folder: Some(kit::settings::folder().join("icons\\folder.ico")).filter(|path| path.exists()).map(|path| path.to_string_lossy().into_owned()),
             paused: false,
             aside: false,
         };
@@ -211,12 +210,12 @@ impl Tasks {
         let asked = self.asking.take();
         match hot {
             Hot::Close => kit::window::quit(),
-            Hot::Minimise => win.command(windows::Win32::UI::WindowsAndMessaging::SC_MINIMIZE),
+            Hot::Minimise => win.command(SC_MINIMIZE),
             Hot::Page(i) => self.go(PAGES[i].0),
             Hot::Programs => self.go(Page::Programs),
             Hot::Settings => match kit::sibling("ksettings.exe") {
-                Some(settings) => actions::open(&settings, "", false),
-                None => actions::open("ms-settings:", "", false),
+                Some(settings) => _ = std::process::Command::new(settings).spawn(),
+                None => native::open_settings(),
             },
             Hot::ByCpu | Hot::ByMemory => {
                 self.by_cpu = hot == Hot::ByCpu;
@@ -304,6 +303,14 @@ impl View for Tasks {
             Event::Timer(TICK) => {
                 self.sample();
                 win.timer(TICK, 1000, 100);
+            }
+            Event::User(WM_COPYDATA, ..) => {
+                while let Some(page) = win.handed() {
+                    if !page.is_empty() {
+                        self.go(Page::named(&page));
+                    }
+                }
+                win.focus();
             }
             Event::Active(on) => {
                 self.aside = !on;
@@ -473,7 +480,10 @@ impl Tasks {
         c.graph(Rect::new(r.x + 16.0, r.y + 104.0, r.w - 32.0, r.h - 124.0), &line, 2.4, accent);
 
         let used = format!("{:.1} of {:.0} GB", gigabytes(o.memory_used), gigabytes(o.memory_total));
-        let heat = o.gpu_heat.map_or(String::new(), |heat| format!("{heat:.0} \u{B0}C"));
+        let heat = match (o.gpu_heat, o.gpu_is_known) {
+            (Some(heat), _) => format!("{heat:.0} \u{B0}C"),
+            (None, known) => if known { "" } else { "Its driver says nothing" }.into(),
+        };
         for (i, (name, value, note)) in [("Graphics", self.gauges.gpu.x, heat), ("Memory", self.gauges.memory.x, used)].into_iter().enumerate() {
             let x = body.x + wide + GAP + i as f32 * (third + GAP);
             let r = card(c, Rect::new(x, body.y, third, high));
@@ -491,7 +501,7 @@ impl Tasks {
         let y = body.y + high + GAP;
         let each = (body.w - GAP * 2.0) / 3.0;
         let r = card(c, Rect::new(body.x, y, each, low));
-        text.draw(c, "Disk C", STRONG, (r.x + 20.0, r.y + 30.0), Align::Left, theme::ink());
+        text.draw(c, native::DISK, STRONG, (r.x + 20.0, r.y + 30.0), Align::Left, theme::ink());
         let free = format!("{:.0} GB free", gigabytes(o.disk_free));
         text.draw(c, &free, SMALL, (r.right() - 20.0, r.y + 30.0), Align::Right, theme::muted());
         let track = Rect::new(r.x + 20.0, r.y + 66.0, r.w - 40.0, 9.0);
@@ -581,8 +591,7 @@ impl Tasks {
                     c.fill(r.inset(1.0), 10.0, theme::hover());
                 }
                 let spot = Rect::around(r.x + 20.0, y, 22.0, 22.0);
-                let folder = self.folder.as_ref().filter(|_| program.file.eq_ignore_ascii_case("explorer.exe"));
-                match self.icons.get(folder.unwrap_or(&program.path)) {
+                match self.icons.get(native::own_icon(&program.file).as_ref().unwrap_or(&program.path)) {
                     Icon::Ready(icon) => c.sprite(icon, spot, there),
                     Icon::Coming => {}
                     Icon::Missing => _ = self.text.draw(c, "\u{E74C}", Style::icon(17.0), spot.centre(), Align::Centre, theme::faint().fade(there)),
@@ -601,7 +610,7 @@ impl Tasks {
                 }
                 if shown && (over || asking) && !actions::is_needed(&program.file) {
                     let pill = Rect::new(r.right() - 80.0, y - 13.0, 72.0, 26.0);
-                    let restart = program.file.eq_ignore_ascii_case("explorer.exe");
+                    let restart = native::comes_back(&program.file);
                     let (label, fill, ink) = match (asking, restart) {
                         (true, _) => ("Sure?", theme::danger(), theme::WHITE),
                         (_, true) => ("Restart", theme::raised(), theme::ink()),
@@ -624,7 +633,7 @@ impl Tasks {
         let area = self.list(c, body);
         let y = body.y + LIST_HEAD / 2.0;
         let on = self.entries.iter().filter(|e| e.on).count();
-        let summary = format!("{on} of {} start with Windows", self.entries.len());
+        let summary = format!("{on} of {} {}", self.entries.len(), native::STARTS);
         self.text.draw(c, &summary, PLAIN, (body.x + 20.0, y - 0.5), Align::Left, theme::muted());
         let visible = self.row_areas(area, self.entries.len());
         c.clipped(area, |c| {
@@ -705,11 +714,20 @@ fn duration(seconds: u64) -> String {
     if days > 0 { format!("{days}d {hours}h {minutes}m") } else { format!("{hours}h {minutes}m") }
 }
 
-pub const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// The day and time, or only the time if it is from today.
+pub fn moment(then: &SYSTEMTIME, now: &SYSTEMTIME) -> String {
+    let clock = format!("{}:{:02}", then.wHour, then.wMinute);
+    match (then.wYear, then.wMonth, then.wDay) == (now.wYear, now.wMonth, now.wDay) {
+        true => format!("at {clock}"),
+        false => format!("on {} {} at {clock}", then.wDay, MONTHS[(then.wMonth as usize).clamp(1, 12) - 1]),
+    }
+}
 
 fn today() -> String {
     const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    let now = unsafe { GetLocalTime() };
+    let now = hours::local(hours::now());
     format!("{}, {} {}", DAYS[now.wDayOfWeek as usize % 7], now.wDay, MONTHS[now.wMonth as usize - 1])
 }
 

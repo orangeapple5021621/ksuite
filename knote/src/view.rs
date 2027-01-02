@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -164,7 +163,7 @@ fn is_prose(path: Option<&Path>) -> bool {
 /// Starts this program once more.
 pub fn another(arguments: &[&OsStr]) {
     if let Some(notepad) = kit::sibling("knote.exe") {
-        let _ = std::process::Command::new(notepad).args(arguments).spawn();
+        let _ = kit::begin(std::process::Command::new(notepad).args(arguments));
     }
 }
 
@@ -630,7 +629,7 @@ impl Note {
             Some(DELETE) => return self.throw_away(win),
             Some(TOP) => {
                 stick.is_on_top = !stick.is_on_top;
-                stick::stay_on_top(win, stick.is_on_top);
+                win.stay_on_top(stick.is_on_top);
             }
             Some(colour) => stick.colour = colour as usize - 1,
             None => return,
@@ -858,7 +857,7 @@ impl Note {
     }
 
     fn date(&mut self, win: Win) {
-        let now = unsafe { GetLocalTime() };
+        let now = kit::clock::local(kit::clock::now());
         self.put(win, &format!("{:02}:{:02} {:04}-{:02}-{:02}", now.wHour, now.wMinute, now.wYear, now.wMonth, now.wDay), Kind::Other);
     }
 
@@ -1061,7 +1060,7 @@ impl Note {
         if let Some(finder) = &mut self.finder {
             finder.second = false;
         }
-        let triple = self.double.take().is_some_and(|at| at.elapsed().as_millis() < unsafe { GetDoubleClickTime() } as u128);
+        let triple = self.double.take().is_some_and(|at| at.elapsed() < kit::window::double_click());
         let by = if double { By::Word } else if triple { By::Line } else { By::Letter };
         self.double = double.then(Instant::now);
         self.select(win, x, y, by);

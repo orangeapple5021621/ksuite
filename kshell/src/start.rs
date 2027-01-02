@@ -1,16 +1,14 @@
 //! The Start menu: a circle to type in and a grid of icons, floating on nothing. It holds what somebody pinned. Typing finds the rest.
 
 use crate::apps::{self, Library};
-use crate::finder::{self, What, MOST};
+use crate::finder::{self, Kind, What, MOST};
 use crate::hunt::Hunt;
-use crate::spawn;
-use kit::art::Art;
 use kit::popup::{self, Item};
-use kit::window::{key_down, pointer, screen_at, trim_memory};
+use kit::window::{key_down, screen_at, trim_memory};
 use kit::{rgba, theme, Align, Button, Canvas, Event, Input, Magnet, Rect, Spring, Sprite, Style, Text, View, Win};
 use std::collections::HashMap;
 use std::rc::Rc;
-use windows::Win32::Foundation::*;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -31,6 +29,13 @@ const PUSH: f32 = 15.0;
 const TYPED: Style = Style::ui(17.0, 500);
 const NAMED: Style = Style::ui(15.0, 500);
 const LABEL: Style = Style::ui(12.0, 500);
+
+#[cfg(not(windows))]
+#[path = "linux/start.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "windows/start.rs"]
+mod native;
 
 /// From the hunt for files, once it knows more.
 const HUNTED: u32 = WM_APP + 60;
@@ -66,7 +71,7 @@ pub struct Start {
     /// The icon under the cursor.
     over: Option<usize>,
     hunt: Option<Hunt>,
-    pictures: HashMap<Art, Option<Rc<Sprite>>>,
+    pictures: HashMap<Kind, Option<Rc<Sprite>>>,
     /// The name in the circle while nothing is typed, and how much of it can be seen.
     name: String,
     named: Spring,
@@ -117,10 +122,10 @@ impl Start {
         }
         self.reset();
         let size = self.size();
-        let (area, scale) = screen_at(pointer(), true);
+        let (area, scale) = screen_at(native::place(), true);
         let spare = (self.rows as f32 - self.filled.to) * CELL.1;
         let place = Rect::new(area.x + (area.w - size.0) / 2.0, area.y + (area.h - size.1 + spare) / 2.0, size.0, size.1);
-        self.panel_behind = covers_a_window(place.inset(MARGIN), scale);
+        self.panel_behind = native::covers_a_window(place.inset(MARGIN), scale);
         win.lay(place, scale);
         win.post(crate::REVEAL, 0, 0);
     }
@@ -161,22 +166,24 @@ impl Start {
     }
 
     fn picture(&mut self, what: &What) -> Option<Rc<Sprite>> {
-        let art = match what {
+        let kind = match what {
             What::App(app) => {
                 let text = self.text.get_or_insert_with(Text::new);
                 let sprite = match (self.library.art(*app), self.library.sign(*app)) {
                     (Some(picture), _) => Some(picture.with_shadow()),
                     (_, Some(sign)) => Some(crate::tile::sign(sign, text).with_shadow()),
-                    _ => self.library.icon(*app),
+                    _ => self.library.icon(*app).or_else(|| Some(crate::tile::letter(&self.library.apps[*app].name, text).with_shadow())),
                 };
                 return sprite.map(Rc::new);
             }
-            What::File(found) => finder::picture(&found.path, found.is_folder),
-            What::Sum(_) => kit::art::CALCULATOR,
-            What::Site(_) | What::Web(_) => finder::GLOBE,
+            What::File(found) if found.is_folder => Kind::Folder,
+            What::File(found) => finder::kind(&found.path),
+            What::Sum(_) => Kind::Sum,
+            What::Site(_) | What::Web(_) => Kind::Web,
         };
-        let load = || kit::art::load(&kit::art::name(art, apps::ICON as f32 / kit::scale::largest())).map(|picture| Rc::new(picture.with_shadow()));
-        self.pictures.entry(art).or_insert_with(load).clone()
+        let text = self.text.get_or_insert_with(Text::new);
+        let load = || apps::picture(kind).or_else(|| Some(crate::tile::sign(finder::sign(kind), text))).map(|picture| Rc::new(picture.with_shadow()));
+        self.pictures.entry(kind).or_insert_with(load).clone()
     }
 
     /// Moves to a new set of icons: kept ones glide, new ones grow, others shrink away.
@@ -268,10 +275,10 @@ impl Start {
                     self.confirming = true;
                     return win.redraw();
                 }
-                spawn(&["--open", path, verb]);
+                native::open(win, path, verb);
             }
             What::Sum(sum) => kit::input::copy(sum),
-            other => _ = other.address().map(|address| spawn(&["--run", &address])),
+            other => _ = other.address().map(|address| native::follow(&address)),
         }
         self.launched = Some(index);
         self.close(win);
@@ -291,7 +298,7 @@ impl Start {
                 self.line.clear();
                 self.search(Some(win));
             }
-            VK_RETURN => return self.chosen.into_iter().for_each(|index| self.launch(win, index, if ctrl && shift { "runas" } else { "open" })),
+            VK_RETURN => return self.chosen.into_iter().for_each(|index| self.launch(win, index, if ctrl && shift && cfg!(windows) { "runas" } else { "open" })),
             VK_TAB => self.chosen = step(self.chosen, if shift { -1 } else { 1 }),
             VK_LEFT if !edits => self.chosen = step(self.chosen, -1),
             VK_RIGHT if !edits => self.chosen = step(self.chosen, 1),
@@ -336,10 +343,12 @@ impl Start {
         let is_kify = apps::dressed_spotify().is_some_and(|spotify| spotify == self.library.apps[app].path);
         let mut items = vec![
             Item::new(1, "Open").glyph("\u{E8A7}").keys("Enter"),
-            Item::new(2, "Run as administrator").glyph("\u{E7EF}").keys("Ctrl+Shift+Enter"),
             Item::line(),
             pin,
         ];
+        if cfg!(windows) {
+            items.insert(1, Item::new(2, "Run as administrator").glyph("\u{E7EF}").keys("Ctrl+Shift+Enter"));
+        }
         if is_kify {
             items.insert(1, Item::new(4, "Looks").glyph("\u{E790}"));
         }
@@ -559,9 +568,8 @@ fn field(wide: f32) -> Rect {
 impl View for Start {
     fn event(&mut self, win: Win, event: Event) {
         match event {
-            Event::User(crate::keys::TAPPED, ..) => self.toggle(win),
-            Event::User(crate::keys::OVERVIEW, turn, _) => crate::overview::key(turn.checked_sub(1).and_then(|turn| crate::keys::Turn::ALL.get(turn).copied())),
-            Event::User(crate::newcomers::CHANGED, ..) if win.visible() && !self.closing && self.drag.is_none() => {
+            Event::User(crate::TAPPED, ..) => self.toggle(win),
+            Event::User(crate::CHANGED, ..) if win.visible() && !self.closing && self.drag.is_none() => {
                 self.renew();
                 win.redraw();
             }
@@ -574,54 +582,7 @@ impl View for Start {
                 win.show(SW_SHOWNA);
                 win.focus();
             }
-            Event::User(crate::keys::TASKS, ..) => crate::spawn(&["--open", crate::apps::TASK_MANAGER, "open"]),
-            Event::User(crate::keys::SETTINGS, ..) => crate::spawn(&["--open", "ms-settings:", "open"]),
-            Event::User(crate::keys::COMMAND, ..) => crate::spawn(&["--command"]),
-            Event::User(crate::keys::INSERT, page, _) => crate::spawn(&["--insert", if page == 0 { "emoji" } else { "clips" }]),
-            Event::User(crate::keys::SCREENS, ..) => crate::flyout::open_in_the_middle(crate::flyout::Kind::Screens),
-            Event::User(crate::keys::NOTICES, ..) => crate::notices::toggle(pointer()),
-            Event::User(crate::keys::SNIP, what, _) => crate::apps::snip(what),
-            Event::User(crate::keys::DESKTOP, ..) => crate::snap::show_desktop(),
-            Event::User(crate::keys::SPACE, step, _) => crate::spaces::Step::ALL.get(step).copied().into_iter().for_each(crate::spaces::step),
-            Event::User(crate::keys::MOVE, way, far) => {
-                if let Some(way) = crate::snap::Way::ALL.get(way) {
-                    crate::snap::go(*way, far != 0);
-                }
-            }
-            Event::User(crate::keys::WITH, key, _) => match VIRTUAL_KEY(key as u16) {
-                VK_S | VK_Q => self.toggle(win),
-                VK_X => crate::spawn(&["--links"]),
-                VK_U => crate::spawn(&["--open", "ms-settings:easeofaccess", "open"]),
-                VK_PAUSE => crate::spawn(&["--open", "ms-settings:about", "open"]),
-                VK_B => crate::flyout::open_in_the_middle(crate::flyout::Kind::Tray),
-                VK_F4 => crate::flyout::open_in_the_middle(crate::flyout::Kind::Power),
-                VK_H => crate::spawn(&["--dictate"]),
-                VK_G => crate::spawn(&["--game"]),
-                VK_HELP => _ = kit::sibling(crate::apps::HELP).map(|help| crate::apps::execute(&help, "open")),
-                VK_HOME => crate::snap::only_the_front(),
-                VK_Z => crate::flyout::open_in_the_middle(crate::flyout::Kind::Layouts),
-                VK_SPACE => crate::quick::next_language(),
-                number => crate::quick::program((number.0 - VK_1.0) as usize),
-            },
-            Event::User(crate::keys::FILES, ..) => crate::spawn(&["--open", "Microsoft.Windows.Explorer", "open"]),
-            Event::User(message, what, window) if message == crate::window_news() => {
-                let window = HWND(window as *mut _);
-                if what == HSHELL_WINDOWCREATED as usize && crate::adopt::is_explorer(window) {
-                    crate::adopt::appeared(window);
-                }
-                if what == HSHELL_WINDOWCREATED as usize {
-                    crate::spaces::appeared(window);
-                }
-                if what == HSHELL_APPCOMMAND as usize && crate::host::is_on() {
-                    crate::media_key(window.0 as usize >> 16 & 0xFFF);
-                }
-            }
-            Event::User(message, _, place) if message == crate::desk::message() => crate::desk::open(place),
-            Event::User(crate::QUIT, ..) => {
-                crate::taskbar::show();
-                crate::spaces::free();
-                kit::window::quit();
-            }
+            Event::User(message, what, more) => native::hears(win, message, what, more),
             Event::Active(false) if win.visible() && !self.closing => self.close(win),
             Event::Shown(false) => {
                 *self = Self::new();
@@ -722,16 +683,6 @@ fn neighbour(index: usize, count: usize, is_down: bool) -> usize {
     }
 }
 
-/// True if any part of `area` lies over an app rather than the bare desktop.
-fn covers_a_window(area: Rect, scale: f32) -> bool {
-    let (x, y) = area.centre();
-    let points = [(x, y), (area.x, area.y), (area.right(), area.y), (area.x, area.bottom()), (area.right(), area.bottom())];
-    points.iter().any(|(x, y)| {
-        let under = unsafe { GetAncestor(WindowFromPoint(POINT { x: (*x * scale) as i32, y: (*y * scale) as i32 }), GA_ROOT) };
-        !kit::sight::is_desktop_part(under)
-    })
-}
-
 /// `--shot`: draws a scene without opening a window.
 pub fn shot(scene: &str, panel_behind: bool, path: &str) -> std::io::Result<()> {
     kit::settings::Settings::load();
@@ -790,10 +741,10 @@ mod tests {
         let names = |start: &Start| start.icons[..start.shown()].iter().map(|icon| icon.name.clone()).collect::<Vec<_>>();
         let pinned = names(&start);
         assert!(start.chosen.is_none() && start.icons.iter().all(|icon| icon.label.is_empty()));
-        start.line.insert("night light");
+        start.line.insert("sign out");
         start.search(None);
         let last = start.shown() - 1;
-        assert!(start.chosen == Some(0) && start.icons[0].name == "Night light" && start.icons[0].label == "Night light");
+        assert!(start.chosen == Some(0) && start.icons[0].name == "Sign out" && start.icons[0].label.is_empty(), "its icon says it");
         assert!(matches!(start.icons[last].what, What::Web(_)) && start.icons[last].label == "Search the web");
         (start.chosen, start.confirming) = (Some(last), true);
         start.search(None);
@@ -816,7 +767,7 @@ mod tests {
             start.search(None);
             start.ghost()
         };
-        assert_eq!([ghost("night li"), ghost("12*7"), ghost("zzqqzz")], ["ght   Settings", "   = 84   Enter copies it", "   Search the web"]);
+        assert_eq!([ghost("sign ou"), ghost("12*7"), ghost("zzqqzz")], ["t", "   = 84   Enter copies it", "   Search the web"]);
     }
 
     #[test]

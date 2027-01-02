@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DFE2E9"/></linearGradient>
+    <linearGradient id="cover" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5B5F6B"/><stop offset="1" stop-color="#33363E"/></linearGradient>
+    <linearGradient id="fold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C9CDD6"/><stop offset="1" stop-color="#B2B7C2"/></linearGradient>
+  </defs>
+  <rect fill="#8E94A2" x="24" y="22" width="84" height="96" rx="10"/>
+  <path fill="url(#white)" d="M20 26a10 10 0 0 1 10-10h68a10 10 0 0 1 10 10v64l-22 24H30a10 10 0 0 1-10-10z"/>
+  <path fill="url(#fold)" d="M108 90H94a8 8 0 0 0-8 8v16z"/>
+  <path fill="url(#cover)" d="M20 26a10 10 0 0 1 10-10h68a10 10 0 0 1 10 10v8H20z"/>
+  <g fill="#F4F5F8"><rect x="34" y="8" width="6" height="18" rx="3"/><rect x="52" y="8" width="6" height="18" rx="3"/><rect x="70" y="8" width="6" height="18" rx="3"/><rect x="88" y="8" width="6" height="18" rx="3"/></g>
+  <g fill="#8B91A0"><rect x="34" y="50" width="60" height="5" rx="2.5"/><rect x="34" y="65" width="60" height="5" rx="2.5"/><rect x="34" y="80" width="40" height="5" rx="2.5"/></g>
+  <rect fill="#F57C14" x="34" y="95" width="24" height="5" rx="2.5"/>
+</svg>

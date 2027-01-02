@@ -4,6 +4,12 @@
 mod eye;
 mod film;
 mod frame;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod native;
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
 mod view;
 
 use kit::{Event, Win};

@@ -55,7 +55,7 @@ unsafe fn show(kind: Option<COMDLG_FILTERSPEC>, start: Option<HSTRING>) -> Resul
         None => FOS_PICKFOLDERS,
     };
     dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | wanted)?;
-    dialog.Show(Some(crate::worker::window()))?;
+    dialog.Show(Some(crate::worker::window().hwnd))?;
     let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
     let text = path.to_string();
     CoTaskMemFree(Some(path.0.cast()));

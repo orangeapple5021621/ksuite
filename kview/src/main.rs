@@ -6,6 +6,12 @@ mod files;
 mod film;
 mod gallery;
 mod load;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod native;
+#[cfg(not(windows))]
+#[path = "linux/mod.rs"]
+mod native;
 mod paint;
 mod place;
 mod view;

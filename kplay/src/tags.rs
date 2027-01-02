@@ -1,17 +1,13 @@
 //! What a song or film says about itself. Reading that takes a moment for each, so it is kept.
 
+use crate::native::read;
 use kit::Win;
 use std::collections::HashMap;
-use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
-use windows::core::*;
-use windows::Win32::Foundation::{HWND, PROPERTYKEY};
-use windows::Win32::Storage::EnhancedStorage::*;
-use windows::Win32::System::Com::StructuredStorage::{PropVariantToStringAlloc, PropVariantToUInt64};
-use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
-use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreFromParsingName, GPS_DEFAULT};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 /// Something was read.
@@ -37,27 +33,8 @@ pub fn name_of(path: &Path) -> String {
     number.map_or(name.into_owned(), |number| format!("Track {number}"))
 }
 
-pub fn read(path: &Path) -> Tags {
-    let store: Result<IPropertyStore> = unsafe { SHGetPropertyStoreFromParsingName(&HSTRING::from(path), None, GPS_DEFAULT) };
-    let Ok(store) = store else { return Tags::default() };
-    let text = |key: &PROPERTYKEY| unsafe {
-        let text = store.GetValue(key).and_then(|value| PropVariantToStringAlloc(&value)).ok()?;
-        let owned = text.to_string().ok();
-        CoTaskMemFree(Some(text.0.cast()));
-        owned.map(|text| text.trim().replace(['\t', '\n', '\r'], " "))
-    };
-    let number = |key: &PROPERTYKEY| unsafe { store.GetValue(key).and_then(|value| PropVariantToUInt64(&value)) }.unwrap_or(0);
-    Tags {
-        title: text(&PKEY_Title).unwrap_or_default(),
-        artist: text(&PKEY_Music_DisplayArtist).filter(|artist| !artist.is_empty()).or_else(|| text(&PKEY_Music_AlbumArtist)).unwrap_or_default(),
-        album: text(&PKEY_Music_AlbumTitle).unwrap_or_default(),
-        number: number(&PKEY_Music_TrackNumber) as u32,
-        length: Duration::from_nanos(number(&PKEY_Media_Duration).saturating_mul(100)),
-    }
-}
-
 fn stamp(path: &Path) -> Option<u64> {
-    std::fs::metadata(path).ok().map(|about| about.last_write_time() ^ about.file_size().rotate_left(40))
+    std::fs::metadata(path).ok().map(|about| kit::folder::changed(&about) ^ about.len().rotate_left(40))
 }
 
 type Known = HashMap<PathBuf, (u64, Tags)>;
@@ -155,6 +132,6 @@ mod tests {
 
     #[test]
     fn a_name_stands_in_for_a_title() {
-        assert_eq!((name_of(Path::new(r"C:\Songs\01 One.mp3")), name_of(Path::new("http://a/b"))), ("01 One".into(), "http://a/b".into()));
+        assert_eq!((name_of(Path::new("/Songs/01 One.mp3")), name_of(Path::new("http://a/b"))), ("01 One".into(), "http://a/b".into()));
     }
 }

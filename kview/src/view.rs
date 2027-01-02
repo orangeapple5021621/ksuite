@@ -147,7 +147,7 @@ pub struct Photos {
     slides: bool,
     strip: Spring,
     said: String,
-    full: Option<WINDOWPLACEMENT>,
+    full: Option<kit::window::Before>,
     plays: bool,
     awake: bool,
     maximised: bool,
@@ -426,7 +426,7 @@ impl Photos {
             self.kept.retain(|kept| kept.path != path);
             self.folder.lose();
             self.strip.jump(self.folder.at as f32);
-            self.say(win, "Moved to the Recycle Bin");
+            self.say(win, &format!("Moved to the {}", kit::folder::BIN));
             if self.all.is_some() {
                 self.gather(win);
             }

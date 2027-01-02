@@ -3,7 +3,6 @@
 use crate::film::Film;
 use crate::paint::{levels, Level};
 use kit::Win;
-use std::os::windows::fs::MetadataExt;
 use kpaint::files;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -32,7 +31,7 @@ impl Picture {
         let about = std::fs::metadata(path).map_err(|_| "This picture is not there any more".to_string())?;
         let found = files::look(path).map_err(|problem| problem.to_string())?;
         let whole = Level::new(found.w, found.h, found.px);
-        Ok(Self { path: path.into(), is_clear: whole.is_clear(), levels: levels(whole), film: Film::of(path), bytes: about.len(), changed: about.last_write_time() })
+        Ok(Self { path: path.into(), is_clear: whole.is_clear(), levels: levels(whole), film: Film::of(path), bytes: about.len(), changed: kit::folder::changed(&about) })
     }
 
     /// Clockwise by a quarter.

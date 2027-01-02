@@ -2,7 +2,8 @@
 //! (see `kfiles/src/host.rs`), so this is for the few that come another way, such as from administrators.
 
 use kpanel::ways::{lead, Way};
-use kpick::place::{path_of, Place};
+use kpick::item::path_of;
+use kpick::place::Place;
 use crate::{dialogs, snips, usurp};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
