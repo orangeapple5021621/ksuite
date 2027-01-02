@@ -111,7 +111,7 @@ fn listen(win: Win) {
     };
     ONCE.call_once(|| {
         std::thread::spawn(move || match way() {
-            Some(Way::Hyprland) => hypr::follow(|| ALL.into_iter().filter(|key| listens(*key).load(Relaxed)).for_each(bind)),
+            Some(Way::Hyprland) => hypr::follow(&["configreloaded"], || ALL.into_iter().filter(|key| listens(*key).load(Relaxed)).for_each(bind)),
             Some(Way::Plasma) => _ = plasma::follow(pressed).map_err(|error| eprintln!("Plasma tells of no keys: {error}")),
             Some(Way::Display) => _ = kit::tap::follow(pressed).map_err(|error| eprintln!("The display tells of no keys: {error}")),
             Some(Way::Cinnamon) | None => {}

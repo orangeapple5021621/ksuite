@@ -5,6 +5,7 @@ pub mod bin;
 pub mod carry;
 pub mod drives;
 pub mod engine;
+pub mod helper;
 pub mod library;
 pub mod listing;
 pub mod looks;

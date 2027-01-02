@@ -1,6 +1,6 @@
 //! Programs that start when somebody signs in, and whether they are switched on.
 
-use super::{apps, ini, places};
+use super::{apps, hypr, ini, places};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -97,9 +97,76 @@ pub fn remove(id: &str) {
     let _ = std::fs::remove_file(own().join(format!("{id}.desktop")));
 }
 
+/// As the bar is called everywhere.
+const BAR: &str = "ksuite-kshell";
+/// How the settings of Hyprland say that, those since 0.55 and those before.
+const LINES: [&str; 2] = [r#"hl.on("hyprland.start", function () hl.exec_cmd("ksuite-kshell") end)"#, "exec-once = ksuite-kshell"];
+
+/// Whether the bar starts with the desktop. Hyprland has no folder for that, only its settings.
+pub fn has_bar(bar: &str) -> bool {
+    if !hypr::is_here() {
+        return starts(bar);
+    }
+    starts_bar(&hypr::settings().and_then(|file| std::fs::read_to_string(file).ok()).unwrap_or_default())
+}
+
+/// Has the bar start with the desktop, or no longer. Says what somebody has to do by hand if that cannot be.
+pub fn set_bar(bar: &str, on: bool) -> Result<(), String> {
+    let cannot = |_| "That could not be written down.".to_string();
+    if !hypr::is_here() {
+        if on {
+            return add(BAR, "K Suite", bar).map_err(cannot);
+        }
+        remove(BAR);
+        return Ok(());
+    }
+    let file = hypr::settings().ok_or("Hyprland has no settings of your own yet.")?;
+    let text = std::fs::read_to_string(&file).map_err(cannot)?;
+    let is_new = file.extension().is_some_and(|ending| ending == "lua");
+    let new = with_bar(&text, LINES[!is_new as usize], on);
+    if starts_bar(&new) != on {
+        return Err(format!("You have written that into {} yourself. Take {BAR} out there.", file.display()));
+    }
+    std::fs::write(file, new).map_err(cannot)
+}
+
+fn starts_bar(settings: &str) -> bool {
+    let is_note = |line: &str| line.starts_with("--") || line.starts_with('#');
+    settings.lines().map(str::trim).filter(|line| !is_note(line)).any(|line| line.contains(BAR) && !line.contains(&format!("{BAR} --")))
+}
+
+fn with_bar(settings: &str, line: &str, on: bool) -> String {
+    if !on {
+        return settings.split_inclusive('\n').filter(|own| own.trim() != line).collect();
+    }
+    if starts_bar(settings) {
+        return settings.into();
+    }
+    // Nothing may follow a `return`.
+    if settings.lines().any(|own| own.starts_with("return")) {
+        return format!("{line}\n{settings}");
+    }
+    let end = if settings.is_empty() || settings.ends_with('\n') { "" } else { "\n" };
+    format!("{settings}{end}{line}\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_goes_into_the_settings_of_hyprland_and_out_again() {
+        let [new, old] = LINES;
+        for (settings, line) in [("hl.config({})", new), ("", new), ("monitor = ,preferred,auto,1\n", old)] {
+            let with = with_bar(settings, line, true);
+            assert!(!starts_bar(settings) && starts_bar(&with) && with_bar(&with, line, true) == with, "{settings}");
+            assert_eq!(with_bar(&with, line, false).trim_end(), settings.trim_end());
+        }
+        assert_eq!(with_bar("local a = 1\nreturn a\n", new, true), format!("{new}\nlocal a = 1\nreturn a\n"));
+        let own = "hl.on(\"hyprland.start\", function ()\n  hl.exec_cmd(\"ksuite-kshell\")\nend)\n";
+        assert!(starts_bar(own) && with_bar(own, new, false) == own, "what somebody wrote is left alone");
+        assert!(!starts_bar("-- ksuite-kshell\nbind = ALT, S, exec, ksuite-kshell --toggle\n# exec-once = ksuite-kshell\n"));
+    }
 
     #[test]
     fn what_starts_is_switched_for_one_user() {

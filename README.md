@@ -387,6 +387,8 @@ stay on. It is off after installing.
 - Alt+Tab shows an icon for every open window, the last used first. Letting go within 60 ms switches without
   showing the panel. `alt tab = no` in `settings.txt` gives Windows' own back, which also still appears over
   programs that run as administrator, because Windows hides their keys from everyone else.
+- The bar shows the battery of a laptop (`kshell/src/battery.rs`), red from 20% on. Where nothing else warns, it does at 20% and at 7%.
+  Parts that the bar got later are put into an older `settings.txt` once (`kshell/src/parts.rs`), so one that is taken out stays out.
 - The lock in the bar is Mullvad: closed while connected, faint and open while not, red while Mullvad blocks
   the internet. A click connects or disconnects, a right-click opens Mullvad's window. It only asks Mullvad
   when the network changes. Remove the word `mullvad` from `settings.txt` to hide it.

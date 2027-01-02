@@ -1,4 +1,5 @@
-//! Says once that a newer version of the suite is there. This runs as a program of its own, so nothing of it stays.
+//! Says once that a newer version of the suite is there, in a program of its own, so nothing of it stays. Other warnings
+//! of the bar are here as well.
 
 use kit::bus::{Bus, Value};
 use kit::{keep, newer};
@@ -35,6 +36,15 @@ pub fn look() {
             let _ = kit::begin(Command::new(settings).arg("newest").env("XDG_ACTIVATION_TOKEN", pass));
         }
     }
+}
+
+/// Says something that nobody may miss. It stays until somebody has seen it.
+pub fn warn(title: &str, words: &str) -> Result<()> {
+    const CRITICAL: Value = Value::Byte(2);
+    const FOR_GOOD: i32 = 0;
+    let about = Value::options([("desktop-entry", "ksuite-kshell".into()), ("urgency", CRITICAL)]);
+    Bus::session()?.ask(NAME, PATH, NAME, "Notify", &["K Suite".into(), 0u32.into(), "battery-caution".into(), title.into(), words.into(), Value::texts([]), about, FOR_GOOD.into()])?;
+    Ok(())
 }
 
 /// Waits until the notice is gone. If it was clicked, this is what lets a window come to the front.

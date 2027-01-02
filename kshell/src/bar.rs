@@ -3,7 +3,8 @@
 use crate::flyout::Kind;
 use crate::status::{self, Order, Reader, Status};
 use crate::vpn::{self, Tunnel};
-use crate::{notices, spawn, volume};
+use crate::{battery, notices, spawn, volume};
+use kit::battery::Battery;
 use kit::settings::Settings;
 use kit::{rgba, scale, theme, Align, Button, Canvas, Event, Magnet, Rect, Spring, Style, Text, View, Win};
 use std::cell::RefCell;
@@ -31,9 +32,13 @@ enum Part {
     Wallpaper,
     Tray,
     Mullvad,
+    Battery,
     Volume,
     Bell,
     Power,
+    Workspaces,
+    /// One of them.
+    Workspace(usize),
 }
 
 #[cfg(not(windows))]
@@ -48,7 +53,7 @@ pub use native::close_all;
 #[cfg(not(windows))]
 pub use native::look_again;
 
-const PARTS: [(&str, Part); 14] = [
+const PARTS: [(&str, Part); 16] = [
     ("home", Part::Home),
     ("search", Part::Search),
     ("browser", Part::Browser),
@@ -60,9 +65,11 @@ const PARTS: [(&str, Part); 14] = [
     ("wallpaper", Part::Wallpaper),
     ("tray", Part::Tray),
     ("mullvad", Part::Mullvad),
+    ("battery", Part::Battery),
     ("volume", Part::Volume),
     ("bell", Part::Bell),
     ("power", Part::Power),
+    ("workspaces", Part::Workspaces),
 ];
 
 /// The user's settings for the bar, in the form it draws with.
@@ -185,11 +192,13 @@ pub struct Bar {
     alarms: crate::alarms::Watch,
     ticks: u32,
     own: native::Own,
+    spaces: Vec<native::Space>,
 }
 
 /// Creates a bar on every screen. `menu` is the Start menu's window.
 pub fn create(menu: Win) -> Result<Shared> {
     let flyout = crate::flyout::create()?;
+    crate::parts::add_later_ones();
     let settings = Settings::load();
     let look = Look::new(&settings);
     let hub = Rc::new(RefCell::new(Hub {
@@ -209,6 +218,7 @@ pub fn create(menu: Win) -> Result<Shared> {
     if look.shows(Part::Mullvad) {
         vpn::watch(first);
     }
+    battery::watch(native::warn_of_battery);
     if hub.borrow().shows_notices() {
         notices::start(&hub)?;
         // Who shows notifications also shows how loud it is.
@@ -232,7 +242,16 @@ pub fn volume_glyph(status: &Status) -> &'static str {
 
 impl Bar {
     fn new(hub: Shared, look: Look, leads: bool) -> Self {
-        Self { hub, look, text: Text::new(), zones: Vec::new(), magnet: Magnet::default(), backdrop: Vec::new(), looking: false, leads, alarms: Default::default(), ticks: 0, own: Default::default() }
+        Self { hub, look, text: Text::new(), zones: Vec::new(), magnet: Magnet::default(), backdrop: Vec::new(), looking: false, leads, alarms: Default::default(), ticks: 0, own: Default::default(), spaces: Vec::new() }
+    }
+
+    /// A part that stands for several takes its turn with each of them.
+    fn parts(&self, side: usize) -> Vec<Part> {
+        let each = |part: &Part| match part {
+            Part::Workspaces => (0..self.spaces.len()).map(Part::Workspace).collect(),
+            part => vec![*part],
+        };
+        self.look.sides[side].iter().flat_map(each).collect()
     }
 
     fn content(&mut self, part: Part, status: &Status) -> (Option<(&'static str, Style)>, String) {
@@ -258,17 +277,24 @@ impl Bar {
                 Tunnel::Off | Tunnel::Blocked => (icon("\u{E785}"), String::new()),
                 Tunnel::Moving | Tunnel::On => (icon("\u{E72E}"), String::new()),
             },
+            Part::Battery => match &status.battery {
+                Some(battery) => (icon(battery.sign()), format!("{}%", battery.full)),
+                None => (None, String::new()),
+            },
             Part::Volume => (icon(volume_glyph(status)), String::new()),
             Part::Bell if !native::has_bell() => (None, String::new()),
             Part::Bell => (icon(if status.quiet { "\u{E708}" } else { "\u{F2A5}" }), String::new()),
             Part::Power => (icon("\u{E712}"), String::new()),
+            Part::Workspaces => (None, String::new()),
+            Part::Workspace(i) => (None, self.text.fit(self.spaces[i].name(), label, 140.0)),
         }
     }
 
     fn layout(&mut self, width: f32) {
         let status = self.hub.borrow().status.clone();
         let mut old = std::mem::take(&mut self.zones);
-        for (side, parts) in self.look.sides.clone().into_iter().enumerate() {
+        self.spaces = self.own.spaces();
+        for (side, parts) in [0, 1, 2].map(|side| self.parts(side)).into_iter().enumerate() {
             let first = self.zones.len();
             let mut x = 0.0;
             for part in parts {
@@ -412,6 +438,9 @@ impl Bar {
                 catch_up(&self.hub);
             }
             (Part::Power, _) => self.fly(win, Kind::Power, area),
+            (Part::Battery, _) => native::open_power_settings(win),
+            (Part::Workspace(i), _) => self.spaces[i].show(),
+            (Part::Workspaces, _) => {}
         }
     }
 
@@ -486,13 +515,18 @@ impl Bar {
         c.clear(rgba(0, 0));
         let mut moving = self.magnet.step(dt, self.look.damping);
         let swollen = self.swell();
-        let (tunnel, unseen) = { let hub = self.hub.borrow(); (hub.status.tunnel, hub.status.unseen) };
+        let (tunnel, unseen, is_low) = {
+            let Hub { status, .. } = &*self.hub.borrow();
+            (status.tunnel, status.unseen, status.battery.is_some_and(|battery| battery.is_low()))
+        };
         for (zone, (icon, text, start)) in self.zones.iter_mut().zip(swollen) {
             moving |= zone.pressed.step(dt, 0.20, 0.7);
             let ink = if zone.dark_ink { rgba(0x1D1D1F, 235) } else { rgba(0xFFFFFF, 242) };
             let ink = match (zone.part, tunnel) {
                 (Part::Mullvad, Tunnel::Blocked) => theme::danger(),
                 (Part::Mullvad, Tunnel::Off | Tunnel::Moving) => ink.fade(0.5),
+                (Part::Battery, _) if is_low => theme::danger(),
+                (Part::Workspace(i), _) if !self.spaces[i].is_shown() => ink.fade(0.5),
                 _ => ink,
             };
             // Fully clear pixels let clicks through, so parts keep an invisible trace.
@@ -531,6 +565,7 @@ pub fn sample() -> Shared {
         unseen: 2,
         quiet: false,
         programs: 3,
+        battery: Some(Battery { full: 64, is_plugged_in: false }),
     };
     let nowhere = Win { hwnd: HWND::default() };
     let hub = Hub { settings: Settings::default(), reader: Reader::default(), status, long_clock: false, bars: Vec::new(), flyout: nowhere, menu: nowhere };

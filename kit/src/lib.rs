@@ -11,6 +11,7 @@ pub mod art;
 #[cfg(windows)]
 pub mod awake;
 pub mod base64;
+pub mod battery;
 pub mod canvas;
 #[cfg(windows)]
 mod clicks;

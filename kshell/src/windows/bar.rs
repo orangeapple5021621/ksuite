@@ -26,6 +26,29 @@ pub struct Own {
     docks: [i32; 3],
 }
 
+/// Windows' desktops have places of their own, and nobody makes one of these.
+pub enum Space {}
+
+impl Space {
+    pub fn name(&self) -> &str {
+        match *self {}
+    }
+
+    pub fn is_shown(&self) -> bool {
+        match *self {}
+    }
+
+    pub fn show(&self) {
+        match *self {}
+    }
+}
+
+impl Own {
+    pub fn spaces(&self) -> Vec<Space> {
+        Vec::new()
+    }
+}
+
 impl Default for Own {
     fn default() -> Self {
         Self { in_game: false, renewed: Instant::now(), docks: [0; 3] }
@@ -104,6 +127,18 @@ pub fn open_task_manager(_: Win) {
 
 pub fn has_bell() -> bool {
     true
+}
+
+pub fn open_power_settings(_: Win) {
+    spawn(&["--open", "ms-settings:powersleep", "open"]);
+}
+
+/// Explorer sees to this itself, as long as it is there.
+pub fn warn_of_battery(battery: Battery) {
+    if crate::keys::is_alone() {
+        let (title, words) = crate::battery::words(battery);
+        let _ = crate::arrivals::tell("battery", &title, words, "ksuite:power", "Power");
+    }
 }
 
 pub fn open_their_notices() {

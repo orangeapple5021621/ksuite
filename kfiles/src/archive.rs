@@ -2,7 +2,7 @@
 
 use crate::folder::{date_of, Entry};
 use crate::native::IGNORES_CASE;
-use crate::native::library::{self, harmless, Extras, Writer, CANNOT};
+use crate::native::library::{self, harmless, Extras, Writer};
 use crate::plan;
 use crate::progress::Progress;
 use kit::Dialog;
@@ -80,12 +80,12 @@ fn is_among(file: &Path, endings: &[&str]) -> bool {
 
 /// Whether opening it shows what is inside.
 pub fn opens(file: &Path) -> bool {
-    (is_among(file, &ENDINGS) || is_among(file, &SINGLE)) && !is_among(file, CANNOT)
+    (is_among(file, &ENDINGS) || is_among(file, &SINGLE)) && library::can(file)
 }
 
 /// Whether it can be looked into.
 pub fn knows(file: &Path) -> bool {
-    opens(file) || is_among(file, &OTHERS) && !is_among(file, CANNOT)
+    opens(file) || is_among(file, &OTHERS) && library::can(file)
 }
 
 /// Holds one file only, without a name of its own.

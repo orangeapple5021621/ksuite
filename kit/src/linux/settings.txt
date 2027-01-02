@@ -1,10 +1,10 @@
 ; Look and layout of the bar and the apps. Save this file and the bar updates by itself.
 
 ; What the bar shows, in order. Remove a word to hide it, or move it to another side.
-; Words: home search browser cpu memory gpu clock media wallpaper tray mullvad volume bell power
-left = home search browser cpu memory
+; Words: home workspaces search browser cpu memory gpu clock media wallpaper tray mullvad battery volume bell power
+left = home workspaces search browser cpu memory
 center = clock
-right = media wallpaper tray mullvad volume bell power
+right = media wallpaper tray mullvad battery volume bell power
 
 ; Sizes in pixels
 height = 36

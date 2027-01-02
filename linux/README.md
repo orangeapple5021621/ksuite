@@ -45,8 +45,8 @@ that, and takes them out again when it is switched off or closed. Switch them of
 
 ### Hyprland
 
-Hyprland has no list of programs that start by themselves, so the bar goes into its settings. From 0.55 on that is
-`~/.config/hypr/hyprland.lua`:
+Hyprland has no list of programs that start by themselves, so the bar goes into its settings. "Start it with the desktop" in the bar
+writes the first line there, and takes it out again. From 0.55 on that is `~/.config/hypr/hyprland.lua`:
 
 ```lua
 hl.on("hyprland.start", function () hl.exec_cmd("ksuite-kshell") end)
@@ -63,7 +63,7 @@ layerrule = ignorealpha 0.5, ksuite
 
 (0.53 and 0.54 write the two rules as `layerrule = blur on, match:namespace ksuite` and `layerrule = ignore_alpha 0.5, match:namespace ksuite`.)
 The second part is only for the blur behind Start and the cards. The bar takes Super and Print by itself, unless the settings already have
-something on them. To have them on other keys, switch that off in the bar and bind `ksuite-kshell --toggle` and `ksuite-ksnip`. What
+something on them, and shows the workspaces of its screen: a click goes there. To have the two on other keys, switch that off in the bar and bind `ksuite-kshell --toggle` and `ksuite-ksnip`. What
 Settings changes about the screens lasts until Hyprland reads its settings again; it shows the line that keeps it.
 
 ### KDE
@@ -98,10 +98,12 @@ GNOME on Wayland lets no program have a bar, and asks with a window of its own b
 - Scan drives every scanner that [SANE](http://www.sane-project.org) knows, through its `scanimage` (`sane-utils` on Mint, `sane` on Arch).
 - The Player reads MP3, AAC, FLAC, Vorbis, WAV and AIFF by itself. Films, Opus, WMA and AC3 need the program `ffmpeg`, which Mint and Arch
   have under that name.
+- Files opens RAR archives and disc images (ISO) with the `bsdtar` or the `7z` that is installed. Arch always has `bsdtar`; on Mint it is in
+  `libarchive-tools`. Without either they open with the program that the desktop has for them.
 - The Recorder writes FLAC files, which lose nothing and which every player reads.
 - Networks need NetworkManager, Bluetooth needs BlueZ, and sound PulseAudio or PipeWire with its stand-in for it. Mint has all of them.
-- The colours and the text of the bar: right-click the button on the left, "This bar", "Customise".
-- Not there yet: pictures in HEIC and AVIF, RAR and ISO archives, films of the screen, moving wallpapers, MIDI, audio CDs, and typing Japanese, Chinese and
+- The colours and the text of the bar, and what it shows: right-click the button on the left, "This bar", "Customise".
+- Not there yet: pictures in HEIC and AVIF, films of the screen, moving wallpapers, MIDI, audio CDs, and typing Japanese, Chinese and
   others through an input method. An area for a picture cannot reach across two screens on Wayland.
 - It was tried on Debian 13 with KDE, on Wayland and on X11. Mint and Hyprland were written after their source code and documentation,
   but nobody has used it there yet. Please say what does not work.

@@ -2,12 +2,14 @@
 
 mod alarms;
 mod bar;
+mod battery;
 mod clocks;
 mod finder;
 mod flyout;
 mod hunt;
 mod level;
 mod notices;
+mod parts;
 mod roll;
 mod start;
 mod status;
@@ -49,6 +51,9 @@ mod news;
 #[cfg(not(windows))]
 #[path = "linux/players.rs"]
 mod players;
+#[cfg(not(windows))]
+#[path = "linux/spaces.rs"]
+mod spaces;
 
 #[cfg(windows)]
 mod adopt;

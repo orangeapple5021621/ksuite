@@ -2,9 +2,11 @@
 //! and then.
 
 use super::*;
-use crate::{apps, keys};
+use crate::{apps, keys, spaces};
+use kit::battery::Battery;
+pub use kit::hypr::Space;
 use kit::popup::{self, Item, Mark};
-use kit::window::{monitor_under, screens};
+use kit::window::{monitor_under, name_of, screens};
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime};
 use windows::core::GUID;
@@ -18,12 +20,21 @@ pub struct Own {
     seen: Option<(PathBuf, Option<SystemTime>)>,
     /// When it was last time to ask for a newer version of the suite.
     asked: Option<Instant>,
+    screen: String,
+}
+
+impl Own {
+    pub fn spaces(&self) -> Vec<Space> {
+        spaces::on(&self.screen)
+    }
 }
 
 pub fn raise(hub: &Shared, look: &Look) -> Result<()> {
     for (i, screen) in screens().into_iter().enumerate() {
         let screen = monitor_under(POINT { x: (screen.left + screen.right) / 2, y: (screen.top + screen.bottom) / 2 });
-        let bar = Win::overlay("kshell bar", WS_EX_NOACTIVATE, Box::new(Bar::new(hub.clone(), look.clone(), i == 0)))?;
+        let mut view = Bar::new(hub.clone(), look.clone(), i == 0);
+        view.own.screen = name_of(screen.area).unwrap_or_default();
+        let bar = Win::overlay("kshell bar", WS_EX_NOACTIVATE, Box::new(view))?;
         hub.borrow_mut().bars.push(bar);
         BARS.with_borrow_mut(|bars| bars.push(bar));
         bar.claim_top(screen.area, (look.height as f32 * screen.scale).round() as i32);
@@ -34,6 +45,9 @@ pub fn raise(hub: &Shared, look: &Look) -> Result<()> {
         return Err("there is no screen".into());
     }
     kit::tasks::watch(|| ());
+    if look.shows(Part::Workspaces) {
+        spaces::watch(&hub.borrow().bars);
+    }
     hub.borrow_mut().refresh();
     Ok(())
 }
@@ -51,7 +65,19 @@ pub fn open_task_manager(win: Win) {
     apps::open_task_manager(win);
 }
 
+pub fn open_power_settings(win: Win) {
+    apps::open_page(win, "power");
+}
+
 pub fn open_their_notices() {}
+
+/// Every large desktop sees to this itself.
+pub fn warn_of_battery(battery: Battery) {
+    if !kit::looks::has_own_menu() {
+        let (title, words) = crate::battery::words(battery);
+        let _ = crate::news::warn(&title, words);
+    }
+}
 
 /// The bell of another desktop leads nowhere.
 pub fn has_bell() -> bool {
@@ -105,16 +131,19 @@ impl Bar {
     }
 
     pub fn system(&mut self, win: Win, event: Event) {
-        if let Event::User(WM_SETTINGCHANGE, ..) = event {
-            self.look_behind(win);
+        match event {
+            Event::User(WM_SETTINGCHANGE, ..) => self.look_behind(win),
+            Event::User(spaces::CHANGED, ..) => win.redraw(),
+            _ => {}
         }
     }
 
     pub fn places(&self, win: Win, area: Rect) {
         let entry = |id, name: &str, glyph| Item::new(id, name).glyph(glyph);
         let menu = self.hub.borrow().menu;
-        let (starts, listens) = (starts_with_desktop(), keys::ALL.map(keys::is_on));
-        let own = vec![
+        let own = crate::entry::own().display().to_string();
+        let (starts, listens) = (kit::startup::has_bar(&own), keys::ALL.map(keys::is_on));
+        let bar = vec![
             Item::new(8, "Start it with the desktop").mark(Mark::Tick, starts),
             Item::new(9, "Super key opens Start").mark(Mark::Tick, listens[0]).off(!keys::can_take(keys::Key::Super)),
             Item::new(11, "Print key takes a picture").mark(Mark::Tick, listens[1]).off(!keys::can_take(keys::Key::Print)),
@@ -130,14 +159,18 @@ impl Bar {
             Item::line(),
             entry(5, "Task Manager", "\u{E9D9}"),
             entry(6, "Settings", "\u{E713}"),
-            entry(0, "This bar", "\u{E90E}").with(own),
+            entry(0, "This bar", "\u{E90E}").with(bar),
         ];
         const FOLDERS: [&GUID; 4] = [&FOLDERID_Profile, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures];
         match popup::show(win, win.screen(area.x, self.look.height as f32), items) {
             Some(5) => apps::open_task_manager(win),
             Some(6) => apps::open_settings(win),
             Some(7) => kit::open(&kit::settings::path().to_string_lossy()),
-            Some(8) => start_with_desktop(!starts),
+            Some(8) => {
+                if let Err(why) = kit::startup::set_bar(&own, !starts) {
+                    kit::Dialog::new("The bar cannot change that", why).ask(Some(win));
+                }
+            }
             Some(9) => keys::switch(menu, keys::Key::Super, !listens[0]),
             Some(11) => keys::switch(menu, keys::Key::Print, !listens[1]),
             Some(10) => menu.post(crate::QUIT, 0, 0),
@@ -160,22 +193,6 @@ impl Bar {
             Some((_, command)) => browser.start_for(command, pass.as_deref()),
             None => browser.start(&[], pass.as_deref()),
         };
-    }
-}
-
-/// As its entry in the folder for that is called.
-const ENTRY: &str = "ksuite-kshell";
-
-/// Hyprland and its relatives have no such folder. There it goes into their settings by hand.
-fn starts_with_desktop() -> bool {
-    kit::startup::starts(&crate::entry::own().display().to_string())
-}
-
-fn start_with_desktop(on: bool) {
-    if on {
-        let _ = kit::startup::add(ENTRY, "K Suite", &crate::entry::own().display().to_string());
-    } else {
-        kit::startup::remove(ENTRY);
     }
 }
 

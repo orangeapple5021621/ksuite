@@ -205,6 +205,10 @@ pub fn open_settings(win: Win) {
     open_one(win, BASICS[1]);
 }
 
+pub fn open_page(win: Win, page: &str) {
+    open(win, &format!("{PAGE}{page}"));
+}
+
 /// The program that opens websites.
 pub fn browser() -> Option<Known> {
     ["x-scheme-handler/https", "text/html"].iter().find_map(|kind| kit::defaults::of(kind).into_iter().next())

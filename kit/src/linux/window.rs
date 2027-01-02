@@ -584,7 +584,7 @@ pub fn place_on(name: &str) -> Option<POINT> {
 }
 
 /// What the display calls the screen at this area, where it has names for them.
-pub(crate) fn name_of(area: Rect) -> Option<String> {
+pub fn name_of(area: Rect) -> Option<String> {
     on_screen(|screen| screen.name_of(area)).flatten()
 }
 

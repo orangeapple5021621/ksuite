@@ -23,7 +23,7 @@ E793 brightness_high|E799 ratio_one_to_one|E7A1 circle_half_fill|E7A6 arrow_redo
 E7AD arrow_rotate_clockwise|E7B3 eye|E7B8 archive|E7BA warning|E7C2 arrow_move|E7C3 document|E7C4 window_multiple
 E7C9 cursor_hover|E7EF window_shield|E7F0 closed_caption|E7F4 desktop|E7F8 laptop|E7FC games|E809 table_simple
 E80A table|E80F home|E81C history|E81E layer|E823 clock|E838 folder_open|E839 router
-E83E battery_charge|E840 pin|E88E usb_stick|E892 previous|E893 next|E895 arrow_sync|E89A book_open|E89E window_new
+E83E battery_charge_9|E840 pin|E88E usb_stick|E892 previous|E893 next|E895 arrow_sync|E89A book_open|E89E window_new
 E8A0 panel_left|E8A3 zoom_in|E8A7 open|E8AB arrow_swap|E8AC rename|E8AF remote|E8B0 cursor_click|E8B1 arrow_shuffle
 E8B2 filmstrip|E8B3 select_all_on|E8B7 folder|E8B9 image|E8BB dismiss|E8C1 translate|E8C6 cut|E8C7 payment
 E8C8 copy|E8CB arrow_sort|E8D2 text_font|E8D3 text_color|E8D7 key|E8DB text_italic|E8DC text_underline
@@ -49,6 +49,9 @@ E8FF scan_dash|E90A comment|E917 clock|E928 fingerprint|E958 cd|E95B headset|E97
 E9D5 task_list_ltr|EA39 dismiss_circle|EA80 lightbulb|EA86 puzzle_piece|EA90 document_pdf|EBC6 desktop_arrow_right
 EC54 mic_prohibited|ED14 qr_code|EEA1 memory|F08C dark_theme|F0E2 grid|F2A5 alert|F3B1 sign_out|F407 screenshot
 F408 lasso|F781 mic_off|F847 arrow_eject
+E850 battery_0|E851 battery_1|E852 battery_2|E853 battery_3|E854 battery_4|E855 battery_5|E856 battery_6|E857 battery_7
+E858 battery_8|E859 battery_9|E85A battery_charge_0|E85B battery_charge_1|E85C battery_charge_2|E85D battery_charge_3
+E85E battery_charge_4|E85F battery_charge_5|E860 battery_charge_6|E861 battery_charge_7|E862 battery_charge_8|EA93 battery_charge_10
 """
 # The set leaves more room around its drawings than Windows does.
 LARGER = 1.2

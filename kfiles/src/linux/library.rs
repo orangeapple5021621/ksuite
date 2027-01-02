@@ -1,5 +1,6 @@
 //! Reads and writes archives of every kind that a library in Rust knows.
 
+use super::helper;
 use crate::archive::{Flow, Item, Kind, Trouble, PIECE};
 use crate::folder::EPOCH;
 use flate2::write::GzEncoder;
@@ -13,8 +14,17 @@ use windows::Win32::Foundation::SYSTEMTIME;
 use zip::write::FullFileOptions;
 use zip::{AesMode, CompressionMethod, ExtraField, ZipArchive, ZipReadOptions, ZipWriter};
 
-/// What nobody can open without the library of somebody else.
-pub const CANNOT: &[&str] = &["rar", "cbr", "iso"];
+/// What only programs of others can open.
+const FOREIGN: [&str; 3] = ["rar", "cbr", "iso"];
+
+fn is_foreign(file: &Path) -> bool {
+    file.extension().is_some_and(|ending| FOREIGN.iter().any(|known| ending.eq_ignore_ascii_case(known)))
+}
+
+/// Whether an archive of this kind can be opened here.
+pub fn can(file: &Path) -> bool {
+    !is_foreign(file) || helper::reads(file)
+}
 
 const KIND: u32 = 0o170_000;
 const LINK: u32 = 0o120_000;
@@ -25,14 +35,14 @@ fn ticks(seconds: i64) -> u64 {
     if seconds > 0 { (seconds as u64 + EPOCH) * 10_000_000 } else { 0 }
 }
 
-fn damaged(why: impl ToString) -> Trouble {
+pub fn damaged(why: impl ToString) -> Trouble {
     Trouble::Damaged(why.to_string())
 }
 
 /// What somebody hears about each item, and how its bytes are had.
-type Visit<'a> = dyn FnMut(Item, &mut Flow) -> Result<bool, Trouble> + 'a;
+pub type Visit<'a> = dyn FnMut(Item, &mut Flow) -> Result<bool, Trouble> + 'a;
 
-fn flow(from: &mut dyn Read, visit: &mut Visit, item: Item) -> Result<bool, Trouble> {
+pub fn flow(from: &mut dyn Read, visit: &mut Visit, item: Item) -> Result<bool, Trouble> {
     visit(item, &mut |into| from.read(into).map_err(damaged))
 }
 
@@ -45,6 +55,8 @@ pub fn each(file: &Path, is_single: bool, password: Option<&str>, visit: &mut Vi
         [b'P', b'K', ..] => each_in_zip(open, password, visit),
         [b'7', b'z', 0xBC, 0xAF, ..] => each_in_seven(open, password, visit),
         [b'M', b'S', b'C', b'F', ..] => each_in_cabinet(open, visit),
+        [b'R', b'a', b'r', b'!', ..] => helper::each(file, password, visit),
+        _ if is_foreign(file) => helper::each(file, password, visit),
         _ if is_single => {
             let item = Item { modified: changed(&open.metadata()?), ..Item::default() };
             let mut plain = unpacked(open, &head[..long], file)?;
@@ -73,6 +85,8 @@ pub fn list(file: &Path, is_single: bool) -> Result<Vec<Item>, Trouble> {
             let archive = seven.archive();
             all.extend(archive.files.iter().enumerate().map(|(number, entry)| Item { locked: archive.is_file_encrypted(number), ..in_seven(entry) }));
         }
+        b"Ra" => return helper::list(file),
+        _ if is_foreign(file) => return helper::list(file),
         _ => each(file, is_single, None, &mut |item, _| {
             all.push(item);
             Ok(true)
@@ -133,7 +147,7 @@ impl Read for Frames {
     }
 }
 
-fn each_in_tar(file: Box<dyn Read>, visit: &mut Visit) -> Result<(), Trouble> {
+pub fn each_in_tar(file: Box<dyn Read>, visit: &mut Visit) -> Result<(), Trouble> {
     let mut tar = tar::Archive::new(file);
     for entry in tar.entries().map_err(damaged)? {
         let mut entry = entry.map_err(damaged)?;
@@ -184,7 +198,7 @@ fn in_zip<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Item {
 }
 
 /// A moment as the clocks here show it.
-fn here(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> Option<u64> {
+pub fn here(year: u16, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> Option<u64> {
     let time = SYSTEMTIME { wYear: year, wMonth: month as u16, wDay: day as u16, wHour: hour as u16, wMinute: minute as u16, wSecond: second as u16, ..Default::default() };
     kit::hours::at(&time).map(|at| ticks(at as i64 / 1000))
 }

@@ -11,10 +11,12 @@ const PROFILES: [(&str, &str); 2] = [("org.freedesktop.UPower.PowerProfiles", "/
 pub fn read() -> Vec<Group> {
     let more = ["systemsettings kcm_powerdevilprofilesconfig", "cinnamon-settings power", "gnome-control-center power", "xfce4-power-manager-settings", "mate-power-preferences"];
     let Ok(mut bus) = Bus::system() else { return Vec::new() };
-    let batteries = batteries(&mut bus);
-    let mains = Row::value("\u{E945}", "This PC has no battery", "");
+    let mut batteries = batteries(&mut bus);
+    if batteries.is_empty() {
+        batteries.push(plain_battery().unwrap_or_else(|| Row::value("\u{E945}", "This PC has no battery", "")));
+    }
     vec![
-        Group::new("", if batteries.is_empty() { vec![mains] } else { batteries }),
+        Group::new("", batteries),
         Group::new("Speed", profile(&mut bus).into_iter().collect()),
         Group::new("More", beyond("\u{E708}", "When the screen goes dark and the PC sleeps", &more).into_iter().collect()),
     ]
@@ -40,6 +42,13 @@ fn batteries(bus: &mut Bus) -> Vec<Row> {
         }
         Some(Row::meter("\u{E83E}", name, full, percent(full)).note(note.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")))
     }).collect()
+}
+
+/// What the kernel tells where nothing else does, as on a small Hyprland.
+fn plain_battery() -> Option<Row> {
+    let battery = kit::battery::read()?;
+    let full = battery.full as f32 / 100.0;
+    Some(Row::meter(battery.sign(), "Battery", full, percent(full)).note(if battery.is_plugged_in { "Plugged in" } else { "" }))
 }
 
 fn state(state: i64, to_empty: i64, to_full: i64) -> String {

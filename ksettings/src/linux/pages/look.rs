@@ -10,8 +10,6 @@ use kpick::files::Wish;
 use std::process::Command;
 
 const ACCENTS: [u32; 8] = [0xFF7A1A, 0xE5392F, 0xE8447A, 0x9B51E0, 0x2F6FED, 0x12A5B8, 0x2BA84A, 0x3A3A3C];
-/// The entry of the bar among what starts by itself.
-const BAR: (&str, &str) = ("ksuite-kshell", "K Suite");
 
 pub fn read() -> Vec<Group> {
     let more = ["systemsettings kcm_lookandfeel", "cinnamon-settings themes", "gnome-tweaks", "xfce4-appearance-settings", "mate-appearance-properties", "nwg-look", "lxappearance"];
@@ -36,7 +34,7 @@ fn bar() -> Vec<Row> {
     if !has_strips() {
         return vec![Row::value("\u{E90E}", "There is no bar on this desktop", "").note("It does not let programs have one. GNOME on Wayland is such a one")];
     }
-    let starts = startup::starts(&bar);
+    let starts = startup::has_bar(&bar);
     let told = |words: &'static [&'static str]| {
         let bar = bar.clone();
         move || _ = kit::begin(Command::new(&bar).args(words))
@@ -55,9 +53,8 @@ fn bar() -> Vec<Row> {
     let rows = vec![
         Row::button("\u{E90E}", "Bar and Start", "Show", show).note("On top of the screen"),
         Row::switch("\u{E768}", "Start the bar with the desktop", starts, move |on| {
-            let done = if on { startup::add(BAR.0, BAR.1, &own).is_ok() } else { startup::remove(BAR.0); true };
-            if !done {
-                complain("That could not be written down");
+            if let Err(why) = startup::set_bar(&own, on) {
+                complain(&why);
             }
         }),
         key("\u{E765}", "Super key opens Start", "super", &["--super", "on"], &["--super", "off"]).note("The key with the sign of Windows or a command sign on it"),

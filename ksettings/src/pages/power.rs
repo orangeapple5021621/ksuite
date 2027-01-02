@@ -59,10 +59,7 @@ pub fn at_hand() -> Vec<Row> {
 
 /// How full the battery is, or None if there is none.
 pub fn battery() -> Option<f32> {
-    let mut status = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
-    let is_there = status.BatteryFlag & 128 == 0 && status.BatteryFlag != 255;
-    is_there.then(|| status.BatteryLifePercent.min(100) as f32 / 100.0)
+    kit::battery::read().map(|battery| battery.full as f32 / 100.0)
 }
 
 /// A setting of the plan in use, on mains power.

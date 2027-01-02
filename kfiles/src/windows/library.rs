@@ -80,8 +80,10 @@ library! {
 
 static LIBRARY: LazyLock<Option<Library>> = LazyLock::new(Library::load);
 
-/// Everything in an archive that this cannot open.
-pub const CANNOT: &[&str] = &[];
+/// Whether an archive of this kind can be opened here.
+pub fn can(_: &Path) -> bool {
+    true
+}
 
 fn library() -> Result<&'static Library, Trouble> {
     LIBRARY.as_ref().ok_or_else(|| Trouble::Damaged("Windows' library for archives is missing".into()))

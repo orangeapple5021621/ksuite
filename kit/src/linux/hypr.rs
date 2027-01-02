@@ -18,6 +18,12 @@ pub fn is_here() -> bool {
     line(".socket.sock").is_some_and(|path| path.exists())
 }
 
+/// The file with its settings. It takes the new kind before the old one, where it still knows that.
+pub fn settings() -> Option<PathBuf> {
+    let folder = super::places::config().join("hypr");
+    ["hyprland.lua", "hyprland.conf"].map(|name| folder.join(name)).into_iter().find(|file| file.is_file())
+}
+
 /// Asks what `hyprctl` can be asked, such as `monitors`.
 pub fn ask(what: &str) -> Option<String> {
     say(&format!("/{what}"))
@@ -44,10 +50,65 @@ pub fn set_up(new: &str, earlier: &[(&str, &str)]) -> bool {
     is_done(ask(&format!("eval {new}"))) || earlier.iter().any(|(name, value)| is_done(ask(&format!("keyword {name} {value}"))))
 }
 
-/// Calls `with` whenever the settings have been read again, and returns once Hyprland is gone.
-pub fn follow(mut with: impl FnMut()) {
+/// Calls `with` whenever one of these `events` has happened, and returns once Hyprland is gone.
+pub fn follow(events: &[&str], mut with: impl FnMut()) {
     let Some(stream) = line(".socket2.sock").and_then(|path| UnixStream::connect(path).ok()) else { return };
-    BufReader::new(stream).split(b'\n').map_while(Result::ok).filter(|event| event.starts_with(b"configreloaded>>")).for_each(|_| with());
+    let is_one = |line: &Vec<u8>| events.iter().any(|event| line.strip_prefix(event.as_bytes()).is_some_and(|rest| rest.starts_with(b">>")));
+    BufReader::new(stream).split(b'\n').map_while(Result::ok).filter(is_one).for_each(|_| with());
+}
+
+/// A workspace.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Space {
+    name: String,
+    screen: String,
+    is_shown: bool,
+    /// What Hyprland finds it by.
+    address: String,
+}
+
+impl Space {
+    /// What may change about them.
+    pub const EVENTS: [&str; 7] = ["workspace", "focusedmon", "createworkspace", "destroyworkspace", "moveworkspace", "renameworkspace", "monitorremoved"];
+
+    /// All but the hidden ones, those with a number first.
+    pub fn all() -> Vec<Self> {
+        Self::in_answers(&ask("workspaces").unwrap_or_default(), &ask("monitors").unwrap_or_default())
+    }
+
+    /// Each has a line such as `workspace ID 2 (2) on monitor DP-1:`, since 0.57 without the `ID`. Those with a name have
+    /// a number below zero in earlier versions.
+    fn in_answers(spaces: &str, monitors: &str) -> Vec<Self> {
+        let shown: Vec<&str> = monitors.lines().filter_map(|line| line.trim().strip_prefix("active workspace: ")).collect();
+        let mut all: Vec<Self> = spaces.lines().filter_map(|line| {
+            let line = line.strip_prefix("workspace ")?;
+            let (space, screen) = line.strip_prefix("ID ").unwrap_or(line).strip_suffix(':')?.rsplit_once(" on monitor ")?;
+            let (address, name) = space.strip_suffix(')')?.split_once(" (")?;
+            let address = if address.starts_with('-') { format!("name:{name}") } else { address.to_string() };
+            (!name.starts_with("special")).then(|| Self { name: name.into(), screen: screen.into(), is_shown: shown.contains(&space), address })
+        }).collect();
+        all.sort_by_key(|space| (space.address.parse().unwrap_or(u32::MAX), space.name.clone()));
+        all
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether its screen shows it now.
+    pub fn is_shown(&self) -> bool {
+        self.is_shown
+    }
+
+    pub fn is_on(&self, screen: &str) -> bool {
+        self.screen == screen
+    }
+
+    /// Goes there.
+    pub fn show(&self) {
+        let new = format!(r#"hl.dsp.focus({{ workspace = "{}" }})"#, self.address.replace('\\', r"\\").replace('"', r#"\""#));
+        let _ = [new, format!("workspace {}", self.address)].iter().any(|words| ask(&format!("dispatch {words}")).is_some_and(|answer| answer.starts_with("ok")));
+    }
 }
 
 /// The name of the screen that is in use.
@@ -88,6 +149,19 @@ fn has_bind_in(all: &str, keys: &[&str], with: Option<&str>, but: &str) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspaces_of_old_and_new_versions_are_understood() {
+        let monitors = "Monitor DP-1 (ID 0):\n\tactive workspace: 2 (2)\n\tspecial workspace: 0 ()\n\nMonitor eDP-1 (ID 1):\n\tactive workspace: -1337 (web work)\n";
+        let spaces = "workspace ID 10 (10) on monitor DP-1:\n\tmonitorID: 0\n\twindows: 2\n\nworkspace ID -1337 (web work) on monitor eDP-1:\n\twindows: 0\n\nworkspace ID 2 (2) on monitor DP-1:\n\nworkspace ID -98 (special:magic) on monitor DP-1:\n";
+        let found = |spaces: &str, monitors: &str| Space::in_answers(spaces, monitors).into_iter().map(|one| (one.address, one.name, one.screen, one.is_shown)).collect::<Vec<_>>();
+        let space = |address: &str, name: &str, screen: &str, is_shown| (address.to_string(), name.to_string(), screen.to_string(), is_shown);
+        let all = [space("2", "2", "DP-1", true), space("10", "10", "DP-1", false), space("name:web work", "web work", "eDP-1", true)];
+        assert_eq!(found(spaces, monitors), all);
+        let (spaces, monitors) = (spaces.replace("workspace ID -98 (special", "workspace special:magic (special").replace("ID -1337", "name:web work").replace("ID ", ""), monitors.replace("-1337", "name:web work"));
+        assert_eq!(found(&spaces, &monitors), all);
+        assert!(found("unknown request", "").is_empty());
+    }
 
     #[test]
     fn answers_are_understood() {
